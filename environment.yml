@@ -1,0 +1,12 @@
+name: corrtracers
+channels:
+- https://conda.anaconda.org/conda-forge/
+dependencies:
+- matplotlib=3.10.5
+- numpy=2.3.2
+- pandas=2.3.2
+- pyccl=3.2.1
+- python=3.13.5
+- pip:
+  - classy==3.3.1.0
+  - tomli==2.2.1
