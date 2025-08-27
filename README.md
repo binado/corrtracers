@@ -20,6 +20,22 @@ The clean installation guarantees no version conflicts.
 - [CMBxPV](./notebooks/CMBxPV.ipynb): calculates some of the results of [2301.08381](https://arxiv.org/abs/2301.08381) with [`pyccl`](https://ccl.readthedocs.io/en/latest/)
 - [CAMB](./notebooks/CAMB.ipynb): same computations by direct integration of output from CAMB
 
+## Package scripts
+
+The package exposes a `compute_angular_power_spectra` script which uses CCL to compute auto and cross angular power spectra for CMB lensing, galaxy clustering and peculiar velocity fields. In order to run it, you must first activate your conda environment and install the package with
+
+```shell
+python -m pip install .
+```
+
+This command will install the script as an executable in your python path, after which you may run
+
+```shell
+compute_angular_power_spectra config.toml
+```
+
+The [config.toml](./config.toml) file allows the user to change settings related to cosmology, computation accuracy, plotting, IO.
+
 ## Acknowledgements
 
 Giani, L., Howlett, C., Ruggeri, R., Bianchini, F., Said, K., & Davis, T. M. (2023). Cross-correlating radial peculiar velocities and CMB lensing convergence. Journal of Cosmology and Astroparticle Physics, 2023(05), 002.
