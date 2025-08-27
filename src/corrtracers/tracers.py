@@ -1,0 +1,159 @@
+from dataclasses import dataclass
+
+import numpy as np
+import numpy.typing as npt
+import pyccl as ccl
+
+
+@dataclass
+class TracerInfo:
+    tracer: ccl.Tracer
+    name: str
+    symbol: str
+
+
+def create_peculiar_velocity_tracer(
+    cosmo: ccl.Cosmology,
+    z_arr: npt.NDArray[np.floating],
+    nz_arr: npt.NDArray[np.floating],
+    alpha: float = 0.2,
+) -> ccl.Tracer:
+    """
+    Initialize peculiar velocity tracer.
+
+    Implements the kernel from Eq. 3.8-3.9 of Giani et al. (2023) for
+    radial peculiar velocity measurements.
+
+    Parameters
+    ----------
+    cosmo : ccl.Cosmology
+        CCL cosmology object
+    z_arr : array_like
+        Redshift array
+    nz_arr : array_like
+        Number density array (dn/dz)
+    alpha : float, optional
+        Velocity uncertainty scaling factor, by default 0.2
+
+    Returns
+    -------
+    ccl.tracer.Tracer
+        Peculiar velocity tracer
+
+    Notes
+    -----
+    The window function W_u(chi) implements:
+    W_u = H * f * a * dn/dchi
+    where H is Hubble parameter, f is growth rate, a is scale factor
+    """
+    # Compute comoving distances
+    a_arr = 1.0 / (1.0 + z_arr)
+    chi_arr = ccl.comoving_radial_distance(cosmo, a_arr)
+
+    # Compute cosmological quantities
+    H_arr = ccl.h_over_h0(cosmo, a_arr) * cosmo["h"] * 100.0  # km/s/Mpc
+    f_arr = ccl.growth_rate(cosmo, a_arr)
+
+    # Convert dn/dz to dn/dchi
+    dz_dchi = H_arr / ccl.physical_constants.CLIGHT
+    dn_dchi = nz_arr * dz_dchi
+
+    # Compute window function: W_u = H * f * a * dn/dchi
+    W_u = H_arr * f_arr * a_arr * dn_dchi
+
+    # Normalize the window function
+    W_u_norm = np.trapezoid(W_u, chi_arr)
+    if W_u_norm > 0:
+        W_u /= W_u_norm
+
+    # Compute a-dependent transfer function (D(a))
+    # Flip a to be monotonically increasing
+    a_arr = a_arr[::-1]
+    d_arr = ccl.growth_factor(cosmo, a_arr)
+
+    # Compute k-dependent transfer function (1 / k)
+    # Since this is analytic, we create a dense array
+    nz = z_arr.shape[0]
+    nk = 10 * nz
+    k_arr = np.logspace(-4, 2, nk, base=10)
+    tk_arr = 1.0 / k_arr
+    lk_arr = np.log10(k_arr)
+
+    # Create CCL tracer with derivative kernel (for radial velocities)
+    tracer = ccl.Tracer()
+    # Note: der_bessel=1 uses the derivative of spherical Bessel functions
+    tracer.add_tracer(
+        cosmo,
+        kernel=(chi_arr, W_u),
+        transfer_a=(a_arr, d_arr),
+        transfer_k=(lk_arr, tk_arr),
+        der_bessel=1,
+    )
+    return tracer
+
+
+def create_galaxy_tracer(
+    cosmo: ccl.Cosmology,
+    z_arr: npt.NDArray[np.floating],
+    nz_arr: npt.NDArray[np.floating],
+    bias: npt.ArrayLike = 1.0,
+    has_rsd: bool = False,
+) -> ccl.NzTracer:
+    """
+    Create standard galaxy number counts tracer.
+
+    Parameters
+    ----------
+    cosmo : ccl.Cosmology
+        Cosmology object
+    z_arr : array_like
+        Redshift array
+    nz_arr : array_like
+        Number density array (dn/dz), normalized
+    bias : float or array_like, optional
+        Galaxy bias, by default 1.0
+    has_rsd : bool, optional
+        Include redshift space distortions, by default False
+
+    Returns
+    -------
+    ccl.NumberCountsTracer
+        Galaxy clustering tracer
+    """
+    z_arr = np.asarray(z_arr)
+    nz_arr = np.asarray(nz_arr)
+
+    # Normalize n(z)
+    nz_norm = np.trapezoid(nz_arr, z_arr)
+    if nz_norm > 0:
+        nz_arr = nz_arr / nz_norm
+
+    # Handle bias array
+    bias_arr = np.asarray(bias)
+    if np.ndim(bias) == 0:
+        bias_arr = bias_arr * np.ones_like(z_arr)
+
+    return ccl.NumberCountsTracer(
+        cosmo, has_rsd=has_rsd, dndz=(z_arr, nz_arr), bias=(z_arr, bias_arr)
+    )
+
+
+def create_cmb_lensing_tracer(
+    cosmo: ccl.Cosmology, z_source: float = 1100.0
+) -> ccl.Tracer:
+    """
+    Create CMB lensing convergence tracer.
+
+    Parameters
+    ----------
+    cosmo : ccl.Cosmology
+        Cosmology object
+    z_source : float, optional
+        Source redshift for CMB, by default 1100.0
+
+    Returns
+    -------
+    ccl.CMBLensingTracer
+        CMB lensing tracer
+    """
+    return ccl.CMBLensingTracer(cosmo, z_source=z_source)

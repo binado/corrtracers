@@ -1,0 +1,65 @@
+# Path to the directory with the data files
+input_dir = "inputs"
+# Path to output directory
+output_dir = "."
+# Which surveys to include in the calculations
+surveys = ["DESI", "4HS", "LSST"]
+
+[cosmology]
+h = 0.7
+n_s = 0.96
+A_s = 2.145e-9
+# Omega_c =
+Omega_c_h2 = 0.11662
+# Omega_b =
+Omega_b_h2 = 0.02352
+Omega_k = 0
+m_nu = 0
+Neff = 3.046
+transfer_function = "boltzmann_camb"
+matter_power_spectrum = "camb"
+
+[angular_power_spectra]
+output_file = "cls.csv"
+l_min = 2
+l_max = 500
+# Multipole l beyond which to use the Limber approximation.
+# Set l_limber = -1 to only use Limber,
+# or set l_limber = "auto" to let CCL decide based on the error estimates from
+# the non-Limber integrator
+l_limber = "auto"
+print_integration_results = true
+# Step size in l: Compute Cl for l_min, l_min + delta_l, ..., l_max
+delta_l = 1
+
+[tracers.cmb_lensing]
+# Redshift of source plane for CMB lensing
+# TODO: compute z_source from Boltzmann solver
+z_source = 1100
+include = true
+
+[tracers.peculiar_velocity]
+include = true
+
+[tracers.galaxy_clustering]
+include = true
+bias = 1
+has_rsd = false
+
+[plotting]
+figure_format = ".pdf"
+dpi = 300
+tight_layout = true
+
+# Settings to plot Fig. 3 of https://arxiv.org/pdf/2301.08381
+[plotting.dndz]
+filename = "dndz.pdf"
+smoothing = false
+z_min = 0
+z_max = 0.5
+npoints = 300
+legend = "upper right"
+
+[plotting.angular_power_spectra]
+filename = "cls.pdf"
+plot_noise = false
