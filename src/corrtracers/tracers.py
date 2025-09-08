@@ -4,6 +4,8 @@ import numpy as np
 import numpy.typing as npt
 import pyccl as ccl
 
+SPEED_OF_LIGHT = 1e-3 * ccl.physical_constants.CLIGHT  # in km/s
+
 
 @dataclass
 class TracerInfo:
@@ -51,33 +53,37 @@ def create_peculiar_velocity_tracer(
     chi_arr = ccl.comoving_radial_distance(cosmo, a_arr)
 
     # Compute cosmological quantities
-    H_arr = ccl.h_over_h0(cosmo, a_arr) * cosmo["h"] * 100.0  # km/s/Mpc
-    f_arr = ccl.growth_rate(cosmo, a_arr)
+    H_arr = (
+        ccl.h_over_h0(cosmo, a_arr) * cosmo["h"] * 100.0 / SPEED_OF_LIGHT
+    )  # Mpcˆ{-1}
 
     # Convert dn/dz to dn/dchi
-    dz_dchi = H_arr / ccl.physical_constants.CLIGHT
+    dz_dchi = H_arr
     dn_dchi = nz_arr * dz_dchi
 
-    # Compute window function: W_u = H * f * a * dn/dchi
-    W_u = H_arr * f_arr * a_arr * dn_dchi
+    # Normalize dn/dchi
+    dn_dchi_norm = np.trapezoid(dn_dchi, x=chi_arr)
+    if dn_dchi_norm > 0:
+        dn_dchi /= dn_dchi_norm
 
-    # Normalize the window function
-    W_u_norm = np.trapezoid(W_u, chi_arr)
-    if W_u_norm > 0:
-        W_u /= W_u_norm
+    # Compute window function: W_u = H * f * a * dn/dchi
+    # W_u = H_arr * f_arr * a_arr * dn_dchi
+    W_u = dn_dchi
 
     # Compute a-dependent transfer function (D(a))
     # Flip a to be monotonically increasing
     a_arr = a_arr[::-1]
     d_arr = ccl.growth_factor(cosmo, a_arr)
+    f_arr = ccl.growth_rate(cosmo, a_arr)
+    ta_arr = d_arr * H_arr[::-1] * f_arr * a_arr
 
     # Compute k-dependent transfer function (1 / k)
     # Since this is analytic, we create a dense array
     nz = z_arr.shape[0]
     nk = 10 * nz
-    k_arr = np.logspace(-4, 2, nk, base=10)
+    k_arr = np.logspace(-5, 2, nk, base=10)
     tk_arr = 1.0 / k_arr
-    lk_arr = np.log10(k_arr)
+    lk_arr = np.log(k_arr)
 
     # Create CCL tracer with derivative kernel (for radial velocities)
     tracer = ccl.Tracer()
@@ -85,7 +91,7 @@ def create_peculiar_velocity_tracer(
     tracer.add_tracer(
         cosmo,
         kernel=(chi_arr, W_u),
-        transfer_a=(a_arr, d_arr),
+        transfer_a=(a_arr, ta_arr),
         transfer_k=(lk_arr, tk_arr),
         der_bessel=1,
     )
