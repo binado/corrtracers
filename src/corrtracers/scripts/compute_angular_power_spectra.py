@@ -233,7 +233,7 @@ def compute_angular_power_spectra_ccl(config: Config):
 
 def main():
     config = Config.from_cli()
-    backend = config.get("angular_power_spectra.backend", "camb")
+    backend = config.get("angular_power_spectra.backend", "ccl")
     if backend == "ccl":
         logger.info("Using CCL to compute angular power spectra")
         compute_angular_power_spectra_ccl(config)
