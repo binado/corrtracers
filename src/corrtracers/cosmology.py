@@ -1,31 +1,10 @@
 import logging
-from typing import Any, Dict
 
 import pyccl as ccl
 
+from .utils import get_required, get_either
+
 logger = logging.getLogger(__name__)
-
-
-def get_required(config: Dict[str, Any], key: str):
-    try:
-        return config[key]
-    except KeyError:
-        raise KeyError(f"{key} is a required argument for setting the cosmology")
-
-
-def get_either(config: Dict[str, Any], key_1: str, key_2: str):
-    value_1 = config.get(key_1)
-    value_2 = config.get(key_2)
-    if value_1 is None and value_2 is None:
-        raise KeyError(
-            f"One of {key_1} or {key_2} is required for setting the cosmology"
-        )
-    elif value_1 is not None:
-        return key_1, value_1
-    elif value_2 is not None:
-        return key_2, value_2
-    else:
-        raise ValueError
 
 
 def get_cosmology(**kwargs) -> ccl.Cosmology:
