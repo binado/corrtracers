@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy.typing as npt
 import numpy as np
+from scipy.special import spherical_jn
 
 
 def spherical_bessel(
@@ -14,8 +15,6 @@ def spherical_bessel(
     derivative: bool = False,
     num_threads: int = 1,
 ) -> npt.NDArray:
-    from scipy.special import spherical_jn
-
     if kchi is None:
         if k is None or chi is None:
             raise ValueError("kchi, k, and chi cannot all be None")
@@ -38,8 +37,6 @@ def _spherical_bessel_chunked(
     derivative: bool = False,
     num_threads: Optional[int] = None,
 ) -> npt.NDArray:
-    from scipy.special import spherical_jn
-
     if num_threads is None:
         num_threads = cpu_count()
 
