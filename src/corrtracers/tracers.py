@@ -144,6 +144,65 @@ def create_galaxy_tracer(
     )
 
 
+def create_binary_black_hole_tracer(
+    cosmo: ccl.Cosmology,
+    z_arr: npt.NDArray[np.floating],
+    dl_arr: npt.NDArray[np.floating],
+    ndl_arr: npt.NDArray[np.floating],
+    bias: npt.ArrayLike = 1.0,
+):
+    """
+    Create binary black hole number counts tracer.
+
+    Parameters
+    ----------
+    cosmo : ccl.Cosmology
+        Cosmology object
+    z_arr : array_like
+        Redshift array
+    ndl_arr : array_like
+        Number density array (dn/dz), normalized
+    bias : float or array_like, optional
+        Binary black hole bias, by default 1.0
+
+    Returns
+    -------
+    ccl.NumberCountsTracer
+        Binary black hole clustering tracer
+    """
+    z_arr = np.asarray(z_arr)
+    a_arr = 1.0 / (1.0 + z_arr)
+    dl_of_z_arr = ccl.luminosity_distance(cosmo, a_arr)
+    ndl_of_z_arr = np.interp(dl_of_z_arr, dl_arr, ndl_arr)
+
+    # Compute dn/dz = dn/dl * dl/dz
+    # dl = (1 + z) * chi(z)
+    # dl/dz = chi(z) + (1 + z) * dchi/dz
+    # dchi/dz here holds only for a flat cosmology
+
+    chi_arr = ccl.comoving_radial_distance(cosmo, a_arr)
+    H_arr = (
+        ccl.h_over_h0(cosmo, a_arr) * cosmo["h"] * 100.0 / SPEED_OF_LIGHT
+    )  # Mpcˆ{-1}
+    dchi_dz = 1 / H_arr
+    dl_dz = chi_arr + (1 + z_arr) * dchi_dz
+    nz_arr = ndl_of_z_arr * dl_dz
+
+    # Normalize n(z)
+    nz_norm = np.trapezoid(nz_arr, z_arr)
+    if nz_norm > 0:
+        nz_arr = nz_arr / nz_norm
+
+    # Handle bias array
+    bias_arr = np.asarray(bias)
+    if np.ndim(bias) == 0:
+        bias_arr = bias_arr * np.ones_like(z_arr)
+
+    return ccl.NumberCountsTracer(
+        cosmo, has_rsd=False, dndz=(z_arr, nz_arr), bias=(z_arr, bias_arr)
+    )
+
+
 def create_cmb_lensing_tracer(
     cosmo: ccl.Cosmology, z_source: float = 1100.0
 ) -> ccl.Tracer:
