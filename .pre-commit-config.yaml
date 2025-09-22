@@ -38,3 +38,4 @@ repos:
         - --explicit
         - --name
         - corrtracers
+        - --include-pip-packages
