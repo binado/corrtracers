@@ -1,6 +1,6 @@
 from enum import Enum
 from pathlib import Path
-from typing import Tuple, Optional
+from typing import Optional, Tuple
 
 import numpy as np
 import numpy.typing as npt
@@ -9,7 +9,9 @@ import pyccl as ccl
 
 from .utils import safe_interpolate
 
-DATA_DIR = Path(__file__).parent.parent / "inputs"
+DATA_DIR = Path(__file__).resolve().parent.parent.parent / "inputs"
+
+GWTC_FILEPATH = "gwtc-distance-pdf.dat"
 
 
 class SkyAreas(Enum):
@@ -132,6 +134,21 @@ def _load_lsst_data(input_dir: Path) -> Tuple[float, pd.DataFrame]:
     dndz["cz_hist"] = dndz["nbar"] * skyarea * (dz_high**3 - dz_low**3) / 3.0
 
     return skyarea, dndz
+
+
+def load_gravitational_wave_data(
+    input_dir: Path = DATA_DIR,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Load gravitational wave n(z) data."""
+    filepath = input_dir / GWTC_FILEPATH
+    if not filepath.exists():
+        raise FileNotFoundError(f"File {filepath} not found for GW data")
+
+    dn_ddl = pd.read_csv(
+        filepath, sep=r",", names=["luminosity_distance", "pdf"], header=0
+    )
+
+    return dn_ddl["luminosity_distance"].to_numpy(), dn_ddl["pdf"].to_numpy()
 
 
 def load_survey_data(
