@@ -20,6 +20,8 @@ The clean installation guarantees no version conflicts.
 - [CMBxPV](./notebooks/CMBxPV.ipynb): calculates some of the results of [2301.08381](https://arxiv.org/abs/2301.08381) with [`pyccl`](https://ccl.readthedocs.io/en/latest/)
 - [CAMB](./notebooks/CAMB.ipynb): same computations by direct integration of output from CAMB
 
+**TODO**: Notebooks not in sync with main script
+
 ## Package scripts
 
 The package exposes a `compute_angular_power_spectra` script which uses CCL to compute auto and cross angular power spectra for CMB lensing, galaxy clustering and peculiar velocity fields. In order to run it, you must first activate your conda environment and install the package with
