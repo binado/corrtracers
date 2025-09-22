@@ -38,6 +38,13 @@ compute_angular_power_spectra config.toml
 
 The [config.toml](./config.toml) file allows the user to change settings related to cosmology, computation accuracy, plotting, IO.
 
+## TODOS
+
+- Get distance data for GWTC-4.0 events
+- Implement the relation between the damping scale multipole and the characterstic localization area for BBHs (code currently accepts the multipole only)
+- Implement noise power spectra
+- Implement SNR
+
 ## Acknowledgements
 
 Giani, L., Howlett, C., Ruggeri, R., Bianchini, F., Said, K., & Davis, T. M. (2023). Cross-correlating radial peculiar velocities and CMB lensing convergence. Journal of Cosmology and Astroparticle Physics, 2023(05), 002.
