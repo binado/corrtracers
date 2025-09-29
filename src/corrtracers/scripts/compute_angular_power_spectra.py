@@ -27,6 +27,7 @@ from corrtracers.tracers import (
 from corrtracers.utils import (
     configure_logging,
     create_array,
+    multipole_damping_factor_from_sky_area_uncertainty,
 )
 
 configure_logging()
@@ -219,7 +220,10 @@ def compute_angular_power_spectra_ccl(config: Config):
         del tracers["u"]
         del tracers["g"]
 
-    ell_dampen = config["tracers.binary_black_holes.ell_dampen"]
+    sky_area_uncertainty = config["tracers.binary_black_holes.sky_area_uncertainty"]
+    ell_dampen = multipole_damping_factor_from_sky_area_uncertainty(
+        sky_area_uncertainty, degrees=True
+    )
     cls_bbh_damping_factor = np.exp(-ells * (ells + 1) / ell_dampen**2)
 
     output_dir = config["output_dir"]
@@ -229,6 +233,7 @@ def compute_angular_power_spectra_ccl(config: Config):
     output_dict = {
         "angular_power_spectra": cls_dict,
         "binary_black_hole_gaussian_beam_damping_factor": {
+            "ell": ell_dampen,
             "damping_factor": cls_bbh_damping_factor,
         },
     }

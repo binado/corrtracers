@@ -40,8 +40,9 @@ The [config.toml](./config.toml) file allows the user to change settings related
 
 ## TODOS
 
+- Plot kernels using `ccl` and verify that the `bg` multipoles are all positive
+- Implement bias range of 0.9-2.1
 - Get distance data for GWTC-4.0 events
-- Implement the relation between the damping scale multipole and the characterstic localization area for BBHs (code currently accepts the multipole only)
 - Implement noise power spectra
 - Implement SNR
 
