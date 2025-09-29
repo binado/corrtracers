@@ -65,6 +65,8 @@ def _angular_cl_ccl(
     l_limber: Union[int, str],
     limber_max_error: float = 0.01,
     limber_integration_method: str = "qag_quad",
+    fkem_chi_min: float = 1e-2,
+    fkem_Nchi: int = 4096,
     return_meta: bool = False,
 ) -> npt.NDArray:
     result = ccl.angular_cl(
@@ -78,6 +80,8 @@ def _angular_cl_ccl(
         limber_max_error=limber_max_error,
         limber_integration_method=limber_integration_method,
         non_limber_integration_method="FKEM",
+        fkem_chi_min=fkem_chi_min,
+        fkem_Nchi=fkem_Nchi,
         return_meta=return_meta,
     )
     if return_meta:
@@ -150,6 +154,9 @@ def compute_angular_power_spectra_ccl(config: Config):
 
     include_peculiar_velocity_tracers = config["tracers.peculiar_velocity.include"]
     include_galaxy_clustering_tracers = config["tracers.galaxy_clustering.include"]
+
+    fkem_chi_min = config["angular_power_spectra.ccl.chi_min"]
+    fkem_Nchi = config["angular_power_spectra.ccl.npoints"]
     cls_dict: Dict[str, Union[np.ndarray, Dict[str, np.ndarray]]] = {}
     survey_dependent_indices = "ug"
     for survey in surveys:
@@ -205,6 +212,8 @@ def compute_angular_power_spectra_ccl(config: Config):
                     p_of_k_a=p_of_k_a,
                     p_of_k_a_lin=p_of_k_a_linear,
                     l_limber=l_limber,
+                    fkem_chi_min=fkem_chi_min,
+                    fkem_Nchi=fkem_Nchi,
                     return_meta=return_meta,
                 )
         del tracers["u"]

@@ -49,6 +49,7 @@ l_limber = "auto"
 print_integration_results = true
 # Grid size for non-limber integration
 npoints = 4096
+chi_min = 1e-2
 
 [angular_power_spectra.camb]
 zmin = 1e-4
