@@ -4,6 +4,8 @@ import numpy as np
 import numpy.typing as npt
 import pyccl as ccl
 
+from corrtracers.bessel import spherical_bessel
+
 SPEED_OF_LIGHT = 1e-3 * ccl.physical_constants.CLIGHT  # in km/s
 
 
@@ -222,3 +224,55 @@ def create_cmb_lensing_tracer(
         CMB lensing tracer
     """
     return ccl.CMBLensingTracer(cosmo, z_source=z_source)
+
+
+def get_tracer_kernel(
+    cosmo: ccl.Cosmology,
+    tracer: ccl.Tracer,
+    k: npt.NDArray,
+    ells: npt.NDArray,
+    z_min: float,
+    z_max: float,
+    bessel_array: npt.NDArray | None = None,
+    **kwargs,
+) -> npt.NDArray:
+    """
+    Compute the tracer kernel for a given tracer and wavenumber array.
+
+    Parameters
+    ----------
+    cosmo : ccl.Cosmology
+        Cosmology object
+    tracer : ccl.Tracer
+        Tracer object
+    k : npt.NDArray
+        Wavenumber array
+    ells : npt.NDArray
+        Angular scale array
+    z_min : float
+        Minimum redshift
+    z_max : float
+        Maximum redshift
+    bessel_array : npt.NDArray | None, optional
+        Array of spherical Bessel functions, by default None
+
+    Returns
+    -------
+    npt.NDArray
+        Tracer kernel
+    """
+    log_k = np.log(k)
+    npoints = k.shape[0]
+    z_array = np.geomspace(z_min, z_max, npoints)
+    a_array = 1 / (1 + z_array)
+    chi_array = ccl.comoving_radial_distance(cosmo, a_array)
+    radial_kernel = tracer.get_kernel(chi_array)[0]
+    transfer_fn = tracer.get_transfer(log_k, a_array)
+    if bessel_array is None:
+        bessel_order = tracer.get_bessel_derivative()[0]
+        derivative = bessel_order == 1
+        bessel_array = spherical_bessel(
+            ells, k=k, chi=chi_array, derivative=derivative, **kwargs
+        )
+    integrand = bessel_array * radial_kernel * transfer_fn
+    return np.trapezoid(integrand, x=chi_array, axis=-1)
