@@ -1,5 +1,4 @@
 import logging
-import numbers
 import sys
 from pathlib import Path
 from typing import Any, Dict, Union
@@ -10,7 +9,7 @@ import numpy.typing as npt
 import pyccl as ccl
 
 from corrtracers.bias import get_bias
-from corrtracers.camb import CAMBQuantities
+from corrtracers.camb import get_camb_quantities_from_config
 from corrtracers.config import Config
 from corrtracers.cosmology import get_cosmology
 from corrtracers.io import save_dict_to_hdf5
@@ -32,28 +31,6 @@ from corrtracers.utils import (
 
 configure_logging()
 logger = logging.getLogger(__name__)
-
-
-def get_camb_quantities_from_config(config: Config, **kwargs) -> CAMBQuantities:
-    cosmology_config = config["cosmology"]
-    cosmology_kwargs = {
-        k: v for k, v in cosmology_config.items() if isinstance(v, numbers.Number)
-    }
-    defaults = {
-        "zmin": config["angular_power_spectra.camb.zmin"],
-        "zmax": config["angular_power_spectra.camb.zmax"],
-        "kmax": config["angular_power_spectra.camb.kmax"],
-        "lmax": config["angular_power_spectra.lmax"],
-        "npoints": config["angular_power_spectra.camb.npoints"],
-        "nsparse": config["angular_power_spectra.camb.nsparse"],
-        "neutrino_hierarchy": config["cosmology.camb.neutrino_hierarchy"],
-        "matter_power_spectrum": config["cosmology.camb.matter_power_spectrum"],
-        "redshift_spacing": config["angular_power_spectra.camb.z_spacing"],
-        "accuracy_boost": config["cosmology.camb.accuracy_boost"],
-        **cosmology_kwargs,
-    }
-    merged = {**defaults, **kwargs}
-    return CAMBQuantities(**merged)
 
 
 def _angular_cl_ccl(
@@ -231,6 +208,7 @@ def compute_angular_power_spectra_ccl(config: Config):
     output_filepath = Path(output_dir) / output_file
     logger.info("Writing power spectra to %s", output_filepath)
     output_dict = {
+        "ells": ells,
         "angular_power_spectra": cls_dict,
         "binary_black_hole_gaussian_beam_damping_factor": {
             "ell": ell_dampen,

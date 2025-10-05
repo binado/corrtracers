@@ -1,3 +1,4 @@
+import numbers
 from typing import Literal, Optional, Sequence
 
 import camb
@@ -6,7 +7,8 @@ import numpy as np
 import scipy.interpolate
 from camb.sources import SplinedSourceWindow
 
-from .utils import create_array, get_either, get_required
+from corrtracers.config import Config
+from corrtracers.utils import create_array, get_either, get_required
 
 SPEED_OF_LIGHT = 299792458.0 / 1_000  # km /s
 
@@ -238,3 +240,25 @@ class CAMBQuantities:
             "chi": chi_arr_cmb_lensing,
             "window_function": w_k,
         }
+
+
+def get_camb_quantities_from_config(config: Config, **kwargs) -> CAMBQuantities:
+    cosmology_config = config["cosmology"]
+    cosmology_kwargs = {
+        k: v for k, v in cosmology_config.items() if isinstance(v, numbers.Number)
+    }
+    defaults = {
+        "zmin": config["angular_power_spectra.camb.zmin"],
+        "zmax": config["angular_power_spectra.camb.zmax"],
+        "kmax": config["kernels.kmax"],
+        "lmax": config["angular_power_spectra.lmax"],
+        "npoints": config["angular_power_spectra.camb.npoints"],
+        "nsparse": config["angular_power_spectra.camb.nsparse"],
+        "neutrino_hierarchy": config["cosmology.camb.neutrino_hierarchy"],
+        "matter_power_spectrum": config["cosmology.camb.matter_power_spectrum"],
+        "redshift_spacing": config["angular_power_spectra.camb.z_spacing"],
+        "accuracy_boost": config["cosmology.camb.accuracy_boost"],
+        **cosmology_kwargs,
+    }
+    merged = {**defaults, **kwargs}
+    return CAMBQuantities(**merged)
