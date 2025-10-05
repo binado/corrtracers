@@ -39,6 +39,14 @@ delta_l = 5
 # Which backend to use to compute the angular power spectra {camb, ccl}
 backend = "ccl"
 
+[kernels]
+output_file = "kernels.hdf5"
+ells = [4, 45, 180]
+kmin = 1e-4
+kmax = 2
+k_spacing = "geometric"
+npoints = 1024
+plot = true
 
 [angular_power_spectra.ccl]
 # Multipole l beyond which to use the Limber approximation.
@@ -54,9 +62,6 @@ chi_min = 1e-2
 [angular_power_spectra.camb]
 zmin = 1e-4
 zmax = 0.5
-kmin = 1e-4
-kmax = 2
-k_spacing = "geometric"
 z_spacing = "linear"
 # Grid size for non-limber integration
 npoints = 4096
@@ -66,19 +71,22 @@ nsparse = 256
 nthreads = 8
 
 [tracers.cmb_lensing]
+zmin = 1e-1
 # Redshift of source plane for CMB lensing
 z_source = 1100
 include = true
 
 [tracers.peculiar_velocity]
 include = true
-z_min = 1e-4
-z_max = 0.5
+zmin = 1e-4
+zmax = 0.5
+z_spacing = "linear"
 
 [tracers.galaxy_clustering]
 include = true
 zmin = 1e-4
 zmax = 0.5
+z_spacing = "linear"
 has_rsd = false
 
 [tracers.galaxy_clustering.bias]
@@ -96,7 +104,9 @@ zmax = 1.5
 npoints = 512
 z_spacing = "linear"
 confidence_area_min = 50
-ell_dampen = 15
+# Characteristic sky area uncertainty in degrees^2
+# to compute damping factor for BBH Cls
+sky_area_uncertainty = 200
 
 [tracers.binary_black_holes.bias]
 # Type of bias {constant, power_law}
