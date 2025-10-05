@@ -1,3 +1,39 @@
+"""Compute CMB and large-scale-structure angular power spectra from a TOML config.
+
+Run this command as ``compute_angular_power_spectra path/to/config.toml``. It
+loads the configuration file, builds the requested
+tracers, evaluates their auto/cross spectra using ``pyccl.angular_cl``.
+
+The script saves the multipoles plus metadata to the HDF5
+file specified in ``angular_power_spectra.output_file``.
+
+Configuration checklist for the ``config.toml`` file:
+- ``cosmology`` and ``cosmology.ccl``: cosmological parameters and CCL-specific
+  kwargs passed to ``corrtracers.cosmology.get_cosmology``.
+- ``input_dir`` / ``output_dir``: where survey inputs live and where results are
+  written.
+- ``surveys``: list of survey names loadable through
+  ``corrtracers.surveys.load_survey_data``; survey-dependent tracers are
+  evaluated per entry here.
+- ``tracers.cmb_lensing``: set ``include = true`` plus tracer-specific fields
+  (e.g. ``zmin``); CAMB background quantities are pulled via
+  ``corrtracers.camb.get_camb_quantities_from_config``.
+- ``tracers.binary_black_holes``: toggles BBH clustering support and defines the
+  redshift grid (``zmin``, ``zmax``, ``npoints``, ``z_spacing``), bias model
+  (``bias.type``, ``bias.const``, optional ``exponent``), and sky-area
+  uncertainty (``sky_area_uncertainty``) used for the Gaussian damping factor.
+- ``tracers.peculiar_velocity`` / ``tracers.galaxy_clustering``: independent
+  ``include`` switches, redshift sampling controls, matching bias configuration,
+  and ``has_rsd`` for number-count tracers.
+- ``angular_power_spectra``: master settings including ``backend`` (currently
+  ``ccl``), multipole range (``lmin``, ``lmax``, optional ``delta_l``), and the
+  output filename.
+- ``angular_power_spectra.ccl``: integration tuning for CCL—``l_limber`` (or
+  ``"auto"``), sampling parameters (``chi_min``, ``npoints``), Limber error
+  bounds (``limber_max_error`` / ``limber_integration_method``), and optional
+  ``print_integration_results`` to echo numerical diagnostics.
+"""
+
 import logging
 import sys
 from pathlib import Path
@@ -224,7 +260,7 @@ def compute_angular_power_spectra_ccl(config: Config):
 
 
 def main():
-    config = Config.from_cli()
+    config = Config.from_cli(description=__doc__)
     backend = config.get("angular_power_spectra.backend", "ccl")
     if backend == "ccl":
         logger.info("Using CCL to compute angular power spectra")

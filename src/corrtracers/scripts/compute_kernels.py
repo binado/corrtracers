@@ -1,3 +1,33 @@
+"""Generate tracer kernels on a ``k``/``ell`` grid using a shared TOML configuration.
+
+Invoke as ``compute_kernels path/to/config.toml``. The command reads the
+configuration file, builds each enabled tracer,
+evaluates its kernel via ``corrtracers.tracers.get_tracer_kernel`` (reusing
+tabulated spherical Bessel functions where possible), and writes the results to
+the HDF5 file named by ``kernels.output_file``.
+
+Configuration checklist:
+- ``cosmology`` and ``cosmology.ccl``: parameters passed into
+  ``corrtracers.cosmology.get_cosmology`` to instantiate the ``pyccl.Cosmology``.
+- ``input_dir`` / ``output_dir``: directories for survey inputs and saved kernel
+  products.
+- ``surveys``: survey names loadable through
+  ``corrtracers.surveys.load_survey_data``; survey-specific kernels are grouped
+  under these keys.
+- ``kernels``: grid controls shared across tracers—``ells`` array,
+  ``kmin``/``kmax`` bounds, ``k_spacing`` (``linear`` or ``log``), ``npoints``
+  for sampling, and ``output_file``.
+- ``tracers.cmb_lensing``: set ``include = true`` to build the CMB lensing
+  tracer; provide ``zmin`` and other limits. The script also needs the CAMB
+  derived source redshift from ``corrtracers.camb.get_camb_quantities_from_config``.
+- ``tracers.binary_black_holes``: enable BBH kernels and configure the redshift
+  grid (``zmin``, ``zmax``, ``npoints``, ``z_spacing``), bias model
+  (``bias.type``, ``bias.const``, optional ``exponent``).
+- ``tracers.peculiar_velocity`` / ``tracers.galaxy_clustering``: analogous
+  ``include`` toggles, redshift sampling ranges, bias configuration, and the
+  ``has_rsd`` flag for the galaxy number-count tracer.
+"""
+
 import logging
 from pathlib import Path
 
@@ -165,7 +195,7 @@ def compute_kernels(config: Config):
 
 
 def main():
-    config = Config.from_cli()
+    config = Config.from_cli(description=__doc__)
     compute_kernels(config)
 
 

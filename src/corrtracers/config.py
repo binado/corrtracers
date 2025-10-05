@@ -1,14 +1,17 @@
 import argparse
 import json
-from typing import Optional, Any, Union, Dict, Sequence
 from pathlib import Path
-
+from typing import Any, Dict, Optional, Sequence, Union
 
 from corrtracers.utils import get_key_recursive
 
 
-def get_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser()
+def get_parser(**kwargs) -> argparse.ArgumentParser:
+    defaults = {
+        "formatter_class": argparse.RawDescriptionHelpFormatter,
+    }
+    kwargs = {**defaults, **kwargs}
+    parser = argparse.ArgumentParser(**kwargs)
     parser.add_argument("config_file", type=str, help="Path to .toml config file")
     return parser
 
@@ -20,8 +23,10 @@ def read_config_from_file(config_file: Union[str, Path]) -> Dict[str, Any]:
         return tomli.load(file)
 
 
-def read_config_from_cli(args: Optional[Sequence[str]] = None) -> Dict[str, Any]:
-    parser = get_parser()
+def read_config_from_cli(
+    args: Optional[Sequence[str]] = None, **kwargs
+) -> Dict[str, Any]:
+    parser = get_parser(**kwargs)
     parsed_args = parser.parse_args(args=args)
     return read_config_from_file(parsed_args.config_file)
 
@@ -41,8 +46,8 @@ class Config:
         return cls(config, sep=sep)
 
     @classmethod
-    def from_cli(cls, sep: str = "."):
-        config = read_config_from_cli()
+    def from_cli(cls, sep: str = ".", **kwargs):
+        config = read_config_from_cli(**kwargs)
         return cls(config, sep=sep)
 
     @classmethod
