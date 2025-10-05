@@ -45,6 +45,11 @@ class Config:
         config = read_config_from_cli()
         return cls(config, sep=sep)
 
+    @classmethod
+    def from_json(cls, json_str: str, sep: str = "."):
+        config = json.loads(json_str)
+        return cls(config, sep=sep)
+
     def to_dict(self) -> dict:
         return self._config
 
