@@ -48,7 +48,7 @@ The script may be run as
 compute_angular_power_spectra config.toml
 ```
 
-#### `compute_kernels`
+### `compute_kernels`
 
 This script computes the kernels for different cosmological tracers, including
 
@@ -61,39 +61,6 @@ It uses the `pyccl` package for the calculations of the kernels and two-point st
 related to cosmology, computation accuracy, tracer-specific parameters, and IO. The script expects a configuration file in the `.toml` format. A reference configuration file is provided in the [`config.toml`](./config.toml) file.
 
 The script may be run as
-
-```shell
-compute_kernels config.toml
-```
-
-#### `compute_power_spectra`
-
-This script computes the power spectra for different cosmological tracers, including
-
-- CMB lensing,
-- Peculiar velocity field,
-- Galaxy clustering,
-- Binary black hole clustering
-
-It uses the `pyccl` package for the calculations of the kernels and two-point statistics. It accepts a number of configuration options,
-related to cosmology, computation accuracy, tracer-specific parameters, and IO. The script expects a configuration file in the `.toml` format. A reference configuration file is provided in the [`config.toml`](./config.toml) file.
-
-The script may be run as
-
-```shell
-compute_power_spectra config.toml
-```
-
-#### `compute_kernels`
-
-This script computes the kernels for different cosmological tracers, including
-
-- CMB lensing,
-- Peculiar velocity field,
-- Galaxy clustering,
-- Binary black hole clustering
-
-It uses the same configuration file as the previous script, and may be invoked as
 
 ```shell
 compute_kernels config.toml
