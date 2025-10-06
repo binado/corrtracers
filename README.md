@@ -12,8 +12,92 @@ Clone the repository locally and install a new conda environment with
 conda env create -f environment.yml
 ```
 
-Alternatively, you may manually install the dependencies defined in [environment.yml](./environment.yml) into an existing environment.
-The clean installation guarantees no version conflicts.
+Next, go to the root directory and install the package with `pip`:
+
+```
+python -m pip install .
+```
+
+### With pixi
+
+If you have the `pixi` package manager installed, you may install the package with
+
+```shell
+pixi install
+```
+
+## Package scripts
+
+After the package is installed, a number of python scripts will be added to your python path:
+
+### `compute_angular_power_spectra`
+
+This script computes the auto and cross angular power spectra for different cosmological tracers, including
+
+- CMB lensing,
+- Peculiar velocity field,
+- Galaxy clustering,
+- Binary black hole clustering
+
+It uses the `pyccl` package for the calculations of the kernels and two-point statistics. It accepts a number of configuration options,
+related to cosmology, computation accuracy, tracer-specific parameters, and IO. The script expects a configuration file in the `.toml` format. A reference configuration file is provided in the [`config.toml`](./config.toml) file.
+
+The script may be run as
+
+```shell
+compute_angular_power_spectra config.toml
+```
+
+#### `compute_kernels`
+
+This script computes the kernels for different cosmological tracers, including
+
+- CMB lensing,
+- Peculiar velocity field,
+- Galaxy clustering,
+- Binary black hole clustering
+
+It uses the `pyccl` package for the calculations of the kernels and two-point statistics. It accepts a number of configuration options,
+related to cosmology, computation accuracy, tracer-specific parameters, and IO. The script expects a configuration file in the `.toml` format. A reference configuration file is provided in the [`config.toml`](./config.toml) file.
+
+The script may be run as
+
+```shell
+compute_kernels config.toml
+```
+
+#### `compute_power_spectra`
+
+This script computes the power spectra for different cosmological tracers, including
+
+- CMB lensing,
+- Peculiar velocity field,
+- Galaxy clustering,
+- Binary black hole clustering
+
+It uses the `pyccl` package for the calculations of the kernels and two-point statistics. It accepts a number of configuration options,
+related to cosmology, computation accuracy, tracer-specific parameters, and IO. The script expects a configuration file in the `.toml` format. A reference configuration file is provided in the [`config.toml`](./config.toml) file.
+
+The script may be run as
+
+```shell
+compute_power_spectra config.toml
+```
+
+#### `compute_kernels`
+
+This script computes the kernels for different cosmological tracers, including
+
+- CMB lensing,
+- Peculiar velocity field,
+- Galaxy clustering,
+- Binary black hole clustering
+
+It uses the same configuration file as the previous script, and may be invoked as
+
+```shell
+compute_kernels config.toml
+```
 
 ## Notebooks
 
@@ -22,25 +106,9 @@ The clean installation guarantees no version conflicts.
 
 **TODO**: Notebooks not in sync with main script
 
-## Package scripts
-
-The package exposes a `compute_angular_power_spectra` script which uses CCL to compute auto and cross angular power spectra for CMB lensing, galaxy clustering and peculiar velocity fields. In order to run it, you must first activate your conda environment and install the package with
-
-```shell
-python -m pip install .
-```
-
-This command will install the script as an executable in your python path, after which you may run
-
-```shell
-compute_angular_power_spectra config.toml
-```
-
-The [config.toml](./config.toml) file allows the user to change settings related to cosmology, computation accuracy, plotting, IO.
 
 ## TODOS
 
-- Plot kernels using `ccl` and verify that the `bg` multipoles are all positive
 - Implement bias range of 0.9-2.1
 - Get distance data for GWTC-4.0 events
 - Implement noise power spectra
