@@ -35,10 +35,8 @@ Configuration checklist for the ``config.toml`` file:
 """
 
 import logging
-import sys
 from pathlib import Path
 from typing import Any, Dict, Union
-from warnings import warn
 
 import numpy as np
 import numpy.typing as npt
@@ -47,13 +45,15 @@ import pyccl as ccl
 from corrtracers.bias import get_bias
 from corrtracers.camb import get_camb_quantities_from_config
 from corrtracers.config import Config
-from corrtracers.cosmology import get_cosmology
+from corrtracers.cosmology import CAMBCosmology, CCLCosmology
 from corrtracers.io import save_dict_to_hdf5
 from corrtracers.surveys import (
     load_gravitational_wave_data,
     load_survey_data,
 )
 from corrtracers.tracers import (
+    NumberCountsTracer,
+    TracerType,
     create_binary_black_hole_tracer,
     create_cmb_lensing_tracer,
     create_galaxy_tracer,
@@ -108,13 +108,112 @@ def _angular_cl_ccl(
     return cl_arr
 
 
+def compute_angular_power_spectra_camb(config: Config):
+    input_dir = Path(config["input_dir"])
+
+    # Get survey data
+    surveys = config["surveys"]
+    quantities = get_camb_quantities_from_config(config)
+    cosmology = CAMBCosmology(quantities)
+
+    lmin = config.get("angular_power_spectra.lmin", 2)
+    lmax = config["angular_power_spectra.lmax"]
+    delta_l = config.get("angular_power_spectra.delta_l", 1)
+
+    ells = np.arange(lmin, lmax + 1, delta_l)
+    n_ells = ells.shape[0]
+    logger.info("Using %s multipoles from l = %s to l = %s", n_ells, lmin, lmax)
+
+    windows = []
+    include_bbh = config.get("tracers.binary_black_holes.include", True)
+    if include_bbh:
+        logger.info("Including binary black hole clustering in the analysis")
+        zmin = config["tracers.binary_black_holes.zmin"]
+        zmax = config["tracers.binary_black_holes.zmax"]
+        npoints = config["tracers.binary_black_holes.npoints"]
+        redshift_bbh_spacing = config["tracers.binary_black_holes.z_spacing"]
+        redshift_bbh_array = create_array(
+            zmin, zmax, npoints, spacing=redshift_bbh_spacing
+        )
+        bias_type_bbh = config["tracers.binary_black_holes.bias.type"]
+        bias_const_bbh = config["tracers.binary_black_holes.bias.const"]
+        bias_exponent_bbh = config.get("tracers.binary_black_holes.exponent", 1)
+        dl_arr, ndl_arr = load_gravitational_wave_data(input_dir)
+        bias_bbh = get_bias(
+            redshift_bbh_array,
+            bias_type_bbh,
+            bias_const_bbh,
+            exponent=bias_exponent_bbh,
+        )
+        source_window_bbh = create_binary_black_hole_tracer(
+            cosmology, redshift_bbh_array, dl_arr, ndl_arr, bias_bbh
+        ).as_camb_source_window()
+        windows.append(source_window_bbh)
+
+    output = {}
+    include_galaxy_clustering_tracers = config["tracers.galaxy_clustering.include"]
+    for survey in surveys:
+        _, survey_data = load_survey_data(survey, input_dir)
+        z = survey_data["z"].to_numpy()
+        nz = survey_data["cz_hist"].to_numpy()
+        if include_galaxy_clustering_tracers:
+            bias_type_galaxy_clustering = config["tracers.galaxy_clustering.bias.type"]
+            bias_const_galaxy_clustering = config[
+                "tracers.galaxy_clustering.bias.const"
+            ]
+            bias_exponent_galaxy_clustering = config.get(
+                "tracers.galaxy_clustering.exponent", 1
+            )
+            bias = get_bias(
+                z,
+                bias_type=bias_type_galaxy_clustering,
+                const=bias_const_galaxy_clustering,
+                exponent=bias_exponent_galaxy_clustering,
+            )
+            logger.info("Computing angular power spectra for survey %s", survey)
+            quantities = get_camb_quantities_from_config(
+                config,
+                windows=[
+                    *windows,
+                    NumberCountsTracer(z, nz, bias).as_camb_source_window(),
+                ],
+            )
+            source_cls = quantities.get_source_cls()
+            output[survey] = source_cls
+
+    sky_area_uncertainty = config["tracers.binary_black_holes.sky_area_uncertainty"]
+    ell_dampen = multipole_damping_factor_from_sky_area_uncertainty(
+        sky_area_uncertainty, degrees=True
+    )
+
+    cls_bbh_damping_factor = np.exp(-ells * (ells + 1) / ell_dampen**2)
+    output_dir = config["output_dir"]
+    output_file = config["angular_power_spectra.output_file"]
+    output_filepath = Path(output_dir) / output_file
+    logger.info("Writing power spectra to %s", output_filepath)
+    output_dict = {
+        "ells": ells,
+        "angular_power_spectra": output,
+        "binary_black_hole_gaussian_beam_damping_factor": {
+            "ell": ell_dampen,
+            "damping_factor": cls_bbh_damping_factor,
+        },
+    }
+    save_dict_to_hdf5(
+        output_dict,
+        output_filepath.with_suffix(".hdf5"),
+        root="/",
+        config=config,
+    )
+
+
 def compute_angular_power_spectra_ccl(config: Config):
     cosmology_kwargs = {**config["cosmology"], **config["cosmology.ccl"]}
-    cosmology = get_cosmology(**cosmology_kwargs)
+    cosmology = CCLCosmology(**cosmology_kwargs)
 
     logger.info("Computing matter power spectrum")
-    p_of_k_a_linear = cosmology.get_linear_power()
-    p_of_k_a = cosmology.get_nonlin_power()
+    p_of_k_a_linear = cosmology.ccl_instance.get_linear_power()
+    p_of_k_a = cosmology.ccl_instance.get_nonlin_power()
 
     input_dir = Path(config["input_dir"])
 
@@ -127,7 +226,9 @@ def compute_angular_power_spectra_ccl(config: Config):
         logger.info("Including CMB lensing in the analysis")
         quantities = get_camb_quantities_from_config(config)
         z_source = quantities.derived_params["zstar"]
-        tracers["k"] = create_cmb_lensing_tracer(cosmology, z_source=z_source)
+        tracers[TracerType.CMB_LENSING.value] = create_cmb_lensing_tracer(
+            cosmology.ccl_instance, z_source=z_source
+        )
 
     include_bbh = config.get("tracers.binary_black_holes.include", True)
     if include_bbh:
@@ -149,7 +250,7 @@ def compute_angular_power_spectra_ccl(config: Config):
             bias_const_bbh,
             exponent=bias_exponent_bbh,
         )
-        tracers["b"] = create_binary_black_hole_tracer(
+        tracers[TracerType.BBH_CLUSTERING.value] = create_binary_black_hole_tracer(
             cosmology, redshift_bbh_array, dl_arr, ndl_arr, bias_bbh
         )
 
@@ -178,7 +279,9 @@ def compute_angular_power_spectra_ccl(config: Config):
         z = survey_data["z"].to_numpy()
         nz = survey_data["cz_hist"].to_numpy()
         if include_peculiar_velocity_tracers:
-            tracers["u"] = create_peculiar_velocity_tracer(cosmology, z, nz)
+            tracers[TracerType.PECULIAR_VELOCITY.value] = (
+                create_peculiar_velocity_tracer(cosmology.ccl_instance, z, nz)
+            )
         if include_galaxy_clustering_tracers:
             bias_type_galaxy_clustering = config["tracers.galaxy_clustering.bias.type"]
             bias_const_galaxy_clustering = config[
@@ -194,7 +297,9 @@ def compute_angular_power_spectra_ccl(config: Config):
                 exponent=bias_exponent_galaxy_clustering,
             )
             has_rsd = config["tracers.galaxy_clustering.has_rsd"]
-            tracers["g"] = create_galaxy_tracer(cosmology, z, nz, bias, has_rsd=has_rsd)
+            tracers[TracerType.GALAXY_CLUSTERING.value] = create_galaxy_tracer(
+                cosmology.ccl_instance, z, nz, bias, has_rsd=has_rsd
+            )
         for i in tracers:
             for j in tracers:
                 label = f"{i}{j}"
@@ -219,7 +324,7 @@ def compute_angular_power_spectra_ccl(config: Config):
                     logger.info("Computing %s angular power spectra", label)
 
                 store[label] = _angular_cl_ccl(
-                    cosmology,
+                    cosmology.ccl_instance,
                     tracers[i],
                     tracers[j],
                     ells,
@@ -266,8 +371,9 @@ def main():
         logger.info("Using CCL to compute angular power spectra")
         compute_angular_power_spectra_ccl(config)
     else:
-        warn("CAMB backend not yet implemented, exiting")
-        sys.exit(1)
+        logger.info("Using CAMB to compute angular power spectra")
+        logger.info("TODO: Peculiar velocities not implemented with CAMB")
+        compute_angular_power_spectra_camb(config)
 
 
 if __name__ == "__main__":
