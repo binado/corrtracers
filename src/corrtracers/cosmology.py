@@ -1,10 +1,18 @@
 import logging
+from typing import Literal, Optional
 
+import camb
+import numpy as np
+import numpy.typing as npt
 import pyccl as ccl
 
-from .utils import get_required, get_either
+from corrtracers.camb import CAMBQuantities
+
+from .utils import get_either, get_required
 
 logger = logging.getLogger(__name__)
+
+SPEED_OF_LIGHT = 1e-3 * ccl.physical_constants.CLIGHT  # in km/s
 
 
 def get_cosmology(**kwargs) -> ccl.Cosmology:
@@ -44,3 +52,77 @@ def get_cosmology(**kwargs) -> ccl.Cosmology:
         logger.info("%s: %s", k, v)
 
     return ccl.Cosmology(**attrs)
+
+
+class BaseCosmology:
+    @staticmethod
+    def scale_factor(z: npt.ArrayLike) -> np.ndarray:
+        z = np.asanyarray(z)
+        return 1 / (1 + z)
+
+    def luminosity_distance(self, z: npt.ArrayLike) -> np.ndarray:
+        raise NotImplementedError
+
+    def comoving_radial_distance(self, z: npt.ArrayLike) -> np.ndarray:
+        raise NotImplementedError
+
+    def hubble_parameter(
+        self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
+    ):
+        raise NotImplementedError
+
+
+class CCLCosmology(BaseCosmology):
+    def __init__(self, cosmology: Optional[ccl.Cosmology] = None, **kwargs):
+        if cosmology is not None:
+            self._cosmo = cosmology
+        else:
+            self._cosmo = get_cosmology(**kwargs)
+
+    @property
+    def ccl_instance(self) -> ccl.Cosmology:
+        return self._cosmo
+
+    def luminosity_distance(self, z: npt.ArrayLike) -> np.ndarray:
+        a = self.scale_factor(z)
+        return ccl.luminosity_distance(self._cosmo, a)
+
+    def comoving_radial_distance(self, z: npt.ArrayLike) -> np.ndarray:
+        a = self.scale_factor(z)
+        return ccl.comoving_radial_distance(self._cosmo, a)
+
+    def hubble_parameter(
+        self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
+    ):
+        h: float = self._cosmo["h"]
+        H_0 = h * 100  # [km/s/Mpc]
+        if units == "inverse_Mpc":
+            H_0 /= SPEED_OF_LIGHT
+        a = self.scale_factor(z)
+        return H_0 * ccl.h_over_h0(self._cosmo, a)
+
+
+class CAMBCosmology(BaseCosmology):
+    def __init__(self, quantities: CAMBQuantities):
+        self.quantities = quantities
+
+    @property
+    def results(self) -> camb.CAMBdata:
+        return self.quantities.results
+
+    def luminosity_distance(self, z: npt.ArrayLike) -> np.ndarray:
+        z = np.asarray(z)
+        return self.results.luminosity_distance(z)
+
+    def comoving_radial_distance(self, z: npt.ArrayLike) -> np.ndarray:
+        z = np.asarray(z)
+        return self.results.comoving_radial_distance(z)
+
+    def hubble_parameter(
+        self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
+    ):
+        z = np.asarray(z)
+        if units == "inverse_Mpc":
+            return self.results.h_of_z(z)
+        else:
+            return self.results.hubble_parameter(z)
