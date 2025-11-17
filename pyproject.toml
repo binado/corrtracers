@@ -4,7 +4,7 @@ name = "corrtracers"
 requires-python = ">= 3.11"
 version = "0.1.0"
 description = "Cross-correlating tracers of our cosmological history"
-dependencies = ["tomli>=2.2.1,<3"]
+dependencies = ["tomli>=2.2.1,<3", "fftloggin>0.2.0"]
 
 [project.scripts]
 compute_angular_power_spectra = "corrtracers.scripts.compute_angular_power_spectra:main"

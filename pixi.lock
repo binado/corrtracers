@@ -177,6 +177,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/yaml-0.2.5-h280c20c_3.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.5.7-hb8e6e7a_2.conda
       - pypi: https://files.pythonhosted.org/packages/ea/3e/8f27c0b6b5aa21b04f74b4c099baccfac28ae3808ba2e0a66e392ef38e59/classy-3.3.2.0.tar.gz
+      - pypi: https://files.pythonhosted.org/packages/2b/69/f6d0d13c4fe9837220bfeef15cb9349adf3b5e6153c5c02bea1f7364d486/fftloggin-0.2.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/d9/e5/82e80ff3b751373f7cead2815bcbe2d51c895b3c990686741a8e56ec42ab/tomli-2.2.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: ./
       osx-arm64:
@@ -294,6 +295,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zlib-1.3.1-h8359307_2.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-h6491c7d_2.conda
       - pypi: https://files.pythonhosted.org/packages/ea/3e/8f27c0b6b5aa21b04f74b4c099baccfac28ae3808ba2e0a66e392ef38e59/classy-3.3.2.0.tar.gz
+      - pypi: https://files.pythonhosted.org/packages/2b/69/f6d0d13c4fe9837220bfeef15cb9349adf3b5e6153c5c02bea1f7364d486/fftloggin-0.2.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/c0/ec/46b4108816de6b385141f082ba99e315501ccd0a2ea23db4a100dd3990ea/tomli-2.2.1-cp313-cp313-macosx_11_0_arm64.whl
       - pypi: ./
   default:
@@ -472,6 +474,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/xorg-libxxf86vm-1.1.6-hb9d3cd8_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/yaml-0.2.5-h280c20c_3.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.5.7-hb8e6e7a_2.conda
+      - pypi: https://files.pythonhosted.org/packages/2b/69/f6d0d13c4fe9837220bfeef15cb9349adf3b5e6153c5c02bea1f7364d486/fftloggin-0.2.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/d9/e5/82e80ff3b751373f7cead2815bcbe2d51c895b3c990686741a8e56ec42ab/tomli-2.2.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: ./
       osx-arm64:
@@ -588,6 +591,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/yaml-0.2.5-h925e9cb_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zlib-1.3.1-h8359307_2.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-h6491c7d_2.conda
+      - pypi: https://files.pythonhosted.org/packages/2b/69/f6d0d13c4fe9837220bfeef15cb9349adf3b5e6153c5c02bea1f7364d486/fftloggin-0.2.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/c0/ec/46b4108816de6b385141f082ba99e315501ccd0a2ea23db4a100dd3990ea/tomli-2.2.1-cp313-cp313-macosx_11_0_arm64.whl
       - pypi: ./
   dev:
@@ -807,6 +811,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/yaml-0.2.5-h280c20c_3.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.5.7-hb8e6e7a_2.conda
       - pypi: https://files.pythonhosted.org/packages/ea/3e/8f27c0b6b5aa21b04f74b4c099baccfac28ae3808ba2e0a66e392ef38e59/classy-3.3.2.0.tar.gz
+      - pypi: https://files.pythonhosted.org/packages/2b/69/f6d0d13c4fe9837220bfeef15cb9349adf3b5e6153c5c02bea1f7364d486/fftloggin-0.2.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/d9/e5/82e80ff3b751373f7cead2815bcbe2d51c895b3c990686741a8e56ec42ab/tomli-2.2.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: ./
       osx-arm64:
@@ -964,6 +969,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zlib-1.3.1-h8359307_2.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-h6491c7d_2.conda
       - pypi: https://files.pythonhosted.org/packages/ea/3e/8f27c0b6b5aa21b04f74b4c099baccfac28ae3808ba2e0a66e392ef38e59/classy-3.3.2.0.tar.gz
+      - pypi: https://files.pythonhosted.org/packages/2b/69/f6d0d13c4fe9837220bfeef15cb9349adf3b5e6153c5c02bea1f7364d486/fftloggin-0.2.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/c0/ec/46b4108816de6b385141f082ba99e315501ccd0a2ea23db4a100dd3990ea/tomli-2.2.1-cp313-cp313-macosx_11_0_arm64.whl
       - pypi: ./
 packages:
@@ -1412,9 +1418,10 @@ packages:
 - pypi: ./
   name: corrtracers
   version: 0.1.0
-  sha256: 9e861a9d85d418076a1732c5f9a38d5b1dc03da22243747f26bfeb30d32f1d59
+  sha256: 909dd8f41401c774e87027438a76977f3ae4e1a274a497013c6e0cae34c5a8f6
   requires_dist:
   - tomli>=2.2.1,<3
+  - fftloggin>0.2.0
   requires_python: '>=3.11'
   editable: true
 - conda: https://conda.anaconda.org/conda-forge/noarch/cpython-3.13.7-py313hd8ed1ab_100.conda
@@ -1541,6 +1548,14 @@ packages:
   - pkg:pypi/fast-pt?source=hash-mapping
   size: 59568
   timestamp: 1752233201465
+- pypi: https://files.pythonhosted.org/packages/2b/69/f6d0d13c4fe9837220bfeef15cb9349adf3b5e6153c5c02bea1f7364d486/fftloggin-0.2.1-py3-none-any.whl
+  name: fftloggin
+  version: 0.2.1
+  sha256: a92960d513e9f7e91b10f2e4335e0da2926ed12cdfe7c2261d9452414278bf12
+  requires_dist:
+  - numpy>=2.3.2
+  - scipy>=1.16.1
+  requires_python: '>=3.11'
 - conda: https://conda.anaconda.org/conda-forge/linux-64/fftw-3.3.10-nompi_hf1063bd_110.conda
   sha256: 3cc58c9d9a8cc0089e3839ae5ff7ba4ddfc6df99d5f6a147fe90ea963bc6fe45
   md5: ee3e687b78b778db7b304e5b00a4dca6
