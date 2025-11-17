@@ -78,10 +78,12 @@ def get_either(config: Dict[str, Any], key_1: str, key_2: str):
 
 
 def safe_interpolate(
-    x: npt.NDArray, y: npt.NDArray, new_x: npt.NDArray, fill_value: float = 0
+    x: npt.NDArray, y: npt.NDArray, new_x: npt.NDArray, fill_value: float = 0, **kwargs
 ) -> npt.NDArray:
+    bc_type = kwargs.get("bc_type", "natural")
+    extrapolate = kwargs.get("extrapolate", False)
     """Safely interpolate y values at new_x positions."""
-    interpolator = CubicSpline(x, y, bc_type="natural", extrapolate=False)
+    interpolator = CubicSpline(x, y, bc_type=bc_type, extrapolate=extrapolate)
     new_y = interpolator(new_x)
     new_y = np.nan_to_num(new_y, nan=fill_value)
     return new_y
