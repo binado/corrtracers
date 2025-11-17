@@ -252,7 +252,7 @@ def compute_angular_power_spectra_ccl(config: Config):
         )
         tracers[TracerType.BBH_CLUSTERING.value] = create_binary_black_hole_tracer(
             cosmology, redshift_bbh_array, dl_arr, ndl_arr, bias_bbh
-        )
+        ).as_ccl_tracer(cosmology.ccl_instance)
 
     # Cl computation parameters
     lmin = config.get("angular_power_spectra.lmin", 2)
