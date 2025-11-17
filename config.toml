@@ -29,31 +29,35 @@ neutrino_hierarchy = "degenerate"
 accuracy_boost = 4
 
 [angular_power_spectra]
-output_file = "cls_ccl.hdf5"
+output_file = "cls_ccl_nolimber.hdf5"
 save_cls = true
 save_kernels = true
 lmin = 2
-lmax = 500
+lmax = 1000
 # Step size in l: Compute Cl for l_min, l_min + delta_l, ..., l_max
-delta_l = 5
+delta_l = 2
 # Which backend to use to compute the angular power spectra {camb, ccl}
 backend = "ccl"
 
 [kernels]
-output_file = "kernels.hdf5"
+output_file = "kernels_test_simpson_k=10.hdf5"
 ells = [4, 45, 180]
-kmin = 1e-4
-kmax = 2
+kmin = 1e-3
+kmax = 10
 k_spacing = "geometric"
 npoints = 1024
 plot = true
+# Whether to include radial kernels as a dataset in output file
+store_radial_kernels = true
+# Whether to include transfer functions as a dataset in output file
+store_transfer_functions = false
 
 [angular_power_spectra.ccl]
 # Multipole l beyond which to use the Limber approximation.
 # Set l_limber = -1 to only use Limber,
 # or set l_limber = "auto" to let CCL decide based on the error estimates from
 # the non-Limber integrator
-l_limber = "auto"
+l_limber = 2000
 print_integration_results = true
 # Grid size for non-limber integration
 npoints = 4096
@@ -78,13 +82,13 @@ include = true
 
 [tracers.peculiar_velocity]
 include = true
-zmin = 1e-4
+zmin = 1e-3
 zmax = 0.5
 z_spacing = "linear"
 
 [tracers.galaxy_clustering]
 include = true
-zmin = 1e-4
+zmin = 1e-3
 zmax = 0.5
 z_spacing = "linear"
 has_rsd = false
@@ -99,7 +103,7 @@ exponent = 1
 [tracers.binary_black_holes]
 include = true
 # Redshift array for interpolation of dn/dz
-zmin = 1e-4
+zmin = 1e-2
 zmax = 1.5
 npoints = 512
 z_spacing = "linear"
