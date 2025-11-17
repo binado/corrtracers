@@ -189,8 +189,10 @@ def load_survey_data(
         raise ValueError(f"Unknown survey: {survey_name}")
 
 
-def interpolate_survey_data(dndz: pd.DataFrame, z_arr: npt.NDArray) -> npt.NDArray:
+def interpolate_survey_data(
+    dndz: pd.DataFrame, z_arr: npt.NDArray, **kwargs
+) -> npt.NDArray:
     z_interp = dndz["z"].to_numpy()
     nz_interp = dndz["cz_hist"].to_numpy()
     z_arr = np.atleast_1d(z_arr)
-    return safe_interpolate(z_interp, nz_interp, z_arr)
+    return safe_interpolate(z_interp, nz_interp, z_arr, **kwargs)
