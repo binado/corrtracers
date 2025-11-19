@@ -1,0 +1,103 @@
+"""FFTLog utilities for computing radial integrals with spherical Bessel functions."""
+
+from typing import Tuple
+
+import numpy as np
+import numpy.typing as npt
+import scipy.interpolate
+import fftloggin
+from fftloggin.kernels import SphericalBesselJKernel
+
+
+def create_fftlog_and_grid(
+    chi: np.ndarray,
+    ells: np.ndarray,
+    n: int,
+    bias: npt.ArrayLike,
+    lowring: bool,
+    derivative: bool = False,
+    padding_nfolds: int = 1,
+) -> Tuple[fftloggin.FFTLog, fftloggin.Grid, np.ndarray]:
+    """
+    Create FFTLog instance and grid for computing radial integrals.
+
+    Parameters
+    ----------
+    chi : np.ndarray
+        Comoving distance array.
+    ells : np.ndarray
+        Multipole moments array.
+    n : int
+        Number of points for FFTLog grid.
+    bias : array_like
+        FFTLog bias parameter.
+    lowring : bool
+        Whether to use low-ringing condition.
+    derivative : bool, optional
+        Whether to use derivative of spherical Bessel function, by default False.
+    padding_nfolds : int, optional
+        Number of folds for padding, by default 1.
+
+    Returns
+    -------
+    tuple
+        FFTLog instance, Grid instance, and mask array.
+    """
+    # Starting by computing the geometric center of the chi array
+    chi_center = np.sqrt(chi[..., 0] * chi[..., -1])
+    # Compute log-spacing for input chi array used in FFTLog
+    dlog = np.log(chi[..., -1] / chi[..., 0]) / (n - 1)
+    dlog *= padding_nfolds
+    # Create log-spaced array
+    _i = np.arange(n)
+    _ic = (n - 1) / 2
+    chi_fftlog = chi_center * np.exp((_i - _ic) * dlog)
+    ells_batched = ells.reshape(-1, 1) if ells.ndim == 1 else ells
+    # centralize kr around the peak of the Bessel function, kr = ell + 1/2
+    kr = ells_batched + 0.5
+    kernel = SphericalBesselJKernel(ells_batched)
+    if derivative:
+        kernel = kernel.derive(1)
+    fftlog = fftloggin.FFTLog(kernel, n, dlog, bias, lowring=lowring, kr=kr)
+    grid = fftlog.create_grid(r=chi_fftlog)
+    # Create masks by comparing log-spaced grid to original array
+    mask = (grid.r >= chi[..., 0]) & (grid.r <= chi[..., -1])
+    return fftlog, grid, mask[..., ::-1]
+
+
+def radial_integral(
+    fftlog: fftloggin.FFTLog,
+    grid: fftloggin.Grid,
+    chi: np.ndarray,
+    integrand: np.ndarray,
+    **kwargs,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Compute radial integral using FFTLog.
+
+    Parameters
+    ----------
+    fftlog : fftloggin.FFTLog
+        FFTLog instance.
+    grid : fftloggin.Grid
+        Grid instance.
+    chi : np.ndarray
+        Comoving distance array.
+    integrand : np.ndarray
+        Integrand array to be integrated.
+    **kwargs
+        Additional arguments passed to CubicSpline interpolation.
+
+    Returns
+    -------
+    tuple
+        Interpolated integrand on grid and computed kernel.
+    """
+    extrapolate = kwargs.pop("extrapolate", False)
+    integrand_interpolated = scipy.interpolate.CubicSpline(
+        chi, integrand, axis=-1, extrapolate=extrapolate, **kwargs
+    )(grid.r)
+    if not extrapolate:
+        integrand_interpolated = np.nan_to_num(integrand_interpolated)
+    kernel = fftlog.forward(integrand_interpolated) / grid.k
+    return integrand_interpolated, kernel

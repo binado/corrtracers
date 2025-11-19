@@ -1,10 +1,12 @@
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import numpy.typing as npt
 import pyccl as ccl
+import scipy.interpolate
 from camb.sources import SplinedSourceWindow
 
 from corrtracers.bessel import los_integral, spherical_bessel
@@ -18,6 +20,433 @@ class TracerType(Enum):
     GALAXY_CLUSTERING = "g"
     BBH_CLUSTERING = "b"
     CMB_LENSING = "k"
+
+
+class Tracer(ABC):
+    """
+    Abstract base class for cosmological tracers.
+    
+    Each tracer defines how to compute its window function and shot noise.
+    """
+    
+    tracer_type: TracerType  # Class attribute to be set by subclasses
+    
+    def __init__(self, cosmology: BaseCosmology, z: npt.ArrayLike, **kwargs):
+        """
+        Initialize tracer.
+        
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance.
+        z : array_like
+            Redshift array.
+        **kwargs
+            Additional tracer-specific parameters.
+        """
+        self.cosmology = cosmology
+        self.z = np.asarray(z)
+        self.chi = cosmology.comoving_radial_distance(self.z)
+        self._extra_params = kwargs
+    
+    @abstractmethod
+    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+        """
+        Compute the radial window function W(chi).
+        
+        Parameters
+        ----------
+        chi : np.ndarray, optional
+            Comoving distance array. If None, use self.chi.
+            
+        Returns
+        -------
+        np.ndarray
+            Window function values.
+        """
+        pass
+    
+    @abstractmethod
+    def shot_noise(self) -> float:
+        """
+        Compute shot noise for this tracer.
+        
+        Returns
+        -------
+        float
+            Shot noise value.
+        """
+        pass
+
+
+class PeculiarVelocityTracer(Tracer):
+    """Peculiar velocity tracer."""
+    
+    tracer_type = TracerType.PECULIAR_VELOCITY
+    
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        z: npt.ArrayLike,
+        nz: npt.ArrayLike,
+        sky_area: float,
+        n_galaxies: float,
+        alpha: float = 0.2,
+        **kwargs
+    ):
+        """
+        Initialize peculiar velocity tracer.
+        
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance.
+        z : array_like
+            Redshift array.
+        nz : array_like
+            Number density dn/dz.
+        sky_area : float
+            Survey sky area in steradians.
+        n_galaxies : float
+            Total number of galaxies.
+        alpha : float, optional
+            Velocity uncertainty parameter, by default 0.2.
+        """
+        super().__init__(cosmology, z, **kwargs)
+        self.nz = np.asarray(nz)
+        self.sky_area = sky_area
+        self.n_galaxies = n_galaxies
+        self.alpha = alpha
+        
+        # Normalize nz
+        nz_norm = np.trapezoid(self.nz, self.z)
+        if nz_norm > 0:
+            self.nz = self.nz / nz_norm
+    
+    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+        """
+        Compute W^u(chi) = H(z) * f(z) * (1+z)^{-1} * dn/dchi.
+        
+        For peculiar velocities, the window function includes:
+        - Hubble parameter H(z)
+        - Growth rate f(z)
+        - Redshift evolution factor (1+z)^{-1}
+        - Number density in comoving space dn/dchi
+        """
+        if chi is None:
+            chi = self.chi
+            z = self.z
+        else:
+            # Interpolate z from chi
+            z_interp = scipy.interpolate.CubicSpline(self.chi, self.z, extrapolate=False)
+            z = z_interp(chi)
+            z = np.nan_to_num(z, nan=0.0)
+        
+        # Get cosmological quantities
+        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
+        
+        # Get growth rate - this depends on cosmology type
+        if hasattr(self.cosmology, 'quantities'):
+            # CAMBCosmology
+            growth_rate = self.cosmology.quantities.growth_rate_interpolator(z)
+        elif hasattr(self.cosmology, 'ccl_instance'):
+            # CCLCosmology
+            a = self.cosmology.scale_factor(z)
+            growth_rate = ccl.growth_rate(self.cosmology.ccl_instance, a)
+        else:
+            raise NotImplementedError("Growth rate not available for this cosmology type")
+        
+        # Interpolate nz to chi grid
+        nz_interp = scipy.interpolate.CubicSpline(self.z, self.nz, extrapolate=False)
+        nz_chi = nz_interp(z)
+        nz_chi = np.nan_to_num(nz_chi, nan=0.0)
+        
+        # Convert dn/dz to dn/dchi: dn/dchi = dn/dz * dz/dchi = dn/dz * H(z)
+        dn_dchi = nz_chi * hubble_parameter
+        
+        # W^u(chi) = H * f / a * dn/dchi
+        return hubble_parameter * growth_rate * dn_dchi / (1 + z)
+    
+    def shot_noise(self) -> float:
+        """
+        Compute shot noise for peculiar velocities.
+        
+        N_u = (H_0 * alpha)^2 * (Omega_survey) * integral[dn/dchi * chi^2]
+        """
+        H0 = self.cosmology.hubble_parameter(0.0, units="default")  # km/s/Mpc
+        # Convert dn/dz to dn/dchi
+        hubble_parameter = self.cosmology.hubble_parameter(self.z, units="inverse_Mpc")
+        dn_dchi = self.nz * hubble_parameter
+        integrand = dn_dchi * self.chi**2
+        integral_value = np.trapezoid(integrand, x=self.chi)
+        return (H0 * self.alpha)**2 * self.sky_area * integral_value
+
+
+class GalaxyClusteringTracer(Tracer):
+    """Galaxy clustering tracer."""
+    
+    tracer_type = TracerType.GALAXY_CLUSTERING
+    
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        z: npt.ArrayLike,
+        nz: npt.ArrayLike,
+        sky_area: float,
+        n_galaxies: float,
+        bias: npt.ArrayLike = 1.0,
+        **kwargs
+    ):
+        """
+        Initialize galaxy clustering tracer.
+        
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance.
+        z : array_like
+            Redshift array.
+        nz : array_like
+            Number density dn/dz.
+        sky_area : float
+            Survey sky area in steradians.
+        n_galaxies : float
+            Total number of galaxies.
+        bias : float or array_like, optional
+            Galaxy bias, by default 1.0.
+        """
+        super().__init__(cosmology, z, **kwargs)
+        self.nz = np.asarray(nz)
+        self.sky_area = sky_area
+        self.n_galaxies = n_galaxies
+        self.bias = np.asarray(bias)
+        if self.bias.ndim == 0:
+            self.bias = self.bias * np.ones_like(self.z)
+        
+        # Normalize nz
+        nz_norm = np.trapezoid(self.nz, self.z)
+        if nz_norm > 0:
+            self.nz = self.nz / nz_norm
+    
+    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+        """
+        Compute W^g(chi) = b(z) * dn/dchi.
+        
+        For galaxy clustering, the window function is:
+        - Galaxy bias b(z)
+        - Number density in comoving space dn/dchi
+        """
+        if chi is None:
+            chi = self.chi
+            z = self.z
+            bias = self.bias
+        else:
+            # Interpolate z and bias from chi
+            z_interp = scipy.interpolate.CubicSpline(self.chi, self.z, extrapolate=False)
+            z = z_interp(chi)
+            z = np.nan_to_num(z, nan=0.0)
+            
+            bias_interp = scipy.interpolate.CubicSpline(self.chi, self.bias, extrapolate=False)
+            bias = bias_interp(chi)
+            bias = np.nan_to_num(bias, nan=1.0)
+        
+        # Get Hubble parameter for dn/dz -> dn/dchi conversion
+        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
+        
+        # Interpolate nz to chi grid
+        nz_interp = scipy.interpolate.CubicSpline(self.z, self.nz, extrapolate=False)
+        nz_chi = nz_interp(z)
+        nz_chi = np.nan_to_num(nz_chi, nan=0.0)
+        
+        # Convert dn/dz to dn/dchi
+        dn_dchi = nz_chi * hubble_parameter
+        
+        # W^g(chi) = b(z) * dn/dchi
+        return bias * dn_dchi
+    
+    def shot_noise(self) -> float:
+        """
+        Compute shot noise for galaxy clustering.
+        
+        N_g = Omega_survey / N_total
+        """
+        return self.sky_area / self.n_galaxies
+
+
+class BBHTracer(Tracer):
+    """Binary black hole clustering tracer."""
+    
+    tracer_type = TracerType.BBH_CLUSTERING
+    
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        z: npt.ArrayLike,
+        dl: npt.ArrayLike,
+        ndl: npt.ArrayLike,
+        bias: npt.ArrayLike = 1.0,
+        n_events: float = 1e6,
+        **kwargs
+    ):
+        """
+        Initialize BBH tracer.
+        
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance.
+        z : array_like
+            Redshift array.
+        dl : array_like
+            Luminosity distance array for dn/d(d_L) distribution.
+        ndl : array_like
+            Number density dn/d(d_L).
+        bias : float or array_like, optional
+            BBH bias, by default 1.0.
+        n_events : float, optional
+            Expected number of BBH events, by default 1e6.
+        """
+        super().__init__(cosmology, z, **kwargs)
+        self.dl_data = np.asarray(dl)
+        self.ndl_data = np.asarray(ndl)
+        self.bias = np.asarray(bias)
+        if self.bias.ndim == 0:
+            self.bias = self.bias * np.ones_like(self.z)
+        self.n_events = n_events
+        
+        # Convert dn/d(d_L) to dn/dz
+        dl_of_z = cosmology.luminosity_distance(self.z)
+        ndl_of_z = np.interp(dl_of_z, self.dl_data, self.ndl_data)
+        
+        # Compute d(d_L)/dz for Jacobian
+        H = cosmology.hubble_parameter(self.z, units="inverse_Mpc")
+        dchi_dz = 1 / H
+        ddl_dz = self.chi + (1 + self.z) * dchi_dz
+        
+        self.nz = ndl_of_z * ddl_dz
+        
+        # Normalize
+        nz_norm = np.trapezoid(self.nz, self.z)
+        if nz_norm > 0:
+            self.nz = self.nz / nz_norm
+    
+    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+        """
+        Compute W^b(chi) = b_BBH * dn/dchi.
+        """
+        if chi is None:
+            chi = self.chi
+            z = self.z
+            bias = self.bias
+        else:
+            z_interp = scipy.interpolate.CubicSpline(self.chi, self.z, extrapolate=False)
+            z = z_interp(chi)
+            z = np.nan_to_num(z, nan=0.0)
+            
+            bias_interp = scipy.interpolate.CubicSpline(self.chi, self.bias, extrapolate=False)
+            bias = bias_interp(chi)
+            bias = np.nan_to_num(bias, nan=1.0)
+        
+        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
+        
+        nz_interp = scipy.interpolate.CubicSpline(self.z, self.nz, extrapolate=False)
+        nz_chi = nz_interp(z)
+        nz_chi = np.nan_to_num(nz_chi, nan=0.0)
+        
+        dn_dchi = nz_chi * hubble_parameter
+        
+        return bias * dn_dchi
+    
+    def shot_noise(self) -> float:
+        """
+        Compute shot noise for BBH clustering.
+        
+        N_b = 4pi / N_events
+        """
+        return 4 * np.pi / self.n_events
+
+
+class CMBLensingTracer(Tracer):
+    """CMB lensing convergence tracer."""
+    
+    tracer_type = TracerType.CMB_LENSING
+    
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        z: npt.ArrayLike,
+        z_star: Optional[float] = None,
+        **kwargs
+    ):
+        """
+        Initialize CMB lensing tracer.
+        
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance.
+        z : array_like
+            Redshift array (from z_min to z_star).
+        z_star : float, optional
+            Redshift of last scattering surface. If None, try to get from cosmology.
+        """
+        super().__init__(cosmology, z, **kwargs)
+        
+        # Get z_star
+        if z_star is None:
+            if hasattr(cosmology, 'quantities'):
+                # CAMBCosmology
+                z_star = cosmology.quantities.derived_params['zstar']
+            else:
+                # Default value
+                z_star = 1100.0
+        
+        self.z_star = z_star
+        self.chi_star = cosmology.comoving_radial_distance(z_star)
+    
+    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+        """
+        Compute W^kappa(chi) = (3/2) * Omega_m * H_0^2 * chi * (1+z) / H(z) * (chi_* - chi) / chi_*.
+        """
+        if chi is None:
+            chi = self.chi
+            z = self.z
+        else:
+            z_interp = scipy.interpolate.CubicSpline(self.chi, self.z, extrapolate=False)
+            z = z_interp(chi)
+            z = np.nan_to_num(z, nan=0.0)
+        
+        hubble_parameter = self.cosmology.hubble_parameter(z, units="default")  # km/s/Mpc
+        H0 = self.cosmology.hubble_parameter(0.0, units="default")  # km/s/Mpc
+        
+        # Get Omega_m - this depends on cosmology type
+        if hasattr(self.cosmology, 'quantities'):
+            # CAMBCosmology
+            params = self.cosmology.quantities.params
+            h = params.H0 / 100
+            omega_m = (params.ombh2 + params.omch2) / h**2
+        elif hasattr(self.cosmology, 'ccl_instance'):
+            # CCLCosmology
+            cosmo = self.cosmology.ccl_instance
+            omega_m = cosmo['Omega_c'] + cosmo['Omega_b']
+        else:
+            raise NotImplementedError("Cannot get Omega_m for this cosmology type")
+        
+        const = 1.5 * omega_m * (H0**2) / SPEED_OF_LIGHT
+        w_kappa = (
+            const
+            * (1 + z)
+            / hubble_parameter
+            * chi
+            * (self.chi_star - chi)
+            / self.chi_star
+        )
+        
+        return w_kappa
+    
+    def shot_noise(self) -> float:
+        """CMB lensing has no shot noise."""
+        return 0.0
 
 
 @dataclass
