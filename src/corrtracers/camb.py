@@ -172,7 +172,7 @@ class CAMBQuantities:
             )
             if not isinstance(res, tuple):
                 raise ValueError("Did not return interpolation grid")
-            pk_interp, z_interp, k_interp = res
+            pk_interp, _, _ = res
             self._interpolators[key] = pk_interp
 
     def get_background_arrays(
