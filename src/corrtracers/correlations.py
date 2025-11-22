@@ -1,8 +1,12 @@
 """Angular power spectra computation utilities."""
 
+from typing import Any, Dict, List, Set, Tuple
+
 import numpy as np
 import scipy.interpolate
-from typing import Dict, List, Tuple, Set, Any
+
+from corrtracers.cosmology import BaseCosmology
+from corrtracers.tracers import Tracer
 
 TWO_OVER_PI = 2 / np.pi
 
@@ -16,10 +20,10 @@ def compute_cls_limber(
 ) -> Dict[str, np.ndarray]:
     """
     Compute angular power spectra using the Limber approximation.
-    
+
     The Limber approximation gives:
     C^{ij}_ℓ = ∫ dχ W^i(χ) W^j(χ) P_m(z(χ), k=(ℓ+0.5)/χ)
-    
+
     Parameters
     ----------
     source_functions : dict[str, np.ndarray]
@@ -33,53 +37,55 @@ def compute_cls_limber(
         Matter power spectrum interpolator. Should accept (z, k) and return P_m(z, k).
     results : camb.CAMBdata
         CAMB results object to convert comoving distance to redshift.
-        
+
     Returns
     -------
     dict
         Dictionary mapping tracer pairs (e.g., "uu", "ug") to arrays of C_ℓ values.
     """
     cls_dict: Dict[str, List[float]] = {}
-    
+
     # Get redshift array from chi array using CAMB results
-    z_arr = np.array([results.redshift_at_comoving_radial_distance(chi) for chi in chi_arr])
-    
+    z_arr = np.array(
+        [results.redshift_at_comoving_radial_distance(chi) for chi in chi_arr]
+    )
+
     # Get list of tracer labels
     tracer_labels = list(source_functions.keys())
-    
+
     # Loop over ells
     for i_ell, ell in enumerate(ells):
         computed_cls: Set[str] = set()
-        
+
         # Compute k(χ) = (ℓ + 0.5) / χ for this ell
         k_limber = (ell + 0.5) / chi_arr
-        
+
         # Get P_m(z, k) at each chi point
         pk_arr = np.array([pk_interp.P(z, k_limber[i]) for i, z in enumerate(z_arr)])
-        
+
         # Loop over tracer pairs
         for i, tracer_label_i in enumerate(tracer_labels):
             w_i = source_functions[tracer_label_i]
-            
+
             for j, tracer_label_j in enumerate(tracer_labels):
                 if j < i:
                     # Avoid repeated combinations
                     continue
-                
+
                 w_j = source_functions[tracer_label_j]
-                
+
                 # Check if already computed
                 cl_key = f"{tracer_label_i}{tracer_label_j}"
                 if cl_key in computed_cls or cl_key[::-1] in computed_cls:
                     continue
-                
+
                 # Compute C_ℓ using Limber approximation
                 integrand = w_i * w_j * pk_arr / chi_arr**2
                 cls_ij = np.trapezoid(integrand, x=chi_arr)
-                
+
                 cls_dict.setdefault(cl_key, []).append(cls_ij)
                 computed_cls.add(cl_key)
-    
+
     return {k: np.asarray(v) for k, v in cls_dict.items()}
 
 
@@ -145,3 +151,200 @@ def compute_cls(
                 computed_cls.add(cl_key)
 
     return {k: np.asarray(v) for k, v in cls_dict.items()}
+
+
+def compute_angular_cl(
+    tracer_i: Tracer,
+    tracer_j: Tracer,
+    cosmology: BaseCosmology,
+    ells: np.ndarray,
+    k: np.ndarray,
+    nonlinear: bool = False,
+) -> np.ndarray:
+    """
+    Compute angular power spectrum C_ℓ between two tracers.
+
+    The angular power spectrum is computed using exact integration:
+    C_ℓ^{ij} = (2/π) ∫ dk k² Δ_ℓ^i(k) Δ_ℓ^j(k) P(k, z)
+
+    where Δ_ℓ^i(k) and Δ_ℓ^j(k) are the tracer kernels and P(k, z) is
+    the matter power spectrum.
+
+    Parameters
+    ----------
+    tracer_i : Tracer
+        First tracer instance with computed kernel (call compute_kernel() first).
+    tracer_j : Tracer
+        Second tracer instance with computed kernel (call compute_kernel() first).
+    cosmology : BaseCosmology
+        Cosmology instance for computing matter power spectrum.
+    ells : np.ndarray
+        Array of multipole moments to compute.
+    k : np.ndarray
+        Common k grid for integration in 1/Mpc.
+    z : float, default=0.0
+        Redshift at which to evaluate the power spectrum.
+    nonlinear : bool, default=False
+        If True, use nonlinear matter power spectrum. If False, use linear.
+
+    Returns
+    -------
+    np.ndarray
+        Angular power spectrum C_ℓ values, shape (len(ells),).
+
+    Raises
+    ------
+    ValueError
+        If either tracer's kernel has not been computed.
+
+    Examples
+    --------
+    >>> from corrtracers.tracers import GalaxyClusteringTracer, PeculiarVelocityTracer
+    >>> from corrtracers.cosmology import CCLCosmology
+    >>> # Setup tracers
+    >>> cosmology = CCLCosmology(...)
+    >>> tracer_g = GalaxyClusteringTracer(cosmology, z, nz, ...)
+    >>> tracer_u = PeculiarVelocityTracer(cosmology, z, nz, ...)
+    >>> # Compute kernels
+    >>> ells = np.arange(2, 1001)
+    >>> tracer_g.compute_kernel(ells)
+    >>> tracer_u.compute_kernel(ells)
+    >>> # Compute C_ℓ
+    >>> k_grid = np.logspace(-4, 1, 500)
+    >>> cls_gu = compute_angular_cl(tracer_g, tracer_u, cosmology, ells, k_grid)
+    """
+    # Get kernels from tracers (will raise ValueError if not computed)
+    kernel_i = tracer_i.kernel
+    kernel_j = tracer_j.kernel
+
+    # Compute matter power spectrum at redshift z = 0
+    pk = cosmology.matter_power_spectrum(k, z=0, nonlinear=nonlinear)
+
+    # Evaluate kernels on the grid (both return shape (n_ell, n_k))
+    kernel_i_grid = kernel_i(k, ells)
+    kernel_j_grid = kernel_j(k, ells)
+
+    # Compute integrand: k² Δ_i(k,ℓ) Δ_j(k,ℓ) P(k, z)
+    # k**2 and pk[None, :] broadcast to (n_ell, n_k)
+    integrand = k**2 * kernel_i_grid * kernel_j_grid * pk[None, :]
+
+    # Integrate over k (axis 1) for each ell
+    c_ells = TWO_OVER_PI * np.trapezoid(integrand, x=k, axis=-1)
+
+    return c_ells
+
+
+def _z_from_chi_interpolator(
+    tracer: "Tracer",
+) -> scipy.interpolate.CubicSpline:
+    """
+    Create interpolator to convert comoving distance to redshift.
+
+    Uses the tracer's stored (z, chi) arrays to build an inverse interpolator.
+
+    Parameters
+    ----------
+    tracer : Tracer
+        Tracer instance with computed z and chi arrays.
+
+    Returns
+    -------
+    scipy.interpolate.CubicSpline
+        Interpolator that maps chi -> z.
+    """
+    return scipy.interpolate.CubicSpline(tracer.chi, tracer.z, extrapolate=False)
+
+
+def compute_angular_cl_limber(
+    tracer_i: Tracer,
+    tracer_j: Tracer,
+    cosmology: BaseCosmology,
+    ells: np.ndarray,
+    chi_arr: np.ndarray,
+    nonlinear: bool = False,
+) -> np.ndarray:
+    """
+    Compute angular power spectrum C_ℓ using the Limber approximation.
+
+    The Limber approximation gives:
+    C^{ij}_ℓ = ∫ dχ W^i(χ) W^j(χ) P_m(z(χ), k=(ℓ+0.5)/χ) / χ²
+
+    This is valid for high multipoles where the Bessel function j_ℓ(kχ)
+    is strongly peaked. The approximation simplifies the full 3D integration
+    to a 1D radial integral.
+
+    Parameters
+    ----------
+    tracer_i : Tracer
+        First tracer instance with defined window function.
+    tracer_j : Tracer
+        Second tracer instance with defined window function.
+    cosmology : BaseCosmology
+        Cosmology instance for computing matter power spectrum.
+    ells : np.ndarray
+        Array of multipole moments to compute.
+    chi_arr : np.ndarray
+        Comoving distance grid for integration in Mpc.
+        Should span the range where both window functions are non-zero.
+    nonlinear : bool, default=False
+        If True, use nonlinear matter power spectrum. If False, use linear.
+
+    Returns
+    -------
+    np.ndarray
+        Angular power spectrum C_ℓ values, shape (len(ells),).
+
+    Notes
+    -----
+    The Limber approximation is typically accurate for ℓ > 10-100, depending
+    on the specific tracers and redshift distributions. For low multipoles,
+    use `compute_angular_cl` which performs exact integration.
+
+    The window functions W^i(χ) and W^j(χ) are obtained directly from the
+    tracer instances via their `window_function()` method.
+
+    Examples
+    --------
+    >>> from corrtracers.tracers import GalaxyClusteringTracer, CMBLensingTracer
+    >>> from corrtracers.cosmology import CCLCosmology
+    >>> # Setup tracers
+    >>> cosmology_ccl = CCLCosmology(ccl_cosmo)
+    >>> tracer_g = GalaxyClusteringTracer(cosmology_ccl, z=z_arr, nz=nz_arr, ...)
+    >>> tracer_k = CMBLensingTracer(cosmology_ccl, z_source=1100)
+    >>> # Compute C_ℓ with Limber
+    >>> ells = np.arange(10, 2001)
+    >>> chi_arr = np.linspace(100, 5000, 500)  # Mpc
+    >>> cls_gk = compute_angular_cl_limber(
+    ...     tracer_g, tracer_k, cosmology_ccl, ells, chi_arr, nonlinear=False
+    ... )
+    """
+    # Get window functions at chi_arr points
+    w_i = tracer_i.window_function(chi_arr)
+    w_j = tracer_j.window_function(chi_arr)
+
+    # Convert chi to z using interpolation from tracer_i's stored arrays
+    # (Both tracers should have same cosmology, so either works)
+    chi_to_z = _z_from_chi_interpolator(tracer_i)
+    z_arr = chi_to_z(chi_arr)
+
+    # Handle any NaN values from extrapolation
+    valid_mask = np.isfinite(z_arr)
+    if not np.all(valid_mask):
+        # Restrict to valid range
+        chi_arr = chi_arr[valid_mask]
+        z_arr = z_arr[valid_mask]
+        w_i = w_i[valid_mask]
+        w_j = w_j[valid_mask]
+
+    # Initialize result array
+    # c_ells = np.zeros_like(ells)
+    # Make sure k is strictly increasing, otherwise interpolator complains
+    k_limber = (ells + 0.5)[:, None] / chi_arr[None, :]  # (n_ell, n_chi)
+    pk_arr = cosmology.matter_power_spectrum(k_limber, z=z_arr, nonlinear=nonlinear)
+    # Reshape back to (n_chi, n_chi, n_ell, and reverse back k ordering)
+    # pk_arr = pk_arr.reshape(z_arr.shape + k_limber.shape)[:, ::-1, :]
+    # Note that we computed P(k) for each (chi, k) pair,
+    # But we only need the diagonal term for the Limber approximation
+    # pk_arr = np.diagonal(pk_arr, axis1=0, axis2=1)
+    integrand = w_i * w_j * pk_arr / chi_arr**2
+    return np.trapezoid(integrand, x=chi_arr, axis=-1)
