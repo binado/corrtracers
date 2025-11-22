@@ -148,6 +148,10 @@ class CAMBQuantities:
             self._derived_params = self._results.get_derived_params()
         return self._derived_params
 
+    @property
+    def z_star(self) -> float:
+        return self.derived_params["zstar"]
+
     @results.setter
     def results(self, value: camb.CAMBdata):
         self._results = value
