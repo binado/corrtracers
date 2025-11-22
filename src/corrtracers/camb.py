@@ -11,6 +11,7 @@ from corrtracers.config import Config
 from corrtracers.utils import create_array, get_either, get_required
 
 SPEED_OF_LIGHT = 299792458.0 / 1_000  # km /s
+N_POINTS_DEFAULT_CAMB = 256
 
 
 def get_camb_cosmology_params(**kwargs):
@@ -42,7 +43,7 @@ def get_camb_parameters(
     zmax: float,
     kmax: float,
     lmax: int,
-    nsparse: int = 256,
+    nsparse: int = N_POINTS_DEFAULT_CAMB,
     neutrino_hierarchy: str = "degenerate",
     matter_power_spectrum: Literal["linear", "nonlinear"] = "nonlinear",
     redshift_spacing: Literal["linear", "geometric"] = "geometric",
@@ -99,7 +100,7 @@ class CAMBQuantities:
         kmax: float,
         lmax: int,
         npoints: int,
-        nsparse: int = 256,
+        nsparse: int = N_POINTS_DEFAULT_CAMB,
         *,
         params: Optional[camb.CAMBparams] = None,
         neutrino_hierarchy: str = "degenerate",
