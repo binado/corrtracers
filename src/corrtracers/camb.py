@@ -93,8 +93,14 @@ def get_camb_parameters(
 
 
 class CAMBQuantities:
-    def __init__(
-        self,
+    def __init__(self, params: camb.CAMBparams, z: np.ndarray) -> None:
+        self.params: camb.CAMBparams = params
+        self.redshift_array = z
+        self.results = self.get_results()
+
+    @classmethod
+    def from_arguments(
+        cls,
         zmin: float,
         zmax: float,
         kmax: float,
@@ -109,7 +115,7 @@ class CAMBQuantities:
         windows: Optional[Sequence[SplinedSourceWindow]] = None,
         accuracy_boost: int = 4,
         **kwargs,
-    ) -> None:
+    ) -> "CAMBQuantities":
         if params is None:
             params = get_camb_parameters(
                 zmin,
@@ -123,11 +129,30 @@ class CAMBQuantities:
                 accuracy_boost=accuracy_boost,
                 **kwargs,
             )
-        self.params: camb.CAMBparams = params
-        self.redshift_array = create_array(
-            zmin, zmax, npoints, spacing=redshift_spacing
-        )
-        self.results = self.get_results()
+        z = create_array(zmin, zmax, npoints, spacing=redshift_spacing)
+        return cls(params, z)
+
+    @classmethod
+    def from_config(cls, config: Config, **kwargs) -> "CAMBQuantities":
+        cosmology_config = config["cosmology"]
+        cosmology_kwargs = {
+            k: v for k, v in cosmology_config.items() if isinstance(v, numbers.Number)
+        }
+        defaults = {
+            "zmin": config["angular_power_spectra.camb.zmin"],
+            "zmax": config["angular_power_spectra.camb.zmax"],
+            "kmax": config["kernels.kmax"],
+            "lmax": config["angular_power_spectra.lmax"],
+            "npoints": config["angular_power_spectra.camb.npoints"],
+            "nsparse": config["angular_power_spectra.camb.nsparse"],
+            "neutrino_hierarchy": config["cosmology.camb.neutrino_hierarchy"],
+            "matter_power_spectrum": config["cosmology.camb.matter_power_spectrum"],
+            "redshift_spacing": config["angular_power_spectra.camb.z_spacing"],
+            "accuracy_boost": config["cosmology.camb.accuracy_boost"],
+            **cosmology_kwargs,
+        }
+        merged = {**defaults, **kwargs}
+        return cls.from_arguments(**merged)
 
     @property
     def pk_linear_interpolator(self):
