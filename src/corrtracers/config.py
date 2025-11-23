@@ -36,19 +36,27 @@ class ConfigException(Exception):
 
 
 class Config:
-    def __init__(self, config: dict, sep: str = "."):
+    def __init__(
+        self,
+        config: dict,
+        sep: str = ".",
+        config_file: Optional[Union[str, Path]] = None,
+    ):
         self._config = config
         self.sep = sep
+        self.config_file = config_file
 
     @classmethod
     def from_file(cls, filename: Union[str, Path], sep: str = ".") -> "Config":
         config = read_config_from_file(filename)
-        return cls(config, sep=sep)
+        return cls(config, sep=sep, config_file=filename)
 
     @classmethod
     def from_cli(cls, sep: str = ".", **kwargs):
-        config = read_config_from_cli(**kwargs)
-        return cls(config, sep=sep)
+        parser = get_parser(**kwargs)
+        parsed_args = parser.parse_args()
+        config = read_config_from_file(parsed_args.config_file)
+        return cls(config, sep=sep, config_file=parsed_args.config_file)
 
     @classmethod
     def from_json(cls, json_str: str, sep: str = "."):
