@@ -549,15 +549,7 @@ def compute_angular_cl_limber(
         w_i = w_i[valid_mask]
         w_j = w_j[valid_mask]
 
-    # Initialize result array
-    # c_ells = np.zeros_like(ells)
-    # Make sure k is strictly increasing, otherwise interpolator complains
     k_limber = (ells + 0.5)[:, None] / chi_arr[None, :]  # (n_ell, n_chi)
     pk_arr = cosmology.matter_power_spectrum(k_limber, z=z_arr, nonlinear=nonlinear)
-    # Reshape back to (n_chi, n_chi, n_ell, and reverse back k ordering)
-    # pk_arr = pk_arr.reshape(z_arr.shape + k_limber.shape)[:, ::-1, :]
-    # Note that we computed P(k) for each (chi, k) pair,
-    # But we only need the diagonal term for the Limber approximation
-    # pk_arr = np.diagonal(pk_arr, axis1=0, axis2=1)
     integrand = w_i * w_j * pk_arr / chi_arr**2
     return np.trapezoid(integrand, x=chi_arr, axis=-1)
