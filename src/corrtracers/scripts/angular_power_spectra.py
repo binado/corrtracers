@@ -533,7 +533,11 @@ def compute_angular_power_spectra(config: Config):
                     raise ValueError(f"Unknown method: {method}")
 
                 # Apply BBH damping if needed
-                if apply_damping and ("b" in [label_i, label_j]):
+                if (
+                    apply_damping
+                    and damping_factor is not None
+                    and ("b" in [label_i, label_j])
+                ):
                     cl = cl * damping_factor
 
                 # Create spectrum object
@@ -573,7 +577,11 @@ def compute_angular_power_spectra(config: Config):
                 raise ValueError(f"Unknown method: {method}")
 
             # Apply BBH damping
-            if apply_damping and ("b" in [label_i, label_j]):
+            if (
+                apply_damping
+                and damping_factor is not None
+                and ("b" in [label_i, label_j])
+            ):
                 # Auto-correlation gets damping squared
                 if label_i == label_j == "b":
                     cl = cl * damping_factor**2
