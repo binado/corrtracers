@@ -1,14 +1,161 @@
 """Angular power spectra computation utilities."""
 
-from typing import Any, Dict, List, Set, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 import numpy as np
+import numpy.typing as npt
 import scipy.interpolate
 
 from corrtracers.cosmology import BaseCosmology
-from corrtracers.tracers import Tracer
+from corrtracers.tracers import Tracer, TracerType
 
 TWO_OVER_PI = 2 / np.pi
+
+
+@dataclass
+class AngularPowerSpectrum:
+    """Container for a single angular power spectrum C_ell result.
+
+    This dataclass encapsulates a computed C_ell along with all relevant metadata,
+    providing a clean alternative to nested dictionaries for organizing results.
+
+    Attributes
+    ----------
+    cl : npt.NDArray
+        Angular power spectrum values C_ell, shape (n_ell,)
+    tracer_type_i : TracerType
+        Type of first tracer (e.g., TracerType.PECULIAR_VELOCITY, TracerType.CMB_LENSING)
+    tracer_type_j : TracerType
+        Type of second tracer
+    method : {"exact", "limber"}
+        Integration method used to compute C_ell
+    survey : str, optional
+        Survey name (e.g., "DESI", "LSST") for survey-dependent tracers,
+        or None for survey-independent tracers (CMB, BBH)
+
+    Properties
+    ----------
+    label : str
+        Canonical tracer pair label with alphabetically sorted tracer types.
+        Examples: "gg" (galaxy x galaxy), "ku" (CMB x peculiar velocity),
+        "bb" (BBH x BBH)
+    is_survey_dependent : bool
+        True if either tracer is survey-dependent ('u' or 'g')
+    is_auto_correlation : bool
+        True if both tracers are the same type
+
+    Methods
+    -------
+    filename(ells)
+        Generate output filename following the naming convention
+
+    Examples
+    --------
+    >>> from corrtracers.tracers import GalaxyClusteringTracer, PeculiarVelocityTracer, TracerType
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>>
+    >>> # Create tracers
+    >>> cosmology = CAMBCosmology(...)
+    >>> tracer_g = GalaxyClusteringTracer(cosmology, z, nz, ...)
+    >>> tracer_u = PeculiarVelocityTracer(cosmology, z, nz, ...)
+    >>>
+    >>> # Compute C_ell
+    >>> cl_ug = compute_angular_cl(tracer_u, tracer_g, cosmology, ells, k_arr)
+    >>>
+    >>> # Store in dataclass using tracer types
+    >>> spectrum = AngularPowerSpectrum(
+    ...     cl=cl_ug,
+    ...     tracer_type_i=tracer_u.tracer_type,
+    ...     tracer_type_j=tracer_g.tracer_type,
+    ...     method="exact",
+    ...     survey="DESI"
+    ... )
+    >>>
+    >>> # Access metadata
+    >>> print(spectrum.label)  # "gu" (alphabetically sorted)
+    >>> print(spectrum.filename(ells))  # "cls_gu_exact_survey=DESI.npy"
+    >>> print(spectrum.is_auto_correlation)  # False
+    """
+
+    cl: npt.NDArray
+    tracer_type_i: TracerType
+    tracer_type_j: TracerType
+    method: Literal["exact", "limber"]
+    survey: Optional[str] = None
+
+    @property
+    def label(self) -> str:
+        """Canonical tracer pair label (alphabetically sorted).
+
+        Returns
+        -------
+        str
+            Two-character string with tracer types in alphabetical order.
+            Examples: "bb", "gg", "ku", "ug"
+
+        Notes
+        -----
+        Alphabetical sorting ensures a canonical representation regardless of
+        the order in which tracers were passed to the constructor. This prevents
+        duplicate entries like both "ug" and "gu" for the same physical quantity.
+        """
+        label_i = self.tracer_type_i.value
+        label_j = self.tracer_type_j.value
+        return "".join(sorted([label_i, label_j]))
+
+    @property
+    def is_survey_dependent(self) -> bool:
+        """Check if spectrum involves survey-specific tracers.
+
+        Returns
+        -------
+        bool
+            True if either tracer is peculiar velocity ('u') or galaxy clustering ('g'),
+            which depend on survey-specific redshift distributions.
+        """
+        label_i = self.tracer_type_i.value
+        label_j = self.tracer_type_j.value
+        return "u" in (label_i, label_j) or "g" in (label_i, label_j)
+
+    @property
+    def is_auto_correlation(self) -> bool:
+        """Check if this is an auto-correlation spectrum.
+
+        Returns
+        -------
+        bool
+            True if both tracers have the same type (e.g., uxu, gxg, kxk)
+        """
+        return self.tracer_type_i == self.tracer_type_j
+
+    def filename(self, ells: Optional[npt.NDArray] = None) -> str:
+        """Generate output filename following naming convention.
+
+        Parameters
+        ----------
+        ells : npt.NDArray, optional
+            Multipole array (currently unused, reserved for future extensions)
+
+        Returns
+        -------
+        str
+            Filename for saving C_ell as .npy file
+
+        Examples
+        --------
+        Survey-dependent:
+            cls_ug_exact_survey=DESI.npy
+            cls_gg_limber_survey=LSST.npy
+
+        Survey-independent:
+            cls_bb_exact.npy
+            cls_kk_limber.npy
+        """
+        if self.survey:
+            return f"cls_{self.label}_{self.method}_survey={self.survey}.npy"
+        else:
+            return f"cls_{self.label}_{self.method}.npy"
 
 
 def compute_cls_limber(
