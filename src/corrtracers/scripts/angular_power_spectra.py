@@ -2,7 +2,7 @@
 
 This script implements the calculations from angular_power_spectra_camb.ipynb,
 computing C_ell for multi-tracer combinations (peculiar velocity, galaxy clustering,
-BBH clustering, CMB lensing) using both Limber and exact (non-Limber) integration.
+BBH clustering, CMB lensing) using both Limber and fftlog (non-Limber) integration.
 
 Run as: angular_power_spectra path/to/config.toml
 
@@ -246,7 +246,7 @@ def save_outputs(
     config : Config
         Configuration object (for copying)
     k_arr : array_like, optional
-        k array (if exact method used)
+        k array (if fftlog method used)
     chi_arr_surveys : array_like, optional
         Comoving distance array for surveys
     chi_arr_bbh : array_like, optional
@@ -358,7 +358,7 @@ def compute_angular_power_spectra(config: Config):
     logger.info(f"Computing C_ell for ell = {lmin} to {lmax} ({len(ells)} multipoles)")
 
     # Integration methods
-    methods = config.get("angular_power_spectra.methods", ["exact", "limber"])
+    methods = config.get("angular_power_spectra.methods", ["fftlog", "limber"])
     if isinstance(methods, str):
         methods = [methods]
     logger.info(f"Using methods: {methods}")
@@ -371,7 +371,7 @@ def compute_angular_power_spectra(config: Config):
     nsparse = config.get("angular_power_spectra.camb.nsparse", 256)
     accuracy_boost = config.get("angular_power_spectra.camb.accuracy_boost", 4)
 
-    # k grid for exact integration
+    # k grid for fftlog integration
     kmin = config.get("angular_power_spectra.kmin", 1e-4)
     kmax = config.get("angular_power_spectra.kmax", 100)
     npoints_k = config.get("angular_power_spectra.npoints_k", 1024)
@@ -471,9 +471,9 @@ def compute_angular_power_spectra(config: Config):
         z_star,
     )
 
-    # Compute kernels if exact method is requested
-    if "exact" in methods:
-        logger.info("Computing tracer kernels for exact integration")
+    # Compute kernels if fftlog method is requested
+    if "fftlog" in methods:
+        logger.info("Computing tracer kernels for fftlog integration")
         for survey, tracers in tracers_per_survey.items():
             logger.info(f"  Computing kernels for {survey}")
             tracers["u"].compute_kernel(ells)
@@ -527,8 +527,8 @@ def compute_angular_power_spectra(config: Config):
                 if method == "limber":
                     logger.info(f"  Computing C_ell^{label} (Limber)")
                     cl = compute_angular_cl_limber(t1, t2, cosmo, ells, chi_arr)
-                elif method == "exact":
-                    logger.info(f"  Computing C_ell^{label} (exact)")
+                elif method == "fftlog":
+                    logger.info(f"  Computing C_ell^{label} (fftlog)")
                     cl = compute_angular_cl(t1, t2, cosmo, ells, k_arr)
                 else:
                     raise ValueError(f"Unknown method: {method}")
@@ -541,6 +541,7 @@ def compute_angular_power_spectra(config: Config):
                 spectra.append(
                     AngularPowerSpectrum(
                         cl=cl,
+                        ells=ells,
                         tracer_type_i=t1.tracer_type,
                         tracer_type_j=t2.tracer_type,
                         method=method,
@@ -566,8 +567,8 @@ def compute_angular_power_spectra(config: Config):
             if method == "limber":
                 logger.info(f"  Computing C_ell^{label} (Limber)")
                 cl = compute_angular_cl_limber(t1, t2, cosmo, ells, chi_arr)
-            elif method == "exact":
-                logger.info(f"  Computing C_ell^{label} (exact)")
+            elif method == "fftlog":
+                logger.info(f"  Computing C_ell^{label} (fftlog)")
                 cl = compute_angular_cl(t1, t2, cosmo, ells, k_arr)
             else:
                 raise ValueError(f"Unknown method: {method}")
@@ -597,7 +598,7 @@ def compute_angular_power_spectra(config: Config):
         ells=ells,
         spectra=spectra,
         config=config,
-        k_arr=k_arr if "exact" in methods else None,
+        k_arr=k_arr if "fftlog" in methods else None,
         chi_arr_surveys=chi_arr_surveys,
         chi_arr_bbh=chi_arr_bbh,
         damping_factor=damping_factor,
