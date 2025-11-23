@@ -278,9 +278,8 @@ def save_outputs(
 
     # Save angular power spectra - much simpler with dataclass!
     for spec in spectra:
-        filename = spec.filename(ells)
-        np.save(output_dir / filename, spec.cl)
-        logger.info(f"  Saved {filename}")
+        spec.to_file(output_dir)
+        logger.info(f"  Saved {spec.filename}")
 
     # Save kernels if requested
     save_kernels = config.get("angular_power_spectra.save_kernels", False)
