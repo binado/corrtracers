@@ -22,7 +22,7 @@ def compute_cls_limber(
     Compute angular power spectra using the Limber approximation.
 
     The Limber approximation gives:
-    C^{ij}_ℓ = ∫ dχ W^i(χ) W^j(χ) P_m(z(χ), k=(ℓ+0.5)/χ)
+    C^{ij}_ell = ∫ dχ W^i(χ) W^j(χ) P_m(z(χ), k=(ell+0.5)/χ)
 
     Parameters
     ----------
@@ -41,7 +41,7 @@ def compute_cls_limber(
     Returns
     -------
     dict
-        Dictionary mapping tracer pairs (e.g., "uu", "ug") to arrays of C_ℓ values.
+        Dictionary mapping tracer pairs (e.g., "uu", "ug") to arrays of C_ell values.
     """
     cls_dict: Dict[str, List[float]] = {}
 
@@ -57,7 +57,7 @@ def compute_cls_limber(
     for i_ell, ell in enumerate(ells):
         computed_cls: Set[str] = set()
 
-        # Compute k(χ) = (ℓ + 0.5) / χ for this ell
+        # Compute k(χ) = (ell + 0.5) / χ for this ell
         k_limber = (ell + 0.5) / chi_arr
 
         # Get P_m(z, k) at each chi point
@@ -79,7 +79,7 @@ def compute_cls_limber(
                 if cl_key in computed_cls or cl_key[::-1] in computed_cls:
                     continue
 
-                # Compute C_ℓ using Limber approximation
+                # Compute C_ell using Limber approximation
                 integrand = w_i * w_j * pk_arr / chi_arr**2
                 cls_ij = np.trapezoid(integrand, x=chi_arr)
 
@@ -112,7 +112,7 @@ def compute_cls(
     Returns
     -------
     dict
-        Dictionary mapping tracer pairs (e.g., "uu", "ug") to arrays of C_ℓ values.
+        Dictionary mapping tracer pairs (e.g., "uu", "ug") to arrays of C_ell values.
     """
     cls_dict: Dict[str, List[float]] = {}
     # We have to do some 1D interpolation, so we loop over ells. This is still quite fast
@@ -162,12 +162,12 @@ def compute_angular_cl(
     nonlinear: bool = False,
 ) -> np.ndarray:
     """
-    Compute angular power spectrum C_ℓ between two tracers.
+    Compute angular power spectrum C_ell between two tracers.
 
     The angular power spectrum is computed using exact integration:
-    C_ℓ^{ij} = (2/π) ∫ dk k² Δ_ℓ^i(k) Δ_ℓ^j(k) P(k, z)
+    C_ell^{ij} = (2/π) ∫ dk k² Δ_ell^i(k) Δ_ell^j(k) P(k, z)
 
-    where Δ_ℓ^i(k) and Δ_ℓ^j(k) are the tracer kernels and P(k, z) is
+    where Δ_ell^i(k) and Δ_ell^j(k) are the tracer kernels and P(k, z) is
     the matter power spectrum.
 
     Parameters
@@ -190,7 +190,7 @@ def compute_angular_cl(
     Returns
     -------
     np.ndarray
-        Angular power spectrum C_ℓ values, shape (len(ells),).
+        Angular power spectrum C_ell values, shape (len(ells),).
 
     Raises
     ------
@@ -209,7 +209,7 @@ def compute_angular_cl(
     >>> ells = np.arange(2, 1001)
     >>> tracer_g.compute_kernel(ells)
     >>> tracer_u.compute_kernel(ells)
-    >>> # Compute C_ℓ
+    >>> # Compute C_ell
     >>> k_grid = np.logspace(-4, 1, 500)
     >>> cls_gu = compute_angular_cl(tracer_g, tracer_u, cosmology, ells, k_grid)
     """
@@ -224,7 +224,7 @@ def compute_angular_cl(
     kernel_i_grid = kernel_i(k, ells)
     kernel_j_grid = kernel_j(k, ells)
 
-    # Compute integrand: k² Δ_i(k,ℓ) Δ_j(k,ℓ) P(k, z)
+    # Compute integrand: k² Δ_i(k,ell) Δ_j(k,ell) P(k, z)
     # k**2 and pk[None, :] broadcast to (n_ell, n_k)
     integrand = k**2 * kernel_i_grid * kernel_j_grid * pk[None, :]
 
@@ -264,12 +264,12 @@ def compute_angular_cl_limber(
     nonlinear: bool = False,
 ) -> np.ndarray:
     """
-    Compute angular power spectrum C_ℓ using the Limber approximation.
+    Compute angular power spectrum C_ell using the Limber approximation.
 
     The Limber approximation gives:
-    C^{ij}_ℓ = ∫ dχ W^i(χ) W^j(χ) P_m(z(χ), k=(ℓ+0.5)/χ) / χ²
+    C^{ij}_ell = ∫ dχ W^i(χ) W^j(χ) P_m(z(χ), k=(ell+0.5)/χ) / χ²
 
-    This is valid for high multipoles where the Bessel function j_ℓ(kχ)
+    This is valid for high multipoles where the Bessel function j_ell(kχ)
     is strongly peaked. The approximation simplifies the full 3D integration
     to a 1D radial integral.
 
@@ -292,11 +292,11 @@ def compute_angular_cl_limber(
     Returns
     -------
     np.ndarray
-        Angular power spectrum C_ℓ values, shape (len(ells),).
+        Angular power spectrum C_ell values, shape (len(ells),).
 
     Notes
     -----
-    The Limber approximation is typically accurate for ℓ > 10-100, depending
+    The Limber approximation is typically accurate for ell > 10-100, depending
     on the specific tracers and redshift distributions. For low multipoles,
     use `compute_angular_cl` which performs exact integration.
 
@@ -311,7 +311,7 @@ def compute_angular_cl_limber(
     >>> cosmology_ccl = CCLCosmology(ccl_cosmo)
     >>> tracer_g = GalaxyClusteringTracer(cosmology_ccl, z=z_arr, nz=nz_arr, ...)
     >>> tracer_k = CMBLensingTracer(cosmology_ccl, z_source=1100)
-    >>> # Compute C_ℓ with Limber
+    >>> # Compute C_ell with Limber
     >>> ells = np.arange(10, 2001)
     >>> chi_arr = np.linspace(100, 5000, 500)  # Mpc
     >>> cls_gk = compute_angular_cl_limber(
