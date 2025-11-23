@@ -165,16 +165,18 @@ def compute_cls_limber(
     pk_interp: Any,
     results: Any,
 ) -> Dict[str, np.ndarray]:
-    """
+    r"""
     Compute angular power spectra using the Limber approximation.
 
     The Limber approximation gives:
-    C^{ij}_ell = ∫ dχ W^i(χ) W^j(χ) P_m(z(χ), k=(ell+0.5)/χ)
+    .. math::
+
+        C^{ij}_\ell = \int d\chi  W^i(\chi) W^j(\chi)  P_m(z(\chi), k=(\ell+0.5)/\chi)
 
     Parameters
     ----------
     source_functions : dict[str, np.ndarray]
-        Dictionary mapping tracer labels to their source functions W(χ).
+        Dictionary mapping tracer labels to their source functions W(chi).
         Each source function should be sampled at chi_arr.
     ells : np.ndarray
         Array of multipole moments.
@@ -204,7 +206,7 @@ def compute_cls_limber(
     for i_ell, ell in enumerate(ells):
         computed_cls: Set[str] = set()
 
-        # Compute k(χ) = (ell + 0.5) / χ for this ell
+        # Compute k(chi) = (ell + 0.5) / chi for this ell
         k_limber = (ell + 0.5) / chi_arr
 
         # Get P_m(z, k) at each chi point
@@ -308,13 +310,16 @@ def compute_angular_cl(
     k: np.ndarray,
     nonlinear: bool = False,
 ) -> np.ndarray:
-    """
+    r"""
     Compute angular power spectrum C_ell between two tracers.
 
     The angular power spectrum is computed using exact integration:
-    C_ell^{ij} = (2/π) ∫ dk k² Δ_ell^i(k) Δ_ell^j(k) P(k, z)
 
-    where Δ_ell^i(k) and Δ_ell^j(k) are the tracer kernels and P(k, z) is
+    .. math::
+
+        C_\ell^{ij} = \frac{2}{\pi} \int dk  k^2  \Delta_\ell^i(k)  \Delta_\ell^j(k)  P(k, z)
+
+    where \Delta_\ell^i(k) and \Delta_\ell^j(k) are the tracer kernels and P(k, z) is
     the matter power spectrum.
 
     Parameters
@@ -410,13 +415,15 @@ def compute_angular_cl_limber(
     chi_arr: np.ndarray,
     nonlinear: bool = False,
 ) -> np.ndarray:
-    """
+    r"""
     Compute angular power spectrum C_ell using the Limber approximation.
 
     The Limber approximation gives:
-    C^{ij}_ell = ∫ dχ W^i(χ) W^j(χ) P_m(z(χ), k=(ell+0.5)/χ) / χ²
+    .. math::
 
-    This is valid for high multipoles where the Bessel function j_ell(kχ)
+        C^{ij}_\ell = \int d\chi  W^i(\chi) W^j(\chi)  P_m(z(\chi), k=(\ell+0.5)/\chi) / \chi^2
+
+    This is valid for high multipoles where the Bessel function j_ell(kchi)
     is strongly peaked. The approximation simplifies the full 3D integration
     to a 1D radial integral.
 
@@ -447,7 +454,7 @@ def compute_angular_cl_limber(
     on the specific tracers and redshift distributions. For low multipoles,
     use `compute_angular_cl` which performs exact integration.
 
-    The window functions W^i(χ) and W^j(χ) are obtained directly from the
+    The window functions W^i(chi) and W^j(chi) are obtained directly from the
     tracer instances via their `window_function()` method.
 
     Examples
