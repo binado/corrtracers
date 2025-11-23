@@ -1,6 +1,7 @@
 """Angular power spectra computation utilities."""
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 import numpy as np
@@ -133,13 +134,67 @@ class AngularPowerSpectrum:
         """
         return self.tracer_type_i == self.tracer_type_j
 
-    def filename(self, ells: Optional[npt.NDArray] = None) -> str:
-        """Generate output filename following naming convention.
+    def to_file(self, base_path: Optional[Path] = None) -> None:
+        """Save the angular power spectrum to a .npy file.
 
         Parameters
         ----------
-        ells : npt.NDArray, optional
-            Multipole array (currently unused, reserved for future extensions)
+        base_path : Path, optional
+            Base directory to save the file. If None, saves in the current directory.
+
+        Returns
+        -------
+        None
+        """
+        import os
+
+        filename = self.filename
+        if base_path is not None:
+            os.makedirs(base_path, exist_ok=True)
+            filepath = base_path / filename
+        else:
+            filepath = Path(filename)
+
+        np.savez(filepath.with_suffix(".npz"), cl=self.cl, ells=self.ells)
+
+    @classmethod
+    def from_file(cls, filepath: Path) -> "AngularPowerSpectrum":
+        """Load an AngularPowerSpectrum from a .npz file.
+
+        Parameters
+        ----------
+        filepath : Path
+            Path to the .npz file containing the saved spectrum.
+
+        Returns
+        -------
+        AngularPowerSpectrum
+            Loaded AngularPowerSpectrum instance.
+        """
+        data = np.load(filepath)
+        parts = filepath.stem.split("_")
+        # parts = ['cls', 'label', 'method', 'survey'] or ['cls', 'label', 'method']
+        if len(parts) == 4:
+            _, label, method, survey = parts
+        else:
+            _, label, method = parts
+            survey = None
+        cl = data["cl"]
+        ells = data["ells"]
+        label_i, label_j = sorted([label[0], label[1]])
+        tracer_type_i = TracerType(label_i)
+        tracer_type_j = TracerType(label_j)
+        if method not in {"fftlog", "limber"}:
+            raise ValueError(f"Unknown method '{method}' in filename.")
+
+        # Type cast to satisfy the Literal type
+        method_literal: Literal["fftlog", "limber"] = method  # type: ignore
+
+        return cls(cl, ells, tracer_type_i, tracer_type_j, method_literal, survey)
+
+    @property
+    def filename(self) -> str:
+        """Generate output filename following naming convention.
 
         Returns
         -------
@@ -157,9 +212,9 @@ class AngularPowerSpectrum:
             cls_kk_limber.npy
         """
         if self.survey:
-            return f"cls_{self.label}_{self.method}_survey={self.survey}.npy"
+            return f"cls_{self.label}_{self.method}_{self.survey}.npz"
         else:
-            return f"cls_{self.label}_{self.method}.npy"
+            return f"cls_{self.label}_{self.method}.npz"
 
 
 def compute_cls_limber(
