@@ -24,11 +24,13 @@ class AngularPowerSpectrum:
     ----------
     cl : npt.NDArray
         Angular power spectrum values C_ell, shape (n_ell,)
+    ells: npt.NDArray
+        Multipole moments corresponding to C_ell, shape (n_ell,)
     tracer_type_i : TracerType
         Type of first tracer (e.g., TracerType.PECULIAR_VELOCITY, TracerType.CMB_LENSING)
     tracer_type_j : TracerType
         Type of second tracer
-    method : {"exact", "limber"}
+    method : {"fftlog", "limber"}
         Integration method used to compute C_ell
     survey : str, optional
         Survey name (e.g., "DESI", "LSST") for survey-dependent tracers,
@@ -66,22 +68,24 @@ class AngularPowerSpectrum:
     >>> # Store in dataclass using tracer types
     >>> spectrum = AngularPowerSpectrum(
     ...     cl=cl_ug,
+    ...     ells=ells,
     ...     tracer_type_i=tracer_u.tracer_type,
     ...     tracer_type_j=tracer_g.tracer_type,
-    ...     method="exact",
+    ...     method="fftlog",
     ...     survey="DESI"
     ... )
     >>>
     >>> # Access metadata
     >>> print(spectrum.label)  # "gu" (alphabetically sorted)
-    >>> print(spectrum.filename(ells))  # "cls_gu_exact_survey=DESI.npy"
+    >>> print(spectrum.filename(ells))  # "cls_gu_fftlog_survey=DESI.npy"
     >>> print(spectrum.is_auto_correlation)  # False
     """
 
     cl: npt.NDArray
+    ells: npt.NDArray
     tracer_type_i: TracerType
     tracer_type_j: TracerType
-    method: Literal["exact", "limber"]
+    method: Literal["fftlog", "limber"]
     survey: Optional[str] = None
 
     @property
@@ -145,11 +149,11 @@ class AngularPowerSpectrum:
         Examples
         --------
         Survey-dependent:
-            cls_ug_exact_survey=DESI.npy
+            cls_ug_fftlog_survey=DESI.npy
             cls_gg_limber_survey=LSST.npy
 
         Survey-independent:
-            cls_bb_exact.npy
+            cls_bb_fftlog.npy
             cls_kk_limber.npy
         """
         if self.survey:
@@ -245,7 +249,7 @@ def compute_cls(
     pk_lin: np.ndarray,
 ) -> Dict[str, np.ndarray]:
     """
-    Compute angular power spectra using the exact integration.
+    Compute angular power spectra using the fftlog integration.
 
     Parameters
     ----------
@@ -313,7 +317,7 @@ def compute_angular_cl(
     r"""
     Compute angular power spectrum C_ell between two tracers.
 
-    The angular power spectrum is computed using exact integration:
+    The angular power spectrum is computed using fftlog integration:
 
     .. math::
 
@@ -452,7 +456,7 @@ def compute_angular_cl_limber(
     -----
     The Limber approximation is typically accurate for ell > 10-100, depending
     on the specific tracers and redshift distributions. For low multipoles,
-    use `compute_angular_cl` which performs exact integration.
+    use `compute_angular_cl` which performs fftlog integration.
 
     The window functions W^i(chi) and W^j(chi) are obtained directly from the
     tracer instances via their `window_function()` method.
