@@ -592,6 +592,7 @@ def compute_angular_power_spectra(config: Config):
             spectra.append(
                 AngularPowerSpectrum(
                     cl=cl,
+                    ells=ells,
                     tracer_type_i=t1.tracer_type,
                     tracer_type_j=t2.tracer_type,
                     method=method,
