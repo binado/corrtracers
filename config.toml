@@ -1,7 +1,7 @@
 # Path to the directory with the data files
 input_dir = "inputs"
 # Path to output directory
-output_dir = "."
+output_dir = "outputs"
 # Which surveys to include in the calculations
 surveys = ["DESI", "4HS", "LSST"]
 
@@ -64,15 +64,38 @@ npoints = 4096
 chi_min = 1e-2
 
 [angular_power_spectra.camb]
-zmin = 1e-4
-zmax = 0.5
+# Configuration for the new angular_power_spectra.py script
+# (legacy script uses zmin/zmax directly from tracers)
+zmin = 1e-3
+# Maximum redshift for survey tracers (u, g)
+zmax_surveys = 1.0
+# Maximum redshift for BBH tracer
+zmax_bbh = 3.0
 z_spacing = "linear"
-# Grid size for non-limber integration
-npoints = 4096
+# Grid size for redshift/chi integration
+npoints = 1024
 # Grid size for internal CAMB interpolation. Maximum is 256
 nsparse = 256
-# Number of CPU threads for bessel function computation
+# Increase grid resolution for internal CAMB computations
+accuracy_boost = 4
+# Number of CPU threads for bessel function computation (legacy script only)
 nthreads = 8
+
+# Integration method settings (for new angular_power_spectra.py script)
+# Which methods to use for C_ℓ computation: "exact", "limber", or both
+methods = ["exact", "limber"]
+# k grid for exact (non-Limber) integration
+kmin = 1e-4
+kmax = 100
+npoints_k = 1024
+# chi grid size for Limber integration
+npoints_chi = 1024
+# Whether to save tracer kernels as .npy files
+save_kernels = true
+# Whether to save window functions as .npy files
+save_window_functions = false
+# Whether to apply BBH Gaussian beam damping factor
+apply_bbh_damping = true
 
 [tracers.cmb_lensing]
 zmin = 1e-1
@@ -85,6 +108,8 @@ include = true
 zmin = 1e-3
 zmax = 0.5
 z_spacing = "linear"
+# Velocity uncertainty parameter (for new angular_power_spectra.py script)
+alpha = 0.2
 
 [tracers.galaxy_clustering]
 include = true
@@ -111,6 +136,8 @@ confidence_area_min = 50
 # Characteristic sky area uncertainty in degrees^2
 # to compute damping factor for BBH Cls
 sky_area_uncertainty = 200
+# Number of BBH merger events (for new angular_power_spectra.py script)
+n_events = 50
 
 [tracers.binary_black_holes.bias]
 # Type of bias {constant, power_law}
