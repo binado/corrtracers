@@ -9,6 +9,6 @@ dependencies:
 - pyccl=3.2.1
 - python=3.13.7
 - pip:
-  - corrtracers==0.1.0
+  - -e ./
   - fftloggin==0.2.1
   - tomli==2.2.1
