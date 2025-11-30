@@ -56,7 +56,7 @@ def get_cosmology(**kwargs) -> ccl.Cosmology:
 
 class BaseCosmology:
     @staticmethod
-    def scale_factor(z: npt.ArrayLike) -> np.ndarray:
+    def scale_factor(z: npt.ArrayLike) -> npt.NDArray:
         z = np.asanyarray(z)
         return 1 / (1 + z)
 
@@ -70,15 +70,15 @@ class BaseCosmology:
         """Hubble constant in km/s/Mpc."""
         raise NotImplementedError
 
-    def luminosity_distance(self, z: npt.ArrayLike) -> np.ndarray:
+    def luminosity_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         raise NotImplementedError
 
-    def comoving_radial_distance(self, z: npt.ArrayLike) -> np.ndarray:
+    def comoving_radial_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         raise NotImplementedError
 
     def hubble_parameter(
         self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
-    ):
+    ) -> npt.NDArray:
         raise NotImplementedError
 
     @property
@@ -86,7 +86,7 @@ class BaseCosmology:
         """Total matter density parameter (Omega_c + Omega_b)."""
         raise NotImplementedError
 
-    def normalized_growth_factor(self, z: npt.ArrayLike) -> np.ndarray:
+    def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
         """
         Compute linear growth factor D(z) normalized to D(z=0)=1.
 
@@ -102,7 +102,7 @@ class BaseCosmology:
         """
         raise NotImplementedError
 
-    def growth_rate(self, z: npt.ArrayLike) -> np.ndarray:
+    def growth_rate(self, z: npt.ArrayLike) -> npt.NDArray:
         """
         Compute growth rate f(z) = d ln D / d ln a.
 
@@ -126,7 +126,7 @@ class BaseCosmology:
         k: npt.ArrayLike,
         z: npt.ArrayLike = 0.0,
         nonlinear: bool = False,
-    ) -> np.ndarray:
+    ) -> npt.NDArray:
         """
         Compute matter power spectrum P(k, z).
 
@@ -173,11 +173,11 @@ class CCLCosmology(BaseCosmology):
         """Total matter density parameter (Omega_c + Omega_b)."""
         return self._cosmo["Omega_c"] + self._cosmo["Omega_b"]
 
-    def luminosity_distance(self, z: npt.ArrayLike) -> np.ndarray:
+    def luminosity_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         a = self.scale_factor(z)
         return ccl.luminosity_distance(self._cosmo, a)
 
-    def comoving_radial_distance(self, z: npt.ArrayLike) -> np.ndarray:
+    def comoving_radial_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         a = self.scale_factor(z)
         return ccl.comoving_radial_distance(self._cosmo, a)
 
@@ -191,14 +191,14 @@ class CCLCosmology(BaseCosmology):
         a = self.scale_factor(z)
         return H_0 * ccl.h_over_h0(self._cosmo, a)
 
-    def normalized_growth_factor(self, z: npt.ArrayLike) -> np.ndarray:
+    def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute linear growth factor D(z) normalized to D(z=0)=1."""
         a = self.scale_factor(z)
         d_a = ccl.growth_factor(self._cosmo, a)
         d_0 = ccl.growth_factor(self._cosmo, 1.0)
         return d_a / d_0
 
-    def growth_rate(self, z: npt.ArrayLike) -> np.ndarray:
+    def growth_rate(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute growth rate f(z) = d ln D / d ln a."""
         a = self.scale_factor(z)
         return ccl.growth_rate(self._cosmo, a)
@@ -208,7 +208,7 @@ class CCLCosmology(BaseCosmology):
         k: npt.ArrayLike,
         z: npt.ArrayLike = 0.0,
         nonlinear: bool = False,
-    ) -> np.ndarray:
+    ) -> npt.NDArray:
         """Compute matter power spectrum P(k, z)."""
         a = self.scale_factor(z)
         if nonlinear:
@@ -242,11 +242,11 @@ class CAMBCosmology(BaseCosmology):
         h = params.H0 / 100
         return (params.ombh2 + params.omch2) / h**2
 
-    def luminosity_distance(self, z: npt.ArrayLike) -> np.ndarray:
+    def luminosity_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         z = np.asarray(z)
         return self.results.luminosity_distance(z)
 
-    def comoving_radial_distance(self, z: npt.ArrayLike) -> np.ndarray:
+    def comoving_radial_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         z = np.asarray(z)
         # CAMB doesn't like 0 dim arrays, so we ensure at least 1D to respect type checking
         if z.ndim == 0:
@@ -256,19 +256,19 @@ class CAMBCosmology(BaseCosmology):
 
     def hubble_parameter(
         self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
-    ):
+    ) -> npt.NDArray:
         z = np.asarray(z)
         if units == "inverse_Mpc":
             return self.results.h_of_z(z)
         else:
             return self.results.hubble_parameter(z)
 
-    def normalized_growth_factor(self, z: npt.ArrayLike) -> np.ndarray:
+    def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute linear growth factor D(z) normalized to D(z=0)=1."""
         z = np.asarray(z)
         return self.quantities.growth_function_interpolator(z)
 
-    def growth_rate(self, z: npt.ArrayLike) -> np.ndarray:
+    def growth_rate(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute growth rate f(z) = d ln D / d ln a."""
         z = np.asarray(z)
         return self.quantities.growth_rate_interpolator(z)
@@ -278,7 +278,7 @@ class CAMBCosmology(BaseCosmology):
         k: npt.ArrayLike,
         z: npt.ArrayLike = 0.0,
         nonlinear: bool = False,
-    ) -> np.ndarray:
+    ) -> npt.NDArray:
         """Compute matter power spectrum P(k, z)."""
         z = np.asarray(z)
         k = np.asarray(k)
