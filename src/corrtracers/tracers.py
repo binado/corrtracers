@@ -10,7 +10,7 @@ import scipy.interpolate
 from camb.sources import SplinedSourceWindow
 
 from corrtracers.bessel import los_integral, spherical_bessel
-from corrtracers.camb import CAMBQuantities, N_POINTS_DEFAULT_CAMB
+from corrtracers.camb import N_POINTS_DEFAULT_CAMB, CAMBQuantities
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.kernel import Kernel
@@ -121,16 +121,18 @@ class Tracer(ABC):
         bias: float = 0.1,
         lowring: bool = True,
         padding_nfolds: int = 2,
-        derivative: bool = False,
+        derivative_order: int = 0,
         transfer_k: Optional[Callable] = None,
     ) -> Kernel:
-        """
+        r"""
         Generic kernel computation using FFTLog.
 
         The kernel is computed as:
-        Δ_ℓ(k) = T(k) * ∫ dχ W(χ) D(z(χ)) j_ℓ(kχ)
+        .. math::
+            \Delta_\ell(k) = T(k) * \int dχ W(χ) D(z(χ)) j_\ell^(n)(kχ)
 
         where W(χ) is the window function, D(z) is the growth factor,
+        j_\ell^(n) is the n-th derivative of the spherical Bessel function,
         and T(k) is an optional k-dependent transfer function.
 
         Parameters
@@ -149,8 +151,9 @@ class Tracer(ABC):
             Whether to use low-ringing condition in FFTLog.
         padding_nfolds : int, default=2
             Number of padding folds to reduce aliasing artifacts.
-        derivative : bool, default=False
-            Whether to use derivative of spherical Bessel function.
+        derivative_order : int, default=0
+            Order of derivative of spherical Bessel function.
+            Must be >= 0. Set to 0 for standard j_\ell(x), 1 for j'_\ell(x), etc.
         transfer_k : Callable, optional
             k-dependent transfer function T(k) to multiply the result.
             Should accept k array and return array of same shape.
@@ -184,7 +187,7 @@ class Tracer(ABC):
             nfftlog,
             bias,
             lowring,
-            derivative=derivative,
+            derivative_order=derivative_order,
             padding_nfolds=padding_nfolds,
         )
 
@@ -211,11 +214,12 @@ class Tracer(ABC):
         lowring: bool = True,
         padding_nfolds: int = 2,
     ) -> Kernel:
-        """
-        Compute tracer kernel Δ_ℓ(k) using FFTLog.
+        r"""
+        Compute tracer kernel \Delta_\ell(k) using FFTLog.
 
         The kernel is computed as:
-        Δ_ℓ(k) = ∫ dχ W(χ) D(z(χ)) j_ℓ(kχ)
+        .. math::
+            \Delta_\ell(k) = \int dχ W(χ) D(z(χ)) j_\ell(kχ)
 
         where W(χ) is the window function and D(z) is the growth factor.
 
@@ -240,7 +244,7 @@ class Tracer(ABC):
         -------
         Kernel
             Kernel object with k, kernel arrays and 2D interpolation capability.
-            The kernel can be evaluated at arbitrary (k, ℓ) points using
+            The kernel can be evaluated at arbitrary (k, \ell) points using
             kernel(k_vals, ell_vals).
 
         Examples
@@ -261,7 +265,7 @@ class Tracer(ABC):
             bias=bias,
             lowring=lowring,
             padding_nfolds=padding_nfolds,
-            derivative=False,
+            derivative_order=0,
             transfer_k=None,
         )
         self._kernel = result
@@ -293,7 +297,7 @@ class PeculiarVelocityTracer(Tracer):
             Redshift array.
         nz : array_like
             Absolute number density dn/dz (not normalized).
-            Total number of galaxies computed as N = ∫ nz dz.
+            Total number of galaxies computed as N = \int nz dz.
         sky_area : float
             Survey sky area in steradians.
         alpha : float, optional
@@ -351,7 +355,7 @@ class PeculiarVelocityTracer(Tracer):
         """
         Compute shot noise for peculiar velocities.
 
-        N_u = (H_0 * alpha)^2 * (Omega_survey) * integral[dn/dchi * chi^2]
+        N_u = (H_0 * alpha)^2 * (Omega_survey) * \int dn/dchi * chi^2
         """
         H0 = self.cosmology.H0
         # Convert dn/dz to dn/dchi
@@ -375,9 +379,10 @@ class PeculiarVelocityTracer(Tracer):
         Compute peculiar velocity kernel with derivative Bessel and 1/k transfer.
 
         The kernel is computed as:
-        Δ^u_ℓ(k) = (1/k) * ∫ dχ W^u(χ) D(z(χ)) j'_ℓ(kχ)
+        .. math::
+            \Delta^u_\ell(k) = (1/k) * \int dχ W^u(χ) D(z(χ)) j'_\ell(kχ)
 
-        where j'_ℓ is the derivative of the spherical Bessel function
+        where j'_\ell is the first derivative of the spherical Bessel function
         and the 1/k factor accounts for the velocity transfer function.
 
         Parameters
@@ -410,7 +415,7 @@ class PeculiarVelocityTracer(Tracer):
             bias=bias,
             lowring=lowring,
             padding_nfolds=padding_nfolds,
-            derivative=True,
+            derivative_order=1,
             transfer_k=lambda k: 1.0 / k,
         )
         self._kernel = result
@@ -442,7 +447,7 @@ class GalaxyClusteringTracer(Tracer):
             Redshift array.
         nz : array_like
             Absolute number density dn/dz (not normalized).
-            Total number of galaxies computed as N = ∫ nz dz.
+            Total number of galaxies computed as N = \int nz dz.
         sky_area : float
             Survey sky area in steradians.
         bias : float or array_like, optional

@@ -2,10 +2,10 @@
 
 from typing import Tuple
 
+import fftloggin
 import numpy as np
 import numpy.typing as npt
 import scipy.interpolate
-import fftloggin
 from fftloggin.kernels import SphericalBesselJKernel
 
 
@@ -15,7 +15,7 @@ def create_fftlog_and_grid(
     n: int,
     bias: npt.ArrayLike,
     lowring: bool,
-    derivative: bool = False,
+    derivative_order: int = 0,
     padding_nfolds: int = 1,
 ) -> Tuple[fftloggin.FFTLog, fftloggin.Grid, np.ndarray]:
     """
@@ -33,8 +33,9 @@ def create_fftlog_and_grid(
         FFTLog bias parameter.
     lowring : bool
         Whether to use low-ringing condition.
-    derivative : bool, optional
-        Whether to use derivative of spherical Bessel function, by default False.
+    derivative_order : int, optional
+        Order of derivative of spherical Bessel function, by default 0.
+        Must be >= 0. Set to 0 for standard j_\ell(x), 1 for j'_\ell(x), etc.
     padding_nfolds : int, optional
         Number of folds for padding, by default 1.
 
@@ -43,6 +44,9 @@ def create_fftlog_and_grid(
     tuple
         FFTLog instance, Grid instance, and mask array.
     """
+    if derivative_order < 0:
+        raise ValueError(f"derivative_order must be >= 0, got {derivative_order}")
+
     # Starting by computing the geometric center of the chi array
     chi_center = np.sqrt(chi[..., 0] * chi[..., -1])
     # Compute log-spacing for input chi array used in FFTLog
@@ -56,8 +60,8 @@ def create_fftlog_and_grid(
     # centralize kr around the peak of the Bessel function, kr = ell + 1/2
     kr = ells_batched + 0.5
     kernel = SphericalBesselJKernel(ells_batched)
-    if derivative:
-        kernel = kernel.derive(1)
+    if derivative_order > 0:
+        kernel = kernel.derive(derivative_order)
     fftlog = fftloggin.FFTLog(kernel, n, dlog, bias, lowring=lowring, kr=kr)
     grid = fftlog.create_grid(r=chi_fftlog)
     # Create masks by comparing log-spaced grid to original array
