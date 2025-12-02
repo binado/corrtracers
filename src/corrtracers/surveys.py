@@ -1,3 +1,5 @@
+from abc import ABC
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Optional, Tuple
@@ -196,3 +198,166 @@ def interpolate_survey_data(
     nz_interp = dndz["cz_hist"].to_numpy()
     z_arr = np.atleast_1d(z_arr)
     return safe_interpolate(z_interp, nz_interp, z_arr, **kwargs)
+
+
+@dataclass
+class Survey(ABC):
+    """
+    Abstract base class for survey observations.
+
+    Surveys provide the redshift distribution n(z) and observational
+    characteristics (sky coverage, etc.) needed for tracer computations.
+    """
+
+    name: str
+    sky_area: float
+
+    def __post_init__(self):
+        if self.sky_area <= 0:
+            raise ValueError("Sky area must be positive.")
+        elif self.sky_area > 4 * np.pi:
+            raise ValueError("Sky area cannot exceed 4\pi steradians.")
+
+
+class NumberCountsSurvey(Survey):
+    """
+    Survey with number density distribution n(z).
+
+    This class encapsulates galaxy survey data including the redshift
+    distribution and sky coverage. It computes derived quantities like
+    the total number of objects and normalized redshift distribution.
+
+    Parameters
+    ----------
+    z : array_like
+        Redshift array
+    nz : array_like
+        Unnormalized number density dn/dz. The total number of objects
+        is computed as ∫ dn/dz dz.
+    sky_area : float
+        Sky coverage in steradians
+    name : str, optional
+        Survey identifier (e.g., "DESI", "LSST", "4HS")
+
+    Attributes
+    ----------
+    z : np.ndarray
+        Redshift array
+    nz : np.ndarray
+        Unnormalized number density dn/dz
+    normalized_nz : np.ndarray
+        Normalized n(z) such that ∫ n(z) dz = 1
+    sky_area : float
+        Sky coverage in steradians
+    total_number : float
+        Total number of objects: ∫ dn/dz dz
+    name : str or None
+        Survey identifier
+
+    Examples
+    --------
+    >>> z = np.linspace(0.01, 0.5, 100)
+    >>> nz = np.exp(-((z - 0.3)**2) / 0.1**2)  # Gaussian distribution
+    >>> survey = NumberCountsSurvey(z, nz, sky_area=0.436, name="Example")
+    >>> print(survey.total_number)
+    >>> print(np.trapezoid(survey.normalized_nz, survey.z))  # Should be ~1.0
+    """
+
+    def __init__(
+        self,
+        name: str,
+        z: npt.ArrayLike,
+        nz: npt.ArrayLike,
+        sky_area: float,
+    ):
+        self._z = np.asarray(z)
+        self._nz = np.asarray(nz)
+
+        # Compute total number of objects
+        self._total_number: float = float(np.trapezoid(self._nz, self._z))
+
+        # Compute normalized distribution
+        if self._total_number > 0:
+            self._normalized_nz = self._nz / self._total_number
+        else:
+            # Avoid division by zero for empty surveys
+            self._normalized_nz = self._nz
+
+        super().__init__(name=name, sky_area=sky_area)
+
+    @property
+    def z(self) -> np.ndarray:
+        """Redshift array."""
+        return self._z
+
+    @property
+    def nz(self) -> np.ndarray:
+        """Unnormalized number density dn/dz."""
+        return self._nz
+
+    @property
+    def normalized_nz(self) -> np.ndarray:
+        """
+        Normalized redshift distribution.
+
+        Returns n(z) such that ∫ n(z) dz = 1.
+        """
+        return self._normalized_nz
+
+    @property
+    def total_number(self) -> float:
+        """
+        Total number of objects in survey.
+
+        Computed as ∫ dn/dz dz.
+        """
+        return self._total_number
+
+    @property
+    def shot_noise(self) -> float:
+        """
+        Return shot noise variance of number counts.
+
+        Returns
+        -------
+        float
+            Shot noise variance of number counts.
+        """
+        return self.sky_area / self._total_number
+
+    @classmethod
+    def from_file(
+        cls,
+        survey_name: str,
+        input_dir: Path = DATA_DIR,
+    ) -> "NumberCountsSurvey":
+        """
+        Load survey from data files.
+
+        Uses existing load_survey_data infrastructure to read
+        survey-specific data files.
+
+        Parameters
+        ----------
+        survey_name : str
+            Name of survey ("SDSS", "DESI", "4HS", "LSST")
+        input_dir : Path, optional
+            Directory containing input data files
+
+        Returns
+        -------
+        NumberCountsSurvey
+            Survey instance with loaded data
+
+        Examples
+        --------
+        >>> survey = NumberCountsSurvey.from_file("DESI")
+        >>> print(survey.name, survey.total_number)
+        """
+        sky_area, dndz_df = load_survey_data(survey_name, input_dir)
+        return cls(
+            name=survey_name,
+            z=dndz_df["z"].to_numpy(),
+            nz=dndz_df["cz_hist"].to_numpy(),
+            sky_area=sky_area,
+        )

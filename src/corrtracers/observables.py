@@ -1,0 +1,552 @@
+"""Cosmological observables built from kernel contributions."""
+
+from abc import ABC, abstractmethod
+from typing import Dict, Generic, List, Optional, TypeVar
+
+import numpy as np
+import numpy.typing as npt
+
+from corrtracers.cosmology import BaseCosmology
+from corrtracers.kernel import (
+    DensityKernel,
+    DensityPNGKernel,
+    Kernel,
+    KernelInterpolator,
+    PeculiarVelocityKernel,
+)
+from corrtracers.surveys import NumberCountsSurvey, Survey
+from corrtracers.tracers import TracerType
+
+S = TypeVar("S", bound=Survey)
+
+
+class Observable(ABC, Generic[S]):
+    """
+    Physical observable built from one or more kernel contributions.
+
+    An observable aggregates multiple Kernel contributions and sums their
+    kernels to produce a total kernel for C_ell computation. The total kernel
+    is:
+
+    .. math::
+
+        \\Delta_{\\ell}^{\\mathrm{total}}(k) = \\sum_i \\Delta_{\\ell}^{(i)}(k)
+
+    where the sum runs over all contributions (density, RSD, lensing, etc.).
+
+    Attributes
+    ----------
+    tracer_type : TracerType
+        Type identifier for this observable
+    cosmology : BaseCosmology
+        Cosmology instance
+    survey : S
+        Survey data (can be any Survey subclass)
+    kernels : List[Kernel]
+        List of kernel contributions
+    _total_kernel : Optional[KernelInterpolator]
+        Cached summed kernel
+
+    Examples
+    --------
+    >>> from corrtracers.cosmology import CCLCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey
+    >>> from corrtracers.kernel import DensityKernel
+    >>> cosmology = CCLCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+    >>> ells = np.arange(2, 1001)
+    >>> kernel = number_counts.compute_kernel(ells)
+    """
+
+    tracer_type: TracerType  # Set by subclasses
+
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        survey: S,
+        kernels: List[Kernel],
+    ):
+        """
+        Initialize observable.
+
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance
+        survey : S
+            Survey data (can be any Survey subclass)
+        kernels : List[Kernel]
+            List of kernel contributions to sum
+
+        Raises
+        ------
+        ValueError
+            If kernels use different cosmology instances
+        """
+        self.cosmology = cosmology
+        self.survey = survey
+        self.kernels = kernels
+        self._total_kernel: Optional[KernelInterpolator] = None
+        self._kernel_cache: Dict[tuple, list[KernelInterpolator]] = {}
+
+        # Validate all kernels use same cosmology
+        for kernel in kernels:
+            if kernel.cosmology is not cosmology:
+                raise ValueError("All kernels must use same cosmology instance")
+
+    @property
+    def z(self) -> np.ndarray:
+        """Redshift array from survey."""
+        return self.survey.z
+
+    @property
+    def chi(self) -> np.ndarray:
+        """Comoving distance array."""
+        return self.cosmology.comoving_radial_distance(self.z)
+
+    @abstractmethod
+    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+        """
+        Compute noise power spectrum for this observable.
+
+        Returns
+        -------
+        np.ndarray
+            Noise power spectrum
+        """
+        pass
+
+    def _compute_kernel_interpolators(
+        self,
+        ells: npt.ArrayLike,
+        **kwargs,
+    ) -> list[KernelInterpolator]:
+        """
+        Compute and cache kernel interpolators for all contributions.
+
+        Parameters
+        ----------
+        ells : array_like
+            Multipole moments
+        **kwargs
+            Additional arguments passed to kernel.compute_kernel()
+
+        Returns
+        -------
+        list[KernelInterpolator]
+            List of kernel interpolators for each contribution
+        """
+        ells = np.asarray(ells)
+        cache_key = tuple(ells)
+
+        # Check cache
+        if cache_key in self._kernel_cache:
+            return self._kernel_cache[cache_key]
+
+        # Cache miss: clear and recompute
+        self._kernel_cache.clear()
+
+        kernel_results: list[KernelInterpolator] = []
+        for kernel_contrib in self.kernels:
+            kernel_contrib.compute_kernel(ells, **kwargs)
+            kernel_results.append(kernel_contrib.kernel)
+
+        self._kernel_cache[cache_key] = kernel_results
+        return kernel_results
+
+    def clear_cache(self) -> None:
+        """
+        Clear cached kernel interpolators.
+
+        This can be called to free memory or force recomputation on the next call
+        to compute_kernel().
+        """
+        self._kernel_cache.clear()
+
+    def compute_kernel(
+        self,
+        ells: npt.ArrayLike,
+        k: npt.ArrayLike,
+        **kwargs,
+    ) -> npt.NDArray:
+        """
+        Compute total kernel by summing kernel contributions.
+
+        Process:
+        1. Get or compute kernel interpolators for each contribution (cached by ells)
+        2. Interpolate all kernels to common k grid
+        3. Sum kernels
+
+        .. math::
+
+            \\Delta_{\\ell}^{\\mathrm{total}}(k) = \\sum_i \\Delta_{\\ell}^{(i)}(k)
+
+        Parameters
+        ----------
+        ells : array_like
+            Multipole moments
+        k : array_like
+            Wavenumbers
+        **kwargs
+            Additional arguments passed to kernel.compute_kernel()
+
+        Returns
+        -------
+        ndarray
+            Total kernel array with shape (n_ell, n_k)
+
+        Raises
+        ------
+        ValueError
+            If no kernels are provided
+        """
+        ells = np.asarray(ells)
+        k = np.asarray(k)
+
+        # Get cached or compute kernel interpolators
+        kernel_results = self._compute_kernel_interpolators(ells, **kwargs)
+
+        if len(kernel_results) == 0:
+            raise ValueError("No kernels provided")
+
+        # Sum interpolated kernels on common k grid
+        total_kernel_vals = np.zeros((len(ells), len(k)))
+        for kernel_obj in kernel_results:
+            kernel_interp = kernel_obj(k, ells)
+            total_kernel_vals += kernel_interp
+
+        return total_kernel_vals
+
+    @property
+    def kernel(self) -> KernelInterpolator:
+        """
+        Access cached total kernel.
+
+        Returns
+        -------
+        KernelInterpolator
+            Cached kernel computed by compute_kernel()
+
+        Raises
+        ------
+        ValueError
+            If compute_kernel() has not been called yet
+
+        Examples
+        --------
+        >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+        >>> ells = np.arange(2, 101)
+        >>> number_counts.compute_kernel(ells)
+        >>> # Access cached kernel
+        >>> k_interp = galaxy.kernel
+        >>> kernel_vals = k_interp(k_array, ell_array)
+        """
+        if self._total_kernel is None:
+            raise ValueError(
+                f"Kernel not computed for {self.__class__.__name__}. "
+                "Call compute_kernel() first."
+            )
+        return self._total_kernel
+
+
+class NumberCounts(Observable[NumberCountsSurvey]):
+    """
+    Number counts observable.
+
+    Can include multiple kernel contributions:
+    - Density contrast (always)
+    - Redshift-space distortions (optional, future)
+    - Lensing magnification (optional, future)
+    - Local PNG (optional, future)
+
+    Shot noise:
+
+    .. math::
+
+        N = \\frac{\\Omega_{\\mathrm{survey}}}{N_{\\mathrm{total}}}
+
+    Parameters
+    ----------
+    cosmology : BaseCosmology
+        Cosmology instance
+    survey : NumberCountsSurvey
+        Survey with galaxy n(z)
+    kernels : List[Kernel]
+        Kernel contributions (e.g., [DensityKernel(...)])
+
+    Examples
+    --------
+    >>> # Phase 1: density only
+    >>> from corrtracers.surveys import NumberCountsSurvey
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+
+    >>> # Alternative: create kernel directly
+    >>> density = DensityKernel(cosmology, survey.z, survey.normalized_nz, bias=1.5)
+    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+
+    >>> # Future - Phase 2: density + RSD
+    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> rsd = RSDKernel.from_survey(cosmology, survey)
+    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density, rsd])
+
+    >>> # Compute kernel
+    >>> ells = np.arange(2, 1001)
+    >>> kernel = number_counts.compute_kernel(ells)
+
+    >>> # Compute C_ell
+    >>> from corrtracers.correlations import compute_angular_cl
+    >>> k = np.logspace(-4, 1, 500)
+    >>> cls = compute_angular_cl(number_counts, number_counts, cosmology, ells, k)
+    """
+
+    survey: NumberCountsSurvey
+    tracer_type = TracerType.GALAXY_CLUSTERING
+
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        survey: NumberCountsSurvey,
+        kernels: List[Kernel],
+    ):
+        """
+        Initialize number counts observable.
+
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance
+        survey : NumberCountsSurvey
+            Survey with number counts distribution
+        kernels : List[Kernel]
+            Kernel contributions to sum
+
+        Raises
+        ------
+        ValueError
+            If kernels use different cosmology instances
+        """
+        super().__init__(cosmology, survey, kernels)
+
+    def add_density_kernel(self, bias: npt.ArrayLike) -> "NumberCounts":
+        """
+        Add density kernel contribution.
+
+        Parameters
+        ----------
+        bias : ArrayLike
+            Galaxy bias
+
+        Returns
+        -------
+        NumberCounts
+            Updated number counts observable
+        """
+        kernel = DensityKernel.from_survey(self.cosmology, self.survey, bias)
+        self.kernels.append(kernel)
+        return self
+
+    def add_density_png_kernel(
+        self, bias: npt.ArrayLike, f_NL: float = 1, p: float = 1
+    ) -> "NumberCounts":
+        """
+        Add density PNG kernel contribution.
+
+        Parameters
+        ----------
+        bias : ArrayLike
+            Galaxy bias
+        f_NL : float, optional
+            Non-linear bias factor, by default 1
+        p : float, optional
+            Power law index, by default 1
+
+        Returns
+        -------
+        NumberCounts
+            Updated number counts observable
+        """
+        kernel = DensityPNGKernel.from_survey(
+            self.cosmology, self.survey, bias, f_NL, p
+        )
+        self.kernels.append(kernel)
+        return self
+
+    @property
+    def shot_noise(self) -> float:
+        """
+        Compute shot noise.
+
+        .. math::
+
+            N = \\frac{\\Omega_{\\mathrm{survey}}}{N_{\\mathrm{total}}}
+
+        Returns
+        -------
+        float
+            Shot noise value
+        """
+        return self.survey.shot_noise
+
+    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+        """
+        Compute noise spectrum.
+
+        Returns the survey shot noise as an array with the same shape as ells.
+
+        Parameters
+        ----------
+        ells : array_like
+            Multipole values
+
+        Returns
+        -------
+        ndarray
+            Noise spectrum values
+        """
+        ells = np.asarray(ells)
+        return self.shot_noise * np.ones_like(ells)
+
+
+class GalaxyClustering(NumberCounts):
+    """
+    Galaxy clustering observable (alias for NumberCounts).
+
+    This class provides backward compatibility and maintains the GALAXY_CLUSTERING
+    tracer type for galaxy-specific computations.
+    """
+
+    tracer_type = TracerType.GALAXY_CLUSTERING
+
+
+class BinaryBlackHoleClustering(NumberCounts):
+    tracer_type = TracerType.BBH_CLUSTERING
+
+
+class PeculiarVelocity(Observable[NumberCountsSurvey]):
+    """
+    Peculiar velocity observable.
+
+    Complete implementation with proper methods following the API improvement suggestions.
+    The peculiar velocity observable represents radial velocity field measurements
+    and includes proper shot noise computation based on survey properties.
+
+    Shot noise:
+    .. math::
+        N_u = (H_0 \\times \\alpha)^2 \\times \\Omega_{\\mathrm{survey}} \\times \\int \\frac{dn}{d\\chi} \\chi^2 d\\chi
+
+    Parameters
+    ----------
+    cosmology : BaseCosmology
+        Cosmology instance
+    survey : NumberCountsSurvey
+        Survey with galaxy n(z) distribution
+    kernels : List[Kernel]
+        Kernel contributions to sum
+    alpha : float, optional
+        Velocity uncertainty parameter, by default 0.2
+
+    Examples
+    --------
+    >>> from corrtracers.cosmology import CCLCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey
+    >>> cosmology = CCLCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> pec_vel = PeculiarVelocity(cosmology, survey)
+    >>> ells = np.arange(2, 1001)
+    >>> kernel = pec_vel.compute_kernel(ells)
+    """
+
+    survey: NumberCountsSurvey
+    tracer_type = TracerType.PECULIAR_VELOCITY
+
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        survey: NumberCountsSurvey,
+        kernels: Optional[List[Kernel]] = None,
+        alpha: float = 0.2,
+    ):
+        """
+        Initialize peculiar velocity observable.
+
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance
+        survey : NumberCountsSurvey
+            Survey with galaxy n(z) distribution
+        kernels : List[Kernel], optional
+            Kernel contributions to sum. If None, creates default PeculiarVelocityKernel.
+        alpha : float, optional
+            Velocity uncertainty parameter, by default 0.2
+
+        Raises
+        ------
+        ValueError
+            If kernels use different cosmology instances
+        """
+        if kernels is None:
+            kernels = [PeculiarVelocityKernel.from_survey(cosmology, survey)]
+        super().__init__(cosmology, survey, kernels)
+        self.alpha = alpha
+
+    def add_peculiar_velocity_kernel(self) -> "PeculiarVelocity":
+        """
+        Add default peculiar velocity kernel.
+
+        Returns
+        -------
+        PeculiarVelocity
+            Updated peculiar velocity observable
+        """
+        kernel = PeculiarVelocityKernel.from_survey(self.cosmology, self.survey)
+        self.kernels.append(kernel)
+        return self
+
+    def _compute_shot_noise(self) -> float:
+        """
+        Compute shot noise for peculiar velocity following PeculiarVelocityTracer logic.
+
+        .. math::
+            N_u = (H_0 \\times \\alpha)^2 \\times \\Omega_{\\mathrm{survey}} \\times \\int \\frac{dn}{d\\chi} \\chi^2 d\\chi
+
+        Returns
+        -------
+        float
+            Shot noise value
+        """
+        H0 = self.cosmology.H0
+        # Get Hubble parameter for dn/dz -> dn/dchi conversion
+        hubble_parameter = self.cosmology.hubble_parameter(
+            self.survey.z, units="inverse_Mpc"
+        )
+        # Convert dn/dz to dn/dchi
+        dn_dchi = self.survey.normalized_nz * hubble_parameter
+        # Compute integral
+        integrand = dn_dchi * self.chi**2
+        integral_value = np.trapezoid(integrand, x=self.chi)
+        return float((H0 * self.alpha) ** 2 * self.survey.sky_area * integral_value)
+
+    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+        """
+        Compute noise power spectrum for peculiar velocity observable.
+
+        Returns the shot noise as an array with the same shape as ells.
+
+        Parameters
+        ----------
+        ells : array_like
+            Multipole moments
+
+        Returns
+        -------
+        ndarray
+            Noise power spectrum
+        """
+        ells = np.asarray(ells)
+        shot_noise = self._compute_shot_noise()
+        return shot_noise * np.ones_like(ells)
