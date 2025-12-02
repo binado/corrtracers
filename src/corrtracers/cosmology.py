@@ -1,10 +1,13 @@
+from abc import ABC, abstractmethod
 import logging
-from typing import Literal, Optional
+from enum import Enum
+from typing import Any, Literal, Optional
 
 import camb
 import numpy as np
 import numpy.typing as npt
 import pyccl as ccl
+from scipy.interpolate import RectBivariateSpline
 
 from corrtracers.camb import CAMBQuantities
 
@@ -13,6 +16,40 @@ from .utils import get_either, get_required
 logger = logging.getLogger(__name__)
 
 SPEED_OF_LIGHT = 1e-3 * ccl.physical_constants.CLIGHT  # in km/s
+
+
+class TransferFunction(Enum):
+    """
+    Enumeration of kernel transfer function types.
+
+    Defines the physical nature of the transfer function T(k) used in
+    kernel computations. This is primarily metadata to describe what
+    the kernel represents physically.
+
+    Each enum value is a tuple of (name, camb_model_index) where:
+    - name: string identifier for the transfer function
+    - camb_model_index: integer index in CAMB's get_matter_transfer_data() output
+
+    Attributes
+    ----------
+    DENSITY_CONTRAST : tuple
+        Standard density perturbation (total matter density)
+    WEYL_POTENTIAL : tuple
+        Weyl gravitational potential contribution
+    """
+
+    DENSITY_CONTRAST = ("density_contrast", camb.model.Transfer_tot)
+    WEYL_POTENTIAL = ("Weyl_potential", camb.model.Transfer_Weyl)
+
+    @property
+    def label(self) -> str:
+        """Get the string label for this transfer function."""
+        return self.value[0]
+
+    @property
+    def camb_model(self) -> int:
+        """Get the CAMB model index for this transfer function."""
+        return self.value[1]
 
 
 def get_cosmology(**kwargs) -> ccl.Cosmology:
@@ -54,7 +91,7 @@ def get_cosmology(**kwargs) -> ccl.Cosmology:
     return ccl.Cosmology(**attrs)
 
 
-class BaseCosmology:
+class BaseCosmology(ABC):
     @staticmethod
     def scale_factor(z: npt.ArrayLike) -> npt.NDArray:
         z = np.asanyarray(z)
@@ -70,12 +107,20 @@ class BaseCosmology:
         """Hubble constant in km/s/Mpc."""
         raise NotImplementedError
 
+    @property
+    def chi_star(self) -> float:
+        """Comoving distance to the surface of last scattering in Mpc."""
+        raise NotImplementedError
+
+    @abstractmethod
     def luminosity_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         raise NotImplementedError
 
+    @abstractmethod
     def comoving_radial_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         raise NotImplementedError
 
+    @abstractmethod
     def hubble_parameter(
         self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
     ) -> npt.NDArray:
@@ -86,6 +131,7 @@ class BaseCosmology:
         """Total matter density parameter (Omega_c + Omega_b)."""
         raise NotImplementedError
 
+    @abstractmethod
     def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
         """
         Compute linear growth factor D(z) normalized to D(z=0)=1.
@@ -102,6 +148,7 @@ class BaseCosmology:
         """
         raise NotImplementedError
 
+    @abstractmethod
     def growth_rate(self, z: npt.ArrayLike) -> npt.NDArray:
         """
         Compute growth rate f(z) = d ln D / d ln a.
@@ -121,6 +168,16 @@ class BaseCosmology:
         """
         raise NotImplementedError
 
+    @abstractmethod
+    def transfer_function(
+        self,
+        k: npt.ArrayLike,
+        z: npt.ArrayLike,
+        transfer_function: TransferFunction,
+    ) -> npt.NDArray:
+        pass
+
+    @abstractmethod
     def matter_power_spectrum(
         self,
         k: npt.ArrayLike,
@@ -143,6 +200,13 @@ class BaseCosmology:
         -------
         np.ndarray
             Matter power spectrum P(k, z) in Mpc³.
+        """
+        raise NotImplementedError
+
+    @abstractmethod
+    def primordial_power_spectrum(self, k: npt.ArrayLike) -> npt.NDArray:
+        """
+        Compute primordial power spectrum P_primordial(k).
         """
         raise NotImplementedError
 
@@ -220,6 +284,7 @@ class CCLCosmology(BaseCosmology):
 class CAMBCosmology(BaseCosmology):
     def __init__(self, quantities: CAMBQuantities):
         self.quantities = quantities
+        self._transfer_interpolators: dict[TransferFunction, Any] = {}
 
     @property
     def results(self) -> camb.CAMBdata:
@@ -241,6 +306,11 @@ class CAMBCosmology(BaseCosmology):
         params = self.results.Params
         h = params.H0 / 100
         return (params.ombh2 + params.omch2) / h**2
+
+    @property
+    def chi_star(self) -> float:
+        """Comoving distance to the surface of last scattering in Mpc."""
+        return self.results.conformal_time(0) - self.results.tau_maxvis
 
     def luminosity_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         z = np.asarray(z)
@@ -286,3 +356,108 @@ class CAMBCosmology(BaseCosmology):
             return self.quantities.pk_nonlinear_interpolator.P(z, k, grid=False)
         else:
             return self.quantities.pk_linear_interpolator.P(z, k, grid=False)
+
+    def transfer_function(
+        self,
+        k: npt.ArrayLike,
+        z: npt.ArrayLike,
+        transfer_function: TransferFunction,
+    ) -> npt.NDArray:
+        """
+        Compute the matter transfer function T(k, z) at wavenumber k and redshift z.
+
+        Parameters
+        ----------
+        k : array_like
+            Wavenumber in h/Mpc.
+        z : array_like
+            Redshift.
+        transfer_function : TransferFunction
+            Type of transfer function to compute (DENSITY_CONTRAST or WEYL_POTENTIAL).
+
+        Returns
+        -------
+        T : np.ndarray
+            Transfer function values at the given wavenumbers and redshifts.
+            - If both k and z are scalars: returns scalar
+            - If k is scalar, z is array: returns shape (len(z),)
+            - If k is array, z is scalar: returns shape (len(k),)
+            - If both are arrays: returns shape (len(k), len(z))
+
+        Notes
+        -----
+        This method caches interpolators for each transfer function type to improve
+        performance on repeated calls.
+
+        The transfer function is evaluated on all combinations of (z, k), creating
+        a meshgrid internally.
+
+        Examples
+        --------
+        >>> cosmology = CAMBCosmology(quantities)
+        >>> k = np.logspace(-4, 1, 100)
+        >>> z = np.array([0.0, 0.5, 1.0])
+        >>> T = cosmology.transfer_function(k, z, TransferFunction.DENSITY_CONTRAST)
+        >>> T.shape
+        (100, 3)
+        """
+        # Ensure inputs are arrays
+        k = np.asarray(k)
+        z = np.asarray(z)
+
+        # Check if interpolator is cached
+        if transfer_function not in self._transfer_interpolators:
+            # Get matter transfer data from CAMB
+            # Returns MatterTransferData with shape (n_models, n_k, n_z)
+            matter_transfer_data = self.results.get_matter_transfer_data()
+
+            # Extract k values from q attribute (sorted ascending, in h/Mpc)
+            k_camb = matter_transfer_data.q
+
+            # Extract redshifts from transfer_redshifts (stored descending, reverse for ascending)
+            z_camb = np.array(self.results.transfer_redshifts)[::-1]
+
+            # Extract transfer function using CAMB model index
+            # Shape: (n_k, n_z) - but z dimension is in descending order, so reverse it
+            t_kz = (
+                matter_transfer_data.transfer_data[
+                    transfer_function.camb_model, :, ::-1
+                ]
+                * k_camb[:, None] ** 2
+            )
+
+            # Create 2D interpolator using RectBivariateSpline for better broadcasting
+            interpolator = RectBivariateSpline(k_camb, z_camb, t_kz, kx=3, ky=3, s=0)
+
+            # Cache the interpolator
+            self._transfer_interpolators[transfer_function] = interpolator
+
+        # Get cached interpolator
+        interp = self._transfer_interpolators[transfer_function]
+
+        # Use RectBivariateSpline's native broadcasting capabilities
+        # Handle scalar inputs
+        z_scalar = z.ndim == 0
+        k_scalar = k.ndim == 0
+
+        z_array = np.atleast_1d(z)
+        k_array = np.atleast_1d(k)
+
+        # RectBivariateSpline can handle broadcasting natively
+        # For 2D k arrays, use numpy broadcasting: k[..., None] to add dimension
+        result = interp(k_array[..., None], z_array, grid=False)
+
+        # Handle scalar dimensions
+        if z_scalar and k_scalar:
+            return result.squeeze()
+        elif z_scalar:
+            return result.squeeze(1)  # Remove z dimension
+        elif k_scalar:
+            return result.squeeze(0)  # Remove k dimension
+        else:
+            return result
+
+    def primordial_power_spectrum(self, k: npt.ArrayLike) -> npt.NDArray:
+        """ """
+        k = np.asarray(k)
+        return self.quantities.params.scalar_power(k)
