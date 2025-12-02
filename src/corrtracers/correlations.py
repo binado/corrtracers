@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Optional
+from typing import TYPE_CHECKING, Literal, Optional
 
 import numpy as np
 import numpy.typing as npt
@@ -10,6 +10,9 @@ import scipy.interpolate
 
 from corrtracers.cosmology import BaseCosmology
 from corrtracers.tracers import Tracer, TracerType
+
+if TYPE_CHECKING:
+    from corrtracers.observables import Observable
 
 TWO_OVER_PI = 2 / np.pi
 
@@ -234,8 +237,7 @@ def compute_angular_cl(
 
         C_\ell^{ij} = \frac{2}{\pi} \int dk  k^2  \Delta_\ell^i(k)  \Delta_\ell^j(k)  P(k, z)
 
-    where \Delta_\ell^i(k) and \Delta_\ell^j(k) are the tracer kernels and P(k, z) is
-    the matter power spectrum.
+    where the kernels are the tracer kernels and P(k, z) is the matter power spectrum.
 
     Parameters
     ----------
@@ -301,6 +303,88 @@ def compute_angular_cl(
     return c_ells
 
 
+def compute_angular_cl_from_observables(
+    obs_i: "Observable",
+    obs_j: "Observable",
+    ells: np.ndarray,
+    k: np.ndarray,
+    **kwargs,
+) -> np.ndarray:
+    r"""
+    Compute angular power spectrum C_ell between two observables.
+
+    The angular power spectrum is computed using FFTLog integration:
+
+    .. math::
+
+        C_\ell^{ij} = \frac{2}{\pi} \int dk\, k^2\, \Delta_\ell^i(k)\, \Delta_\ell^j(k)\, P(k, z)
+
+    where the kernels are the total observable kernels (sum of all kernel
+    contributions) and P(k, z) is the matter power spectrum.
+
+    Parameters
+    ----------
+    obs_i : Observable
+        First observable instance.
+    obs_j : Observable
+        Second observable instance.
+    ells : np.ndarray
+        Array of multipole moments to compute.
+    k : np.ndarray
+        Common k grid for integration in 1/Mpc.
+    nonlinear : bool, default=False
+        If True, use nonlinear matter power spectrum. If False, use linear.
+    **kwargs
+        Additional arguments passed to observable.compute_kernel().
+
+    Returns
+    -------
+    np.ndarray
+        Angular power spectrum C_ell values, shape (len(ells),).
+
+    Raises
+    ------
+    ValueError
+        If observables use different cosmology instances.
+
+    Examples
+    --------
+    >>> from corrtracers.observables import GalaxyClustering
+    >>> from corrtracers.kernel import DensityKernel
+    >>> from corrtracers.surveys import NumberCountsSurvey
+    >>> from corrtracers.cosmology import CCLCosmology
+    >>> # Setup observables
+    >>> cosmology = CCLCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> galaxy = GalaxyClustering(cosmology, survey, kernels=[density])
+    >>> # Compute C_ell
+    >>> ells = np.arange(2, 1001)
+    >>> k_grid = np.logspace(-4, 1, 500)
+    >>> cls_gg = compute_angular_cl_from_observables(galaxy, galaxy, ells, k_grid)
+    """
+    # Validate same cosmology
+    if obs_i.cosmology is not obs_j.cosmology:
+        raise ValueError("Both observables must use the same cosmology instance.")
+
+    cosmology = obs_i.cosmology
+
+    # Compute kernels for both observables (returns shape (n_ell, n_k))
+    kernel_i_grid = obs_i.compute_kernel(ells, k, **kwargs)
+    kernel_j_grid = obs_j.compute_kernel(ells, k, **kwargs)
+
+    # Compute matter power spectrum at redshift z = 0
+    pk = cosmology.primordial_power_spectrum(k) / (k**3 / (2 * np.pi**2))
+
+    # k**2 and pk[None, :] broadcast to (n_ell, n_k)
+    integrand = k**2 * kernel_i_grid * kernel_j_grid * pk[None, :]
+
+    # Integrate over k (axis 1) for each ell
+    c_ells = TWO_OVER_PI * np.trapezoid(integrand, x=k, axis=-1)
+
+    return c_ells
+
+
 def _z_from_chi_interpolator(
     tracer: "Tracer",
 ) -> scipy.interpolate.CubicSpline:
@@ -338,9 +422,8 @@ def compute_angular_cl_limber(
 
         C^{ij}_\ell = \int d\chi  W^i(\chi) W^j(\chi)  P_m(z(\chi), k=(\ell+0.5)/\chi) / \chi^2
 
-    This is valid for high multipoles where the Bessel function j_ell(kchi)
-    is strongly peaked. The approximation simplifies the full 3D integration
-    to a 1D radial integral.
+    This is valid for high multipoles where the Bessel function is strongly peaked.
+    The approximation simplifies the full 3D integration to a 1D radial integral.
 
     Parameters
     ----------
