@@ -13,7 +13,7 @@ from corrtracers.bessel import los_integral, spherical_bessel
 from corrtracers.camb import N_POINTS_DEFAULT_CAMB, CAMBQuantities
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
-from corrtracers.kernel import Kernel
+from corrtracers.kernel import KernelInterpolator
 
 SPEED_OF_LIGHT = 1e-3 * ccl.physical_constants.CLIGHT  # in km/s
 
@@ -31,6 +31,9 @@ class Tracer(ABC):
 
     Each tracer defines how to compute its window function and shot noise.
     """
+
+    # Order of derivative of spherical Bessel function for this tracer
+    derivative_order: int = 0
 
     tracer_type: TracerType  # Class attribute to be set by subclasses
 
@@ -51,7 +54,7 @@ class Tracer(ABC):
         self.z = np.asarray(z)
         self.chi = cosmology.comoving_radial_distance(self.z)
         self._extra_params = kwargs
-        self._kernel: Optional[Kernel] = None
+        self._kernel: Optional[KernelInterpolator] = None
 
     @abstractmethod
     def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
@@ -83,13 +86,13 @@ class Tracer(ABC):
         pass
 
     @property
-    def kernel(self) -> Kernel:
+    def kernel(self) -> KernelInterpolator:
         """
         Get cached kernel.
 
         Returns
         -------
-        Kernel
+        KernelInterpolator
             Cached kernel computed by compute_kernel().
 
         Raises
@@ -99,7 +102,7 @@ class Tracer(ABC):
 
         Examples
         --------
-        >>> tracer = GalaxyClusteringTracer(...)
+        >>> tracer = NumberCountsTracer(...)
         >>> tracer.compute_kernel(ells)
         >>> # Access cached kernel
         >>> k = tracer.kernel
@@ -121,9 +124,8 @@ class Tracer(ABC):
         bias: float = 0.1,
         lowring: bool = True,
         padding_nfolds: int = 2,
-        derivative_order: int = 0,
         transfer_k: Optional[Callable] = None,
-    ) -> Kernel:
+    ) -> KernelInterpolator:
         r"""
         Generic kernel computation using FFTLog.
 
@@ -187,7 +189,7 @@ class Tracer(ABC):
             nfftlog,
             bias,
             lowring,
-            derivative_order=derivative_order,
+            derivative_order=self.derivative_order,
             padding_nfolds=padding_nfolds,
         )
 
@@ -202,7 +204,7 @@ class Tracer(ABC):
         k_masked = grid.k[..., mask]
         kernel_masked = kernel_result[..., mask]
 
-        return Kernel(k=k_masked, kernel=kernel_masked, ells=ells)
+        return KernelInterpolator(k=k_masked, kernel=kernel_masked, ells=ells)
 
     def compute_kernel(
         self,
@@ -213,9 +215,9 @@ class Tracer(ABC):
         bias: float = 0.1,
         lowring: bool = True,
         padding_nfolds: int = 2,
-    ) -> Kernel:
+    ) -> KernelInterpolator:
         r"""
-        Compute tracer kernel \Delta_\ell(k) using FFTLog.
+        Compute tracer kernel using FFTLog.
 
         The kernel is computed as:
         .. math::
@@ -249,7 +251,7 @@ class Tracer(ABC):
 
         Examples
         --------
-        >>> tracer = GalaxyClusteringTracer(cosmology, z, nz, ...)
+        >>> tracer = NumberCountsTracer(cosmology, z, nz, ...)
         >>> ells = np.arange(2, 1001)
         >>> kernel_obj = tracer.compute_kernel(ells)
         >>> # Evaluate at specific points
@@ -265,7 +267,6 @@ class Tracer(ABC):
             bias=bias,
             lowring=lowring,
             padding_nfolds=padding_nfolds,
-            derivative_order=0,
             transfer_k=None,
         )
         self._kernel = result
@@ -276,6 +277,7 @@ class PeculiarVelocityTracer(Tracer):
     """Peculiar velocity tracer."""
 
     tracer_type = TracerType.PECULIAR_VELOCITY
+    derivative_order: int = 1
 
     def __init__(
         self,
@@ -374,7 +376,7 @@ class PeculiarVelocityTracer(Tracer):
         bias: float = 0.1,
         lowring: bool = True,
         padding_nfolds: int = 2,
-    ) -> Kernel:
+    ) -> KernelInterpolator:
         """
         Compute peculiar velocity kernel with derivative Bessel and 1/k transfer.
 
@@ -415,7 +417,6 @@ class PeculiarVelocityTracer(Tracer):
             bias=bias,
             lowring=lowring,
             padding_nfolds=padding_nfolds,
-            derivative_order=1,
             transfer_k=lambda k: 1.0 / k,
         )
         self._kernel = result
@@ -437,7 +438,7 @@ class GalaxyClusteringTracer(Tracer):
         **kwargs,
     ):
         """
-        Initialize galaxy clustering tracer.
+        Initialize number counts tracer.
 
         Parameters
         ----------
@@ -451,7 +452,7 @@ class GalaxyClusteringTracer(Tracer):
         sky_area : float
             Survey sky area in steradians.
         bias : float or array_like, optional
-            Galaxy bias, by default 1.0.
+            Number counts bias, by default 1.0.
         """
         super().__init__(cosmology, z, **kwargs)
         self.nz = np.asarray(nz)
@@ -504,14 +505,14 @@ class GalaxyClusteringTracer(Tracer):
         # Convert dn/dz to dn/dchi
         dn_dchi = nz_chi * hubble_parameter
 
-        # W^g(chi) = b(z) * dn/dchi
+        # W^n(chi) = b(z) * dn/dchi
         return bias * dn_dchi
 
     def shot_noise(self) -> float:
         """
-        Compute shot noise for galaxy clustering.
+        Compute shot noise for number counts.
 
-        N_g = Omega_survey / N_total
+        N_n = Omega_survey / N_total
         """
         return self.sky_area / self.n_galaxies
 
