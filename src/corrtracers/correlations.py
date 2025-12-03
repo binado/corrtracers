@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Optional
+from typing import TYPE_CHECKING, Literal, Optional, Union
 
 import numpy as np
 import numpy.typing as npt
@@ -382,7 +382,7 @@ def compute_angular_cl_from_observables(
 
 
 def _z_from_chi_interpolator(
-    tracer: "Tracer",
+    tracer: Union["Tracer", "Observable"],
 ) -> scipy.interpolate.CubicSpline:
     """
     Create interpolator to convert comoving distance to redshift.
@@ -391,7 +391,7 @@ def _z_from_chi_interpolator(
 
     Parameters
     ----------
-    tracer : Tracer
+    tracer : Tracer | Observable
         Tracer instance with computed z and chi arrays.
 
     Returns
@@ -403,8 +403,8 @@ def _z_from_chi_interpolator(
 
 
 def compute_angular_cl_limber(
-    tracer_i: Tracer,
-    tracer_j: Tracer,
+    tracer_i: Union["Tracer", "Observable"],
+    tracer_j: Union["Tracer", "Observable"],
     cosmology: BaseCosmology,
     ells: np.ndarray,
     chi_arr: np.ndarray,
@@ -423,9 +423,9 @@ def compute_angular_cl_limber(
 
     Parameters
     ----------
-    tracer_i : Tracer
+    tracer_i : Tracer | Observable
         First tracer instance with defined window function.
-    tracer_j : Tracer
+    tracer_j : Tracer | Observable
         Second tracer instance with defined window function.
     cosmology : BaseCosmology
         Cosmology instance for computing matter power spectrum.
