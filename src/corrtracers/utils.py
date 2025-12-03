@@ -1,9 +1,153 @@
 import logging
-from typing import Any, Dict, Optional, Literal
+from typing import Any, Dict, Literal, Optional
 
 import numpy as np
-from scipy.interpolate import CubicSpline
 import numpy.typing as npt
+from scipy.interpolate import CubicSpline
+
+
+def decompose_separable_projection(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Decomposes an array f into factors g and h using Marginalization and Projection.
+
+    This method estimates the global shape of h(y) by summing (marginalizing)
+    over all other dimensions, and then projects f onto this vector to find g(x).
+
+    This is computationally cheaper than SVD but requires that the signal
+    component g(x) does not sum to zero across the batch/x dimensions.
+
+    Parameters
+    ----------
+    f : np.ndarray
+        Input array of shape (*batch_shape, nx, ny). Must be at least 2D.
+
+    Returns
+    -------
+    g : np.ndarray
+        Array of shape (*batch_shape, nx). The x-dependent component.
+    h : np.ndarray
+        Array of shape (ny,). The global y-dependent component.
+        Normalized such that its L2 norm is 1.
+
+    Raises
+    ------
+    ValueError
+        If the input array `f` has fewer than 2 dimensions or if the
+        marginalization results in a zero-vector (signal averages to zero).
+    """
+    if f.ndim < 2:
+        raise ValueError(f"Input array must be at least 2D, got shape {f.shape}")
+
+    # 1. Estimate h(y) via Marginalization (Summation)
+    # We sum over all axes except the last one (y).
+    # Mathematically: h_est(y) = Sum_{b, x} f(b, x, y)
+    # This averages out noise effectively, assuming sum(g) != 0.
+    axes_to_sum = tuple(range(f.ndim - 1))
+    h_unscaled = np.sum(f, axis=axes_to_sum)
+
+    # 2. Check for Signal Cancellation
+    # If g(x) oscillates (e.g., sine wave) and sums to zero, h_unscaled will be noise.
+    if np.allclose(h_unscaled, 0):
+        raise ValueError(
+            "Marginalization failed: The sum of the signal across batches/x is zero. "
+            "Use the SVD method instead."
+        )
+
+    # 3. Enforce Positivity Constraint
+    # If the total area of h is negative, flip the sign.
+    if np.sum(h_unscaled) < 0:
+        h_unscaled *= -1
+
+    # 4. Normalize h
+    # We use L2 normalization to keep the math consistent with SVD conventions.
+    norm_h = np.linalg.norm(h_unscaled)
+    h = h_unscaled / norm_h
+
+    # 5. Calculate g(x) via Projection
+    # Instead of dividing f / h (unstable), we project f onto h.
+    # Mathematically: g = (f . h) / (h . h). Since h is normalized, (h . h) = 1.
+    # We contract the last axis of f with the only axis of h.
+    g = np.tensordot(f, h, axes=([f.ndim - 1], [0]))
+
+    return g, h
+
+
+def decompose_separable_batched(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Decomposes a multi-dimensional array f into two factors g and h using SVD,
+    assuming f factorizes as f(..., x, y) ~ g(..., x) * h(y).
+
+    This function treats the last dimension as the global shared coordinate 'y'
+    and the second-to-last dimension as the local coordinate 'x'. All preceding
+    dimensions are treated as batch dimensions.
+
+    The sign ambiguity of the SVD is resolved by enforcing that the sum of h(y)
+    is positive.
+
+    Parameters
+    ----------
+    f : np.ndarray
+        Input array of shape (*batch_shape, nx, ny). Must be at least 2D.
+        Represents the function values f(x, y) across multiple batches.
+
+    Returns
+    -------
+    g : np.ndarray
+        Array of shape (*batch_shape, nx). Represents the x-dependent component
+        combined with the amplitude of the signal.
+    h : np.ndarray
+        Array of shape (ny,). Represents the normalized, global y-dependent
+        component.
+
+    Raises
+    ------
+    ValueError
+        If the input array `f` has fewer than 2 dimensions.
+
+    Notes
+    -----
+    This implementation reshapes the input into a "tall" matrix of shape
+    (Batch * Nx, Ny) to perform a single SVD. This ensures that the extracted
+    h(y) vector is the optimal least-squares fit across the entire dataset
+    simultaneously.
+    """
+    if f.ndim < 2:
+        raise ValueError(f"Input array must be at least 2D, got shape {f.shape}")
+
+    # 1. Capture Dimensions
+    *batch_shape, nx, ny = f.shape
+
+    # 2. Stack dimensions for Global SVD
+    # Reshape to (Batch * Nx, Ny). We merge all batch and x dimensions
+    # to find the single best 'h' vector that satisfies all data.
+    f_stacked = f.reshape(-1, ny)
+
+    # 3. Perform SVD
+    # full_matrices=False is optimized for non-square matrices
+    U, S, Vt = np.linalg.svd(f_stacked, full_matrices=False)
+
+    # 4. Extract Rank-1 Components
+    sigma = S[0]  # The dominant singular value
+    u_vec = U[:, 0]  # The combined batch+x variation
+    v_vec = Vt[0, :]  # The global y variation (h)
+
+    # 5. Enforce Positivity Constraint
+    # We check if the integral (sum) of the vector is negative.
+    # If so, we flip both vectors to maintain mathematical equality
+    # while satisfying the physical constraint that h(y) > 0.
+    if np.sum(v_vec) < 0:
+        v_vec *= -1
+        u_vec *= -1
+
+    # 6. Reshape and Scale
+    # Reshape g back to (*batch_shape, nx)
+    g = u_vec.reshape(*batch_shape, nx)
+    h = v_vec
+
+    # Assign the amplitude (sigma) to g(x), leaving h(y) normalized.
+    g = g * sigma
+
+    return g, h
 
 
 def multipole_damping_factor_from_sky_area_uncertainty(
@@ -80,9 +224,15 @@ def get_either(config: Dict[str, Any], key_1: str, key_2: str):
 def safe_interpolate(
     x: npt.NDArray, y: npt.NDArray, new_x: npt.NDArray, fill_value: float = 0, **kwargs
 ) -> npt.NDArray:
+    """Safely interpolate y values at new_x positions.
+
+    Defaults to using natural cubic spline interpolation. Out-of-bounds
+    values are filled with `fill_value`. Extra keyword arguments are passed
+    to `CubicSpline`.
+
+    """
     bc_type = kwargs.get("bc_type", "natural")
     extrapolate = kwargs.get("extrapolate", False)
-    """Safely interpolate y values at new_x positions."""
     interpolator = CubicSpline(x, y, bc_type=bc_type, extrapolate=extrapolate)
     new_y = interpolator(new_x)
     new_y = np.nan_to_num(new_y, nan=fill_value)

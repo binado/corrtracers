@@ -10,7 +10,7 @@ from corrtracers.camb import N_POINTS_DEFAULT_CAMB, CAMBQuantities
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.surveys import NumberCountsSurvey
-from corrtracers.utils import safe_interpolate
+from corrtracers.utils import decompose_separable_projection, safe_interpolate
 
 SPHERICAL_COLLAPSE_THRESHOLD = 1.686  # Critical density for collapse
 
@@ -276,24 +276,27 @@ class Kernel(ABC):
 
         # Get transfer_function
         transfer_function = self.transfer_function(grid.k, z)
+        tk, tz = decompose_separable_projection(transfer_function)
         # Compute integrand: W(chi) * D(z)
-        integrand = window * transfer_function
+        # tz_of_chi = safe_interpolate(chi, tz, grid.r, fill_value=0.0)
+        integrand = window * tz
 
-        should_swap_axes = grid.k.ndim == 2
-        if should_swap_axes:
-            # k has shape (n_ell, n_k)
-            # need to change to (n_k, n_ell)
-            integrand = np.swapaxes(integrand, 0, 1)
-
+        # should_swap_axes = grid.k.ndim == 2
+        # if should_swap_axes:
+        #     # k has shape (n_ell, n_k)
+        #     # need to change to (n_k, n_ell)
+        #     integrand = np.swapaxes(integrand, 0, 1)
+        #
         # Perform FFTLog integration
         integrand_interp, kernel_result = radial_integral(fftlog, grid, chi, integrand)
 
-        if should_swap_axes:
-            # the result now has shape (n_k, n_ell, n_k)
-            # need to take the diagonal!
-            kernel_result = np.einsum("iki->ki", kernel_result)
+        # if should_swap_axes:
+        #     # the result now has shape (n_k, n_ell, n_k)
+        #     # need to take the diagonal!
+        #     kernel_result = np.einsum("iki->ki", kernel_result)
 
         # Apply k-dependent transfer function
+        kernel_result *= tk
         # transfer = self.transfer_function(grid.k)
         # kernel_result = kernel_result * transfer
 
