@@ -444,6 +444,7 @@ class DensityKernel(Kernel):
         cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         bias: npt.ArrayLike = 1.0,
+        z: Optional[npt.ArrayLike] = None,
     ) -> "DensityKernel":
         """
         Create DensityKernel from a Survey instance.
@@ -456,12 +457,18 @@ class DensityKernel(Kernel):
             Survey with redshift distribution
         bias : float or array_like, default=1.0
             Galaxy bias b(z)
+        z : array_like, optional
+            Redshift array to interpolate to. If None, uses survey's z grid.
 
         Returns
         -------
         DensityKernel
             Kernel instance constructed from survey data
         """
+        if z is not None:
+            z_new = np.asarray(z)
+            nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
+            return cls(cosmology, z_new, nz_new, bias)
         return cls(cosmology, survey.z, survey.normalized_nz, bias)
 
     def _normalized_dn_dchi(self, chi: np.ndarray) -> np.ndarray:
@@ -570,6 +577,7 @@ class DensityPNGKernel(DensityKernel):
         bias: npt.ArrayLike = 1.0,
         f_NL: float = 0.0,
         p: float = 1.0,
+        z: Optional[npt.ArrayLike] = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from a Survey instance.
@@ -586,12 +594,18 @@ class DensityPNGKernel(DensityKernel):
             Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
+        z : array_like, optional
+            Redshift array to interpolate to. If None, uses survey's z grid.
 
         Returns
         -------
         DensityPNGKernel
             Kernel instance constructed from survey data
         """
+        if z is not None:
+            z_new = np.asarray(z)
+            nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
+            return cls(cosmology, z_new, nz_new, bias, f_NL, p)
         return cls(cosmology, survey.z, survey.normalized_nz, bias, f_NL, p)
 
     def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
@@ -811,6 +825,7 @@ class PeculiarVelocityKernel(Kernel):
         cls,
         cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
+        z: Optional[npt.ArrayLike] = None,
     ) -> "PeculiarVelocityKernel":
         """
         Create PeculiarVelocityKernel from a Survey instance.
@@ -821,12 +836,18 @@ class PeculiarVelocityKernel(Kernel):
             Cosmology instance
         survey : NumberCountsSurvey
             Survey with redshift distribution
+        z : array_like, optional
+            Redshift array to interpolate to. If None, uses survey's z grid.
 
         Returns
         -------
         PeculiarVelocityKernel
             Kernel instance constructed from survey data
         """
+        if z is not None:
+            z_new = np.asarray(z)
+            nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
+            return cls(cosmology, z_new, nz_new)
         return cls(cosmology, survey.z, survey.normalized_nz)
 
     def _normalized_dn_dchi(self, chi: np.ndarray) -> np.ndarray:
