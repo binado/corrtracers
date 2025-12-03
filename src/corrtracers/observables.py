@@ -8,13 +8,14 @@ import numpy.typing as npt
 
 from corrtracers.cosmology import BaseCosmology
 from corrtracers.kernel import (
+    CMBLensingKernel,
     DensityKernel,
     DensityPNGKernel,
     Kernel,
     KernelInterpolator,
     PeculiarVelocityKernel,
 )
-from corrtracers.surveys import NumberCountsSurvey, Survey
+from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey, Survey
 from corrtracers.tracers import TracerType
 
 S = TypeVar("S", bound=Survey)
@@ -550,3 +551,28 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         ells = np.asarray(ells)
         shot_noise = self._compute_shot_noise()
         return shot_noise * np.ones_like(ells)
+
+
+class CMBLensing(Observable[CMBLensingSurvey]):
+    """
+    CMB Lensing observable.
+    """
+
+    tracer_type = TracerType.CMB_LENSING
+
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        survey: CMBLensingSurvey,
+        kernels: Optional[List[Kernel]] = None,
+    ):
+        if kernels is None:
+            # Create default kernel
+            # CMBLensingKernel needs z array. We can use survey.z
+            kernel = CMBLensingKernel(cosmology, survey.z)
+            kernels = [kernel]
+
+        super().__init__(cosmology, survey, kernels)
+
+    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+        return self.survey.noise_spectrum(ells)
