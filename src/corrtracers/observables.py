@@ -525,12 +525,25 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         hubble_parameter = self.cosmology.hubble_parameter(
             self.survey.z, units="inverse_Mpc"
         )
+        chi = self.cosmology.comoving_radial_distance(self.survey.z)
         # Convert dn/dz to dn/dchi
         dn_dchi = self.survey.normalized_nz * hubble_parameter
         # Compute integral
-        integrand = dn_dchi * self.chi**2
-        integral_value = np.trapezoid(integrand, x=self.chi)
+        integrand = dn_dchi * chi**2
+        integral_value = np.trapezoid(integrand, x=chi)
         return float((H0 * self.alpha) ** 2 * self.survey.sky_area * integral_value)
+
+    @property
+    def shot_noise(self) -> float:
+        """
+        Compute shot noise.
+
+        Returns
+        -------
+        float
+            Shot noise value
+        """
+        return self._compute_shot_noise()
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         """
