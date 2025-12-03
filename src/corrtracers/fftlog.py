@@ -74,6 +74,7 @@ def radial_integral(
     grid: fftloggin.Grid,
     chi: np.ndarray,
     integrand: np.ndarray,
+    num_workers: int = 1,
     **kwargs,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
@@ -89,6 +90,8 @@ def radial_integral(
         Comoving distance array.
     integrand : np.ndarray
         Integrand array to be integrated.
+    num_workers : int, optional
+        Number of workers for parallel computation of FFT, by default -1.
     **kwargs
         Additional arguments passed to CubicSpline interpolation.
 
@@ -103,5 +106,5 @@ def radial_integral(
     )(grid.r)
     if not extrapolate:
         integrand_interpolated = np.nan_to_num(integrand_interpolated)
-    kernel = fftlog.forward(integrand_interpolated) / grid.k
+    kernel = fftlog.forward(integrand_interpolated, workers=num_workers) / grid.k
     return integrand_interpolated, kernel
