@@ -2,12 +2,16 @@ from abc import ABC
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional, Tuple, TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import pyccl as ccl
+from scipy.interpolate import make_smoothing_spline
+
+if TYPE_CHECKING:
+    from corrtracers.cosmology import BaseCosmology
 
 from .utils import safe_interpolate
 
@@ -34,6 +38,20 @@ class SurveyDataFilepath(Enum):
     LSST = (
         "Lightcone_SN-Optical_Lagos12Mill1_simulator_field1_1_nbar_vel_Jlt19p0_new.dat"
     )
+
+    def fullpath(self, input_dir: Path = DATA_DIR) -> Path:
+        filepath = input_dir / self.value
+        if not filepath.exists():
+            raise FileNotFoundError(f"File {filepath} not found for survey {self.name}")
+
+        return filepath
+
+
+class CMBLensingNoiseData(Enum):
+    CMB_S4_REALISTIC = "nlkk_cmb_s4_realistic.dat"
+    CMB_S4_IDEAL = "nlkk_cmb_s4_ideal.dat"
+    PLANCK = "nlkk_mv.dat"
+    SO = "nlkk_v3_1_0_deproj0_SENS1_fsky0p4_it_lT30-3000_lP30-5000.dat"
 
     def fullpath(self, input_dir: Path = DATA_DIR) -> Path:
         filepath = input_dir / self.value
@@ -361,3 +379,111 @@ class NumberCountsSurvey(Survey):
             nz=dndz_df["cz_hist"].to_numpy(),
             sky_area=sky_area,
         )
+
+
+class GWSurvey(NumberCountsSurvey):
+    """
+    Gravitational Wave survey for Binary Black Holes.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        z: npt.ArrayLike,
+        nz: npt.ArrayLike,
+        n_events: float,
+    ):
+        # BBH are all-sky, so sky_area = 4pi
+        super().__init__(name=name, z=z, nz=nz, sky_area=4 * np.pi)
+        self.n_events = n_events
+        # Override total_number with n_events for shot noise calculation
+        self._total_number = n_events
+
+    @classmethod
+    def from_gwtc_file(
+        cls,
+        cosmology: "BaseCosmology",
+        n_events: float = 1e6,
+        input_dir: Path = DATA_DIR,
+    ) -> "GWSurvey":
+        dl_data, pdf_data = load_gravitational_wave_data(input_dir)
+
+        # Create a redshift grid
+        z_arr = np.linspace(0.0, 2.0, 200)  # Reasonable range for GWTC
+
+        # Convert dL to z
+        dl_of_z = cosmology.luminosity_distance(z_arr)
+
+        # Interpolate pdf(dL) to get pdf(dL(z))
+        # pdf_data is dP/d(dL)
+        # We want dn/dz = N_events * dP/dz = N_events * dP/d(dL) * d(dL)/dz
+
+        # Interpolate dP/d(dL) at dL(z)
+        dp_ddl_at_z = np.interp(dl_of_z, dl_data, pdf_data, left=0, right=0)
+
+        # Compute Jacobian d(dL)/dz
+        chi = cosmology.comoving_radial_distance(z_arr)
+        H = cosmology.hubble_parameter(z_arr, units="inverse_Mpc")
+        # dL = (1+z) * chi
+        # d(dL)/dz = chi + (1+z) * dchi/dz = chi + (1+z)/H
+        ddl_dz = chi + (1 + z_arr) / H
+
+        # dn/dz (unnormalized shape)
+        dndz = dp_ddl_at_z * ddl_dz
+
+        # Scale by n_events
+        dndz *= n_events
+
+        return cls(name="GWTC", z=z_arr, nz=dndz, n_events=n_events)
+
+
+class CMBLensingSurvey(Survey):
+    """
+    CMB Lensing survey (for noise properties).
+    """
+
+    def __init__(
+        self,
+        name: str,
+        noise_interp: callable,
+        z_max: float = 1100.0,
+    ):
+        # Sky area is not strictly defined for noise only, but usually 4pi or f_sky * 4pi
+        # We'll set it to 4pi for now
+        super().__init__(name=name, sky_area=4 * np.pi)
+        self._noise_interp = noise_interp
+        # Create a dummy z array for Observable compatibility
+        self.z = np.geomspace(0.01, z_max, 100)
+
+    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+        return self._noise_interp(ells)
+
+    @classmethod
+    def from_noise_file(
+        cls,
+        survey_name: str,
+        input_dir: Path = DATA_DIR,
+    ) -> "CMBLensingSurvey":
+        if survey_name.upper() == "CMB_S4_REALISTIC":
+            filename = CMBLensingNoiseData.CMB_S4_REALISTIC.fullpath(input_dir)
+            data = pd.read_csv(filename, sep=r"\s+", escapechar="#")
+            ell_data, noise_data = data.iloc[:, 0].values, data.iloc[:, -1].values
+        elif survey_name.upper() == "CMB_S4_IDEAL":
+            filename = CMBLensingNoiseData.CMB_S4_IDEAL.fullpath(input_dir)
+            data = pd.read_csv(filename, sep=r"\s+", escapechar="#")
+            ell_data, noise_data = data.iloc[:, 0].values, data.iloc[:, -1].values
+        elif survey_name.upper() == "PLANCK":
+            filename = CMBLensingNoiseData.PLANCK.fullpath(input_dir)
+            data = pd.read_csv(filename, sep=r"\s+")
+            ell_data, noise_data = data.iloc[:, 0].values, data.iloc[:, 1].values
+        elif survey_name.upper() == "SO":
+            filename = CMBLensingNoiseData.SO.fullpath(input_dir)
+            data = pd.read_csv(filename, sep=r"\s+")
+            ell_data, noise_data = data.iloc[:, 0].values, data.iloc[:, 7].values
+        else:
+            raise ValueError(f"Unrecognized survey {survey_name}")
+
+        # Create interpolator
+        spl = make_smoothing_spline(ell_data, noise_data)
+
+        return cls(name=survey_name, noise_interp=spl)
