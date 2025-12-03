@@ -1,5 +1,5 @@
-from abc import ABC, abstractmethod
 import logging
+from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, Literal, Optional
 
@@ -7,11 +7,11 @@ import camb
 import numpy as np
 import numpy.typing as npt
 import pyccl as ccl
-from scipy.interpolate import RectBivariateSpline
+from scipy.interpolate import CubicSpline, RectBivariateSpline
 
 from corrtracers.camb import CAMBQuantities
 
-from .utils import get_either, get_required
+from .utils import decompose_separable_projection, get_either, get_required
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +178,22 @@ class BaseCosmology(ABC):
         pass
 
     @abstractmethod
+    def get_transfer_k(
+        self,
+        k: npt.ArrayLike,
+        transfer_function: TransferFunction,
+    ) -> npt.NDArray:
+        pass
+
+    @abstractmethod
+    def get_transfer_z(
+        self,
+        z: npt.ArrayLike,
+        transfer_function: TransferFunction,
+    ) -> npt.NDArray:
+        pass
+
+    @abstractmethod
     def matter_power_spectrum(
         self,
         k: npt.ArrayLike,
@@ -280,11 +296,41 @@ class CCLCosmology(BaseCosmology):
         else:
             return ccl.linear_matter_power(self._cosmo, k, a)
 
+    def transfer_function(
+        self,
+        k: npt.ArrayLike,
+        z: npt.ArrayLike,
+        transfer_function: TransferFunction,
+    ) -> npt.NDArray:
+        raise NotImplementedError(
+            "CCLCosmology does not support transfer functions yet"
+        )
+
+    def get_transfer_k(
+        self,
+        k: npt.ArrayLike,
+        transfer_function: TransferFunction,
+    ) -> npt.NDArray:
+        raise NotImplementedError(
+            "CCLCosmology does not support transfer functions yet"
+        )
+
+    def get_transfer_z(
+        self,
+        z: npt.ArrayLike,
+        transfer_function: TransferFunction,
+    ) -> npt.NDArray:
+        raise NotImplementedError(
+            "CCLCosmology does not support transfer functions yet"
+        )
+
 
 class CAMBCosmology(BaseCosmology):
     def __init__(self, quantities: CAMBQuantities):
         self.quantities = quantities
         self._transfer_interpolators: dict[TransferFunction, Any] = {}
+        self._transfer_k_interpolators: dict[TransferFunction, CubicSpline] = {}
+        self._transfer_z_interpolators: dict[TransferFunction, CubicSpline] = {}
 
     @property
     def results(self) -> camb.CAMBdata:
@@ -356,6 +402,56 @@ class CAMBCosmology(BaseCosmology):
             return self.quantities.pk_nonlinear_interpolator.P(z, k, grid=False)
         else:
             return self.quantities.pk_linear_interpolator.P(z, k, grid=False)
+
+    def _ensure_separable_transfer(self, transfer_function: TransferFunction):
+        """Ensure separable transfer functions are computed and cached."""
+        if transfer_function not in self._transfer_k_interpolators:
+            # Get matter transfer data from CAMB
+            matter_transfer_data = self.results.get_matter_transfer_data()
+
+            # Extract k values from q attribute (sorted ascending, in h/Mpc)
+            k_camb = matter_transfer_data.q
+
+            # Extract redshifts from transfer_redshifts (stored descending)
+            z_camb = np.array(self.results.transfer_redshifts)[::-1]
+
+            # Extract transfer function using CAMB model index
+            # Shape: (n_k, n_z)
+            t_kz = (
+                matter_transfer_data.transfer_data[
+                    transfer_function.camb_model, :, ::-1
+                ]
+                * k_camb[:, None] ** 2
+            )
+
+            # Decompose into T(k) * T(z)
+            tk_camb, tz_camb = decompose_separable_projection(t_kz)
+
+            # Create and cache interpolators
+            # Using log-space for k might be better? But CubicSpline works in lin-space.
+            # k_camb is usually log-spaced.
+            self._transfer_k_interpolators[transfer_function] = CubicSpline(
+                k_camb, tk_camb, extrapolate=True
+            )
+            self._transfer_z_interpolators[transfer_function] = CubicSpline(
+                z_camb, tz_camb, extrapolate=True
+            )
+
+    def get_transfer_k(
+        self, k: npt.ArrayLike, transfer_function: TransferFunction
+    ) -> npt.NDArray:
+        """Get k-dependent part of transfer function T(k)."""
+        self._ensure_separable_transfer(transfer_function)
+        k = np.asarray(k)
+        return self._transfer_k_interpolators[transfer_function](k)
+
+    def get_transfer_z(
+        self, z: npt.ArrayLike, transfer_function: TransferFunction
+    ) -> npt.NDArray:
+        """Get z-dependent part of transfer function T(z)."""
+        self._ensure_separable_transfer(transfer_function)
+        z = np.asarray(z)
+        return self._transfer_z_interpolators[transfer_function](z)
 
     def transfer_function(
         self,

@@ -1,18 +1,50 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 import numpy as np
 import numpy.typing as npt
-from scipy.interpolate import CubicSpline
+from numba import njit, prange
 
 from corrtracers.camb import N_POINTS_DEFAULT_CAMB, CAMBQuantities
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.surveys import NumberCountsSurvey
-from corrtracers.utils import decompose_separable_projection, safe_interpolate
+from corrtracers.utils import safe_interpolate
 
 SPHERICAL_COLLAPSE_THRESHOLD = 1.686  # Critical density for collapse
+
+
+@njit(parallel=True)
+def batch_interp(
+    x_grid: npt.NDArray, y_grid: npt.NDArray, x_new: npt.NDArray
+) -> npt.NDArray:
+    """
+    Numba optimized batch linear interpolation.
+
+    Parameters
+    ----------
+    x_grid : ndarray
+        Grid x values, shape (n_batch, n_grid)
+    y_grid : ndarray
+        Grid y values, shape (n_batch, n_grid)
+    x_new : ndarray
+        Target x values, shape (n_batch, n_target)
+
+    Returns
+    -------
+    out : ndarray
+        Interpolated values, shape (n_batch, n_target)
+    """
+    n_batch = x_grid.shape[0]
+    n_out = x_new.shape[1]
+    out = np.empty((n_batch, n_out), dtype=y_grid.dtype)
+
+    for i in prange(n_batch):
+        # np.interp is supported natively in Numba
+        out[i, :] = np.interp(x_new[i], x_grid[i], y_grid[i])
+
+    return out
 
 
 @dataclass
@@ -33,35 +65,19 @@ class KernelInterpolator:
     k: np.ndarray
     kernel: np.ndarray
     ells: np.ndarray
-    _interpolators: List[CubicSpline] = field(default_factory=list, init=False)
     _ell_map: Dict[float, int] = field(default_factory=dict, init=False)
 
     def __post_init__(self):
-        """Create 1D interpolators for each ell."""
-        self._interpolators = []
-        self._ell_map = {}
-
-        for i, ell in enumerate(self.ells):
-            self._ell_map[ell] = i
-
-            # Ensure k is sorted for CubicSpline
-            k_row = self.k[i]
-            kernel_row = self.kernel[i]
-
-            if not np.all(k_row[:-1] <= k_row[1:]):
-                sort_idx = np.argsort(k_row)
-                k_row = k_row[sort_idx]
-                kernel_row = kernel_row[sort_idx]
-
-            self._interpolators.append(
-                CubicSpline(k_row, kernel_row, extrapolate=False)
-            )
+        """Create ell map for indexing."""
+        self._ell_map = {ell: i for i, ell in enumerate(self.ells)}
 
     def __call__(
         self, k: npt.ArrayLike, ell: Optional[npt.ArrayLike] = None
     ) -> np.ndarray:
         """
         Interpolate kernel to arbitrary k points for specified ells.
+
+        Uses Numba-optimized parallel batch interpolation.
 
         Parameters
         ----------
@@ -76,23 +92,32 @@ class KernelInterpolator:
         np.ndarray
             Interpolated kernel values with shape (n_ell_requested, n_k_requested).
         """
-        k = np.atleast_1d(k)
+        k_target = np.atleast_1d(k)
 
         if ell is None:
             target_ells = self.ells
         else:
             target_ells = np.atleast_1d(ell)
 
-        results = []
-        for ell_val in target_ells:
-            if ell_val not in self._ell_map:
-                raise ValueError(f"Multipole ell={ell_val} not found in kernel data.")
+        # Get row indices for requested ells
+        try:
+            row_indices = np.array([self._ell_map[ell_val] for ell_val in target_ells])
+        except KeyError as e:
+            raise ValueError(f"Multipole ell={e.args[0]} not found in kernel data.")
 
-            idx = self._ell_map[ell_val]
-            interp = self._interpolators[idx]
-            results.append(interp(k))
+        # Select sub-arrays for the batch
+        # shape: (n_rows, n_grid)
+        batch_k_grid = self.k[row_indices]
+        batch_kernel = self.kernel[row_indices]
 
-        return np.nan_to_num(np.array(results))
+        # Prepare target k for batch interpolation
+        # batch_interp expects x_new to be (n_batch, n_target)
+        # We broadcast k_target to match the number of rows
+        n_rows = len(row_indices)
+        batch_k_target = np.broadcast_to(k_target, (n_rows, len(k_target)))
+
+        # Perform parallel interpolation
+        return batch_interp(batch_k_grid, batch_kernel, batch_k_target)
 
 
 class Kernel(ABC):
@@ -213,6 +238,18 @@ class Kernel(ABC):
             z = self.z
         return self.cosmology.transfer_function(k, z, self.transfer_function_type)
 
+    def get_transfer_k(self, k: np.ndarray) -> np.ndarray:
+        """
+        Compute k-dependent part of transfer function T(k).
+        """
+        return self.cosmology.get_transfer_k(k, self.transfer_function_type)
+
+    def get_transfer_z(self, z: np.ndarray) -> np.ndarray:
+        """
+        Compute z-dependent part of transfer function T(z).
+        """
+        return self.cosmology.get_transfer_z(z, self.transfer_function_type)
+
     def compute_kernel(
         self,
         ells: npt.ArrayLike,
@@ -259,7 +296,8 @@ class Kernel(ABC):
         chi = self.chi
         z = self.z
 
-        # Create FFTLog instance for this contribution's derivative order
+        # 1. Create FFTLog grid for all ells
+        # This generates grid.k with shape (N_ell, N_fftlog)
         fftlog, grid, mask = create_fftlog_and_grid(
             chi,
             ells,
@@ -270,35 +308,24 @@ class Kernel(ABC):
             padding_nfolds=padding_nfolds,
         )
 
-        window = self.window_function(chi)
-        # Get growth function
-        # growth_function = self.cosmology.normalized_growth_factor(z)
+        # 2. Get separable transfer functions directly
+        # T(z) - depends only on z
+        tz = self.get_transfer_z(z)
 
-        # Get transfer_function
-        transfer_function = self.transfer_function(grid.k, z)
-        tk, tz = decompose_separable_projection(transfer_function)
-        # Compute integrand: W(chi) * D(z)
-        # tz_of_chi = safe_interpolate(chi, tz, grid.r, fill_value=0.0)
+        # T(k) - evaluate on FFTLog grid.k
+        # We evaluate on the flattened array for efficiency
+        tk = self.get_transfer_k(grid.k.flatten()).reshape(grid.k.shape)
+
+        # 3. Compute radial integral
+        # Integrand is W(chi) * T(z)
+        window = self.window_function(chi)
         integrand = window * tz
 
-        # should_swap_axes = grid.k.ndim == 2
-        # if should_swap_axes:
-        #     # k has shape (n_ell, n_k)
-        #     # need to change to (n_k, n_ell)
-        #     integrand = np.swapaxes(integrand, 0, 1)
-        #
-        # Perform FFTLog integration
-        integrand_interp, kernel_result = radial_integral(fftlog, grid, chi, integrand)
-
-        # if should_swap_axes:
-        #     # the result now has shape (n_k, n_ell, n_k)
-        #     # need to take the diagonal!
-        #     kernel_result = np.einsum("iki->ki", kernel_result)
+        # radial_integral broadcasts the 1D integrand to the 2D grid
+        _, kernel_result = radial_integral(fftlog, grid, chi, integrand)
 
         # Apply k-dependent transfer function
         kernel_result *= tk
-        # transfer = self.transfer_function(grid.k)
-        # kernel_result = kernel_result * transfer
 
         # Mask to valid region (exclude artifacts from padding)
         k_masked = grid.k[..., mask]
@@ -918,6 +945,13 @@ class PeculiarVelocityKernel(Kernel):
 
         # W^u(chi) = H * f / a * dn/dchi = H * f * (1+z)^{-1} * dn/dchi
         return hubble_parameter * growth_rate * dn_dchi / (1 + z)
+
+    def get_transfer_k(self, k: np.ndarray) -> np.ndarray:
+        """
+        Compute k-dependent part of transfer function T(k) = 1/k.
+        """
+        base = super().get_transfer_k(k)
+        return base / k
 
     def transfer_function(
         self, k: np.ndarray, z: np.ndarray | None = None
