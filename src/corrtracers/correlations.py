@@ -363,10 +363,6 @@ def compute_angular_cl_from_observables(
     >>> k_grid = np.logspace(-4, 1, 500)
     >>> cls_gg = compute_angular_cl_from_observables(galaxy, galaxy, ells, k_grid)
     """
-    # Validate same cosmology
-    if obs_i.cosmology is not obs_j.cosmology:
-        raise ValueError("Both observables must use the same cosmology instance.")
-
     cosmology = obs_i.cosmology
 
     # Compute kernels for both observables (returns shape (n_ell, n_k))
