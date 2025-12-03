@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Literal, Optional, Union
 
 import numpy as np
 import numpy.typing as npt
-import scipy.interpolate
 
 from corrtracers.cosmology import BaseCosmology
 from corrtracers.tracers import Tracer, TracerType
@@ -381,33 +380,12 @@ def compute_angular_cl_from_observables(
     return c_ells
 
 
-def _z_from_chi_interpolator(
-    tracer: Union["Tracer", "Observable"],
-) -> scipy.interpolate.CubicSpline:
-    """
-    Create interpolator to convert comoving distance to redshift.
-
-    Uses the tracer's stored (z, chi) arrays to build an inverse interpolator.
-
-    Parameters
-    ----------
-    tracer : Tracer | Observable
-        Tracer instance with computed z and chi arrays.
-
-    Returns
-    -------
-    scipy.interpolate.CubicSpline
-        Interpolator that maps chi -> z.
-    """
-    return scipy.interpolate.CubicSpline(tracer.chi, tracer.z, extrapolate=False)
-
-
 def compute_angular_cl_limber(
     tracer_i: Union["Tracer", "Observable"],
     tracer_j: Union["Tracer", "Observable"],
     cosmology: BaseCosmology,
     ells: np.ndarray,
-    chi_arr: np.ndarray,
+    z_arr: np.ndarray,
     nonlinear: bool = False,
 ) -> np.ndarray:
     r"""
@@ -431,8 +409,8 @@ def compute_angular_cl_limber(
         Cosmology instance for computing matter power spectrum.
     ells : np.ndarray
         Array of multipole moments to compute.
-    chi_arr : np.ndarray
-        Comoving distance grid for integration in Mpc.
+    z_arr : np.ndarray
+        Array of redshifts.
         Should span the range where both window functions are non-zero.
     nonlinear : bool, default=False
         If True, use nonlinear matter power spectrum. If False, use linear.
@@ -461,19 +439,15 @@ def compute_angular_cl_limber(
     >>> tracer_k = CMBLensingTracer(cosmology_ccl, z_source=1100)
     >>> # Compute C_ell with Limber
     >>> ells = np.arange(10, 2001)
-    >>> chi_arr = np.linspace(100, 5000, 500)  # Mpc
+    >>> z_arr = np.linspace(1e-3, 1100, 1024)  # Mpc
     >>> cls_gk = compute_angular_cl_limber(
-    ...     tracer_g, tracer_k, cosmology_ccl, ells, chi_arr, nonlinear=False
+    ...     tracer_g, tracer_k, cosmology_ccl, ells, z_arr, nonlinear=False
     ... )
     """
     # Get window functions at chi_arr points
+    chi_arr = cosmology.comoving_radial_distance(z_arr)
     w_i = tracer_i.window_function(chi_arr)
     w_j = tracer_j.window_function(chi_arr)
-
-    # Convert chi to z using interpolation from tracer_i's stored arrays
-    # (Both tracers should have same cosmology, so either works)
-    chi_to_z = _z_from_chi_interpolator(tracer_i)
-    z_arr = chi_to_z(chi_arr)
 
     # Handle any NaN values from extrapolation
     valid_mask = np.isfinite(z_arr)

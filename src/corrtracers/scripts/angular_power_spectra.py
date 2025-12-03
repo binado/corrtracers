@@ -199,7 +199,7 @@ def compute_spectrum_for_pair(
     config: Config,
     ells: npt.NDArray,
     k_arr: npt.NDArray,
-    chi_arr: npt.NDArray,
+    z_arr: npt.NDArray,
     damping_factor: npt.NDArray | None = None,
     survey_label: str | None = None,
 ) -> List[AngularPowerSpectrum]:
@@ -219,8 +219,8 @@ def compute_spectrum_for_pair(
         Multipole array
     k_arr : array_like
         k array for FFTLog
-    chi_arr : array_like
-        Chi array for Limber
+    z_arr : array_like
+        Array of redshifts for Limber integral
     damping_factor : array_like, optional
         BBH damping factor
     survey_label : str, optional
@@ -253,7 +253,7 @@ def compute_spectrum_for_pair(
             # Limber integration
             # Note: compute_angular_cl_limber expects window_function() method
             # which Observable provides.
-            cl = compute_angular_cl_limber(obs_i, obs_j, obs_i.cosmology, ells, chi_arr)
+            cl = compute_angular_cl_limber(obs_i, obs_j, obs_i.cosmology, ells, z_arr)
         elif method == "fftlog":
             # FFTLog integration
             cl = compute_angular_cl_from_observables(obs_i, obs_j, ells, k_arr)
@@ -374,12 +374,12 @@ def compute_angular_power_spectra(config: Config):
 
     kmin = config.get("angular_power_spectra.kmin", 1e-4)
     kmax = config.get("angular_power_spectra.kmax", 100)
-    npoints_k = config.get("angular_power_spectra.npoints_k", 1024)
-    k_arr = np.geomspace(kmin, kmax, npoints_k)
+    npoints = config.get("angular_power_spectra.camb.npoints", 1024)
+    k_arr = np.geomspace(kmin, kmax, npoints)
 
     # Chi grid for Limber (use survey cosmology as reference)
     zmax = config["angular_power_spectra.camb.zmax_bbh"]  # Use max z
-    z_arr = np.linspace(0, zmax, 1000)
+    z_arr = np.linspace(0, zmax, npoints)
     chi_arr = cosmology.comoving_radial_distance(z_arr)
 
     # BBH Damping
@@ -424,7 +424,7 @@ def compute_angular_power_spectra(config: Config):
                 f"Computing {obs_i.tracer_type.value}-{obs_j.tracer_type.value} for {survey}"
             )
             specs = compute_spectrum_for_pair(
-                obs_i, obs_j, config, ells, k_arr, chi_arr, damping_factor, survey
+                obs_i, obs_j, config, ells, k_arr, z_arr, damping_factor, survey
             )
             all_spectra_list.extend(specs)
 
@@ -441,7 +441,7 @@ def compute_angular_power_spectra(config: Config):
             f"Computing {obs_i.tracer_type.value}-{obs_j.tracer_type.value} (Survey Independent)"
         )
         specs = compute_spectrum_for_pair(
-            obs_i, obs_j, config, ells, k_arr, chi_arr, damping_factor, None
+            obs_i, obs_j, config, ells, k_arr, z_arr, damping_factor, None
         )
         all_spectra_list.extend(specs)
 
