@@ -12,8 +12,8 @@ config['output_dir'], along with a copy of the configuration file.
 
 import logging
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 import numpy as np
 import numpy.typing as npt
@@ -51,101 +51,151 @@ configure_logging()
 logger = logging.getLogger(__name__)
 
 
-def setup_observables(
-    config: Config,
-) -> Tuple[
-    CAMBCosmology,
-    Dict[str, Dict[str, Observable]],
-    BinaryBlackHoleClustering,
-    CMBLensing,
-]:
-    """Initialize cosmology and all observables from configuration.
+# --- Parameter Dataclasses ---
+
+
+@dataclass
+class CosmologyParams:
+    """Cosmological parameters for CAMB."""
+
+    h: float
+    Omega_b_h2: float
+    Omega_c_h2: float
+    A_s: float
+    n_s: float
+    Neff: float = 3.046
+    m_nu: float = 0.0
+
+
+@dataclass
+class IntegrationParams:
+    """Integration and grid parameters."""
+
+    lmin: int
+    lmax: int
+    kmin: float
+    kmax: float
+    npoints: int
+    zmin: float
+    zmax_surveys: float
+    zmax_bbh: float
+    nsparse: int
+    accuracy_boost: int
+    methods: list[str]
+
+
+@dataclass
+class BiasParams:
+    """Bias model parameters."""
+
+    type: str
+    const: float
+    exponent: float = 1.0
+
+
+@dataclass
+class SetupResult:
+    """Container for setup_observables results."""
+
+    cosmology: CAMBCosmology
+    survey_observables: dict[str, dict[str, Observable]]
+    bbh_observable: BinaryBlackHoleClustering
+    cmb_observable: CMBLensing
+
+
+# --- Setup Functions ---
+
+
+def create_cosmology(
+    cosmology_params: CosmologyParams,
+    integration_params: IntegrationParams,
+) -> CAMBCosmology:
+    """Create CAMB cosmology from explicit parameters.
 
     Parameters
     ----------
-    config : Config
-        Configuration object
+    cosmology_params : CosmologyParams
+        Cosmological parameters (h, Omega_b_h2, etc.)
+    integration_params : IntegrationParams
+        Integration grid parameters
 
     Returns
     -------
-    tuple
-        (cosmology, survey_observables, bbh_observable, cmb_observable)
+    CAMBCosmology
+        Initialized cosmology object
     """
-    # --- 1. Setup Cosmology ---
     logger.info("Setting up Cosmology")
-    h = config["cosmology.h"]
-    Omega_b_h2 = config["cosmology.Omega_b_h2"]
-    Omega_c_h2 = config["cosmology.Omega_c_h2"]
-    A_s = config["cosmology.A_s"]
-    n_s = config["cosmology.n_s"]
-    Neff = config.get("cosmology.Neff", 3.046)
-    m_nu = config.get("cosmology.m_nu", 0.0)
-
-    zmin = config["angular_power_spectra.camb.zmin"]
-    zmax_bbh = config["angular_power_spectra.camb.zmax_bbh"]
-    zmax_surveys = config["angular_power_spectra.camb.zmax_surveys"]
-    npoints = config["angular_power_spectra.camb.npoints"]
-    nsparse = config.get("angular_power_spectra.camb.nsparse", 256)
-    accuracy_boost = config.get("angular_power_spectra.camb.accuracy_boost", 4)
-    kmax = config.get("angular_power_spectra.kmax", 100)
-    lmax = config["angular_power_spectra.lmax"]
-
-    z_surveys = create_array(zmin, zmax_surveys, npoints)
-    z_bbh = create_array(zmin, zmax_bbh, npoints)
 
     quantities = CAMBQuantities.from_arguments(
-        zmin=zmin,
-        zmax=zmax_bbh,
-        kmax=kmax,
-        lmax=lmax,
-        npoints=npoints,
-        nsparse=nsparse,
-        h=h,
-        Omega_b_h2=Omega_b_h2,
-        Omega_c_h2=Omega_c_h2,
-        A_s=A_s,
-        n_s=n_s,
-        Neff=Neff,
-        m_nu=m_nu,
-        accuracy_boost=accuracy_boost,
+        zmin=integration_params.zmin,
+        zmax=integration_params.zmax_bbh,
+        kmax=integration_params.kmax,
+        lmax=integration_params.lmax,
+        npoints=integration_params.npoints,
+        nsparse=integration_params.nsparse,
+        h=cosmology_params.h,
+        Omega_b_h2=cosmology_params.Omega_b_h2,
+        Omega_c_h2=cosmology_params.Omega_c_h2,
+        A_s=cosmology_params.A_s,
+        n_s=cosmology_params.n_s,
+        Neff=cosmology_params.Neff,
+        m_nu=cosmology_params.m_nu,
+        accuracy_boost=integration_params.accuracy_boost,
         matter_power_spectrum="linear",
     )
-    cosmology = CAMBCosmology(quantities)
+    return CAMBCosmology(quantities)
 
-    input_dir = Path(config["input_dir"])
 
-    # --- 2. Setup Survey Observables (Galaxy & PV) ---
-    survey_observables = {}
-    surveys_to_load = config["surveys"]
+def create_survey_observables(
+    cosmology: CAMBCosmology,
+    survey_names: list[str],
+    z_arr: npt.NDArray,
+    input_dir: Path,
+    alpha: float,
+    galaxy_bias: BiasParams,
+) -> dict[str, dict[str, Observable]]:
+    """Create peculiar velocity and galaxy observables for each survey.
 
-    # Tracer config
-    alpha = config.get("tracers.peculiar_velocity.alpha", 0.2)
-    bias_type_g = config["tracers.galaxy_clustering.bias.type"]
-    bias_const_g = config["tracers.galaxy_clustering.bias.const"]
-    bias_exponent_g = config.get("tracers.galaxy_clustering.bias.exponent", 1)
+    Parameters
+    ----------
+    cosmology : CAMBCosmology
+        Cosmology object
+    survey_names : list[str]
+        List of survey names to load (e.g., ["DESI", "4HS"])
+    z_arr : np.ndarray
+        Redshift array for kernel computation
+    input_dir : Path
+        Directory containing survey data files
+    alpha : float
+        Velocity uncertainty parameter for peculiar velocity
+    galaxy_bias : BiasParams
+        Galaxy bias model parameters
 
-    for survey_name in surveys_to_load:
+    Returns
+    -------
+    dict[str, dict[str, Observable]]
+        Nested dict: {survey_name: {"u": PeculiarVelocity, "g": GalaxyClustering}}
+    """
+    survey_observables: dict[str, dict[str, Observable]] = {}
+
+    bias_g = get_bias(
+        z_arr,
+        bias_type=galaxy_bias.type,
+        const=galaxy_bias.const,
+        exponent=galaxy_bias.exponent,
+    )
+
+    for survey_name in survey_names:
         logger.info(f"Setting up observables for {survey_name}")
 
-        # Load survey data
         survey = NumberCountsSurvey.from_file(survey_name, input_dir=input_dir)
 
-        # Peculiar Velocity Observable
-        kernel_u = PeculiarVelocityKernel.from_survey(cosmology, survey, z=z_surveys)
+        # Peculiar Velocity
+        kernel_u = PeculiarVelocityKernel.from_survey(cosmology, survey, z=z_arr)
         obs_u = PeculiarVelocity(cosmology, survey, kernels=[kernel_u], alpha=alpha)
 
-        # Galaxy Clustering Observable
-        # Need to compute bias array matching survey redshifts
-        bias_g = get_bias(
-            z_surveys,
-            bias_type=bias_type_g,
-            const=bias_const_g,
-            exponent=bias_exponent_g,
-        )
-        # Create DensityKernel
-        kernel_g = DensityKernel.from_survey(
-            cosmology, survey, bias=bias_g, z=z_surveys
-        )
+        # Galaxy Clustering
+        kernel_g = DensityKernel.from_survey(cosmology, survey, bias=bias_g, z=z_arr)
         obs_g = GalaxyClustering(cosmology, survey, kernels=[kernel_g])
 
         survey_observables[survey_name] = {"u": obs_u, "g": obs_g}
@@ -155,57 +205,183 @@ def setup_observables(
             f"shot_noise_g={obs_g.shot_noise:.2e}"
         )
 
-    # --- 3. Setup BBH Observable ---
-    logger.info("Setting up BBH Observable")
-    n_events = config.get("tracers.binary_black_holes.n_events", 50)
+    return survey_observables
 
-    # Load GW survey (handles dL -> z conversion)
+
+def create_bbh_observable(
+    cosmology: CAMBCosmology,
+    z_arr: npt.NDArray,
+    input_dir: Path,
+    n_events: int,
+    bias: BiasParams,
+) -> BinaryBlackHoleClustering:
+    """Create BBH clustering observable.
+
+    Parameters
+    ----------
+    cosmology : CAMBCosmology
+        Cosmology object
+    z_arr : np.ndarray
+        Redshift array for kernel computation
+    input_dir : Path
+        Directory containing GW data files
+    n_events : int
+        Number of BBH events
+    bias : BiasParams
+        BBH bias model parameters
+
+    Returns
+    -------
+    BinaryBlackHoleClustering
+        BBH observable
+    """
+    logger.info("Setting up BBH Observable")
+
     gw_survey = GWSurvey.from_gwtc_file(
         cosmology, n_events=n_events, input_dir=input_dir
     )
 
-    # BBH Bias
-    bias_type_b = config["tracers.binary_black_holes.bias.type"]
-    bias_const_b = config["tracers.binary_black_holes.bias.const"]
-    bias_exponent_b = config.get("tracers.binary_black_holes.bias.exponent", 1)
-
     bias_b = get_bias(
-        z_bbh,
-        bias_type=bias_type_b,
-        const=bias_const_b,
-        exponent=bias_exponent_b,
+        z_arr,
+        bias_type=bias.type,
+        const=bias.const,
+        exponent=bias.exponent,
     )
 
-    kernel_b = DensityKernel.from_survey(cosmology, gw_survey, bias=bias_b, z=z_bbh)
+    kernel_b = DensityKernel.from_survey(cosmology, gw_survey, bias=bias_b, z=z_arr)
     obs_b = BinaryBlackHoleClustering(cosmology, gw_survey, kernels=[kernel_b])
+
     logger.info(f"  BBH: shot_noise={obs_b.shot_noise:.2e}")
+    return obs_b
 
-    # --- 4. Setup CMB Lensing Observable ---
+
+def create_cmb_observable(
+    cosmology: CAMBCosmology,
+    input_dir: Path,
+    survey_name: str,
+) -> CMBLensing:
+    """Create CMB lensing observable.
+
+    Parameters
+    ----------
+    cosmology : CAMBCosmology
+        Cosmology object
+    input_dir : Path
+        Directory containing CMB noise files
+    survey_name : str
+        CMB survey name (e.g., "PLANCK", "CMB_S4_REALISTIC")
+
+    Returns
+    -------
+    CMBLensing
+        CMB lensing observable
+    """
     logger.info("Setting up CMB Lensing Observable")
-    # Use a default noise curve (e.g. Planck) or configure via config
-    # For now, we'll use Planck as default if not specified
-    cmb_survey_name = config.get("tracers.cmb_lensing.survey", "PLANCK")
-    cmb_survey = CMBLensingSurvey.from_noise_file(cmb_survey_name, input_dir=input_dir)
 
-    obs_k = CMBLensing(cosmology, cmb_survey)
-    # Note: CMBLensing automatically creates the kernel if not provided
+    cmb_survey = CMBLensingSurvey.from_noise_file(survey_name, input_dir=input_dir)
+    return CMBLensing(cosmology, cmb_survey)
 
-    return cosmology, survey_observables, obs_b, obs_k
+
+def setup_observables(
+    cosmology_params: CosmologyParams,
+    integration_params: IntegrationParams,
+    survey_names: list[str],
+    input_dir: Path,
+    alpha: float,
+    galaxy_bias: BiasParams,
+    bbh_n_events: int,
+    bbh_bias: BiasParams,
+    cmb_survey: str,
+) -> SetupResult:
+    """Initialize cosmology and all observables.
+
+    Parameters
+    ----------
+    cosmology_params : CosmologyParams
+        Cosmological parameters
+    integration_params : IntegrationParams
+        Integration grid parameters
+    survey_names : list[str]
+        List of survey names to load
+    input_dir : Path
+        Directory containing input data files
+    alpha : float
+        Velocity uncertainty parameter
+    galaxy_bias : BiasParams
+        Galaxy bias model parameters
+    bbh_n_events : int
+        Number of BBH events
+    bbh_bias : BiasParams
+        BBH bias model parameters
+    cmb_survey : str
+        CMB survey name
+
+    Returns
+    -------
+    SetupResult
+        Container with cosmology and all observables
+    """
+    cosmology = create_cosmology(cosmology_params, integration_params)
+
+    z_surveys = create_array(
+        integration_params.zmin,
+        integration_params.zmax_surveys,
+        integration_params.npoints,
+    )
+    z_bbh = create_array(
+        integration_params.zmin,
+        integration_params.zmax_bbh,
+        integration_params.npoints,
+    )
+
+    survey_observables = create_survey_observables(
+        cosmology=cosmology,
+        survey_names=survey_names,
+        z_arr=z_surveys,
+        input_dir=input_dir,
+        alpha=alpha,
+        galaxy_bias=galaxy_bias,
+    )
+
+    obs_b = create_bbh_observable(
+        cosmology=cosmology,
+        z_arr=z_bbh,
+        input_dir=input_dir,
+        n_events=bbh_n_events,
+        bias=bbh_bias,
+    )
+
+    obs_k = create_cmb_observable(
+        cosmology=cosmology,
+        input_dir=input_dir,
+        survey_name=cmb_survey,
+    )
+
+    return SetupResult(
+        cosmology=cosmology,
+        survey_observables=survey_observables,
+        bbh_observable=obs_b,
+        cmb_observable=obs_k,
+    )
+
+
+# --- Computation Functions ---
 
 
 def compute_spectrum_for_pair(
     obs_i: Observable,
     obs_j: Observable,
-    config: Config,
     ells: npt.NDArray,
     k_arr: npt.NDArray,
     z_arr: npt.NDArray,
+    methods: list[str],
     damping_factor: npt.NDArray | None = None,
+    apply_damping: bool = True,
     survey_label: str | None = None,
-) -> List[AngularPowerSpectrum]:
+) -> list[AngularPowerSpectrum]:
     """Compute angular power spectra for a pair of observables.
 
-    Computes C_ell using all configured methods (Limber/FFTLog).
+    Computes C_ell using all specified methods (Limber/FFTLog).
 
     Parameters
     ----------
@@ -213,49 +389,39 @@ def compute_spectrum_for_pair(
         First observable
     obs_j : Observable
         Second observable
-    config : Config
-        Configuration object
-    ells : array_like
+    ells : np.ndarray
         Multipole array
-    k_arr : array_like
-        k array for FFTLog
-    z_arr : array_like
-        Array of redshifts for Limber integral
-    damping_factor : array_like, optional
-        BBH damping factor
+    k_arr : np.ndarray
+        k array for FFTLog integration
+    z_arr : np.ndarray
+        Redshift array for Limber integration
+    methods : list[str]
+        Integration methods to use (e.g., ["fftlog", "limber"])
+    damping_factor : np.ndarray, optional
+        BBH damping factor array
+    apply_damping : bool, default=True
+        Whether to apply BBH damping
     survey_label : str, optional
-        Label for the survey (if applicable)
+        Survey label for output naming
 
     Returns
     -------
-    List[AngularPowerSpectrum]
+    list[AngularPowerSpectrum]
         List of computed spectra (one for each method)
     """
-    methods = config.get("angular_power_spectra.methods", ["fftlog", "limber"])
-    if isinstance(methods, str):
-        methods = [methods]
-
     spectra = []
 
-    # Determine tracer types for labeling
     type_i = obs_i.tracer_type
     type_j = obs_j.tracer_type
 
-    # Check if we need to apply BBH damping
-    # Damping applies if one of the tracers is BBH
-    apply_damping = config.get("angular_power_spectra.apply_bbh_damping", True)
     is_bbh_i = type_i == TracerType.BBH_CLUSTERING
     is_bbh_j = type_j == TracerType.BBH_CLUSTERING
 
     for method in methods:
         cl = None
         if method == "limber":
-            # Limber integration
-            # Note: compute_angular_cl_limber expects window_function() method
-            # which Observable provides.
             cl = compute_angular_cl_limber(obs_i, obs_j, obs_i.cosmology, ells, z_arr)
         elif method == "fftlog":
-            # FFTLog integration
             cl = compute_angular_cl_from_observables(obs_i, obs_j, ells, k_arr)
         else:
             logger.warning(f"Unknown method: {method}")
@@ -264,10 +430,8 @@ def compute_spectrum_for_pair(
         # Apply BBH damping
         if apply_damping and damping_factor is not None:
             if is_bbh_i and is_bbh_j:
-                # Auto-correlation: damping squared
                 cl = cl * damping_factor**2
             elif is_bbh_i or is_bbh_j:
-                # Cross-correlation: damping once
                 cl = cl * damping_factor
 
         spectra.append(
@@ -284,19 +448,52 @@ def compute_spectrum_for_pair(
     return spectra
 
 
+# --- Output Functions ---
+
+
 def save_outputs(
     output_dir: Path,
     ells: npt.NDArray,
-    spectra: List[AngularPowerSpectrum],
-    config: Config,
+    spectra: list[AngularPowerSpectrum],
+    config_file: Path | None = None,
     k_arr: npt.NDArray | None = None,
     chi_arr: npt.NDArray | None = None,
     damping_factor: npt.NDArray | None = None,
-    survey_observables: Dict | None = None,
+    save_kernels: bool = False,
+    save_windows: bool = False,
+    survey_observables: dict[str, dict[str, Observable]] | None = None,
     obs_b: Observable | None = None,
     obs_k: Observable | None = None,
-):
-    """Save all outputs to .npy files and copy config."""
+) -> None:
+    """Save all outputs to .npy files and copy config.
+
+    Parameters
+    ----------
+    output_dir : Path
+        Output directory
+    ells : np.ndarray
+        Multipole array
+    spectra : list[AngularPowerSpectrum]
+        Computed power spectra
+    config_file : Path, optional
+        Path to config file to copy
+    k_arr : np.ndarray, optional
+        k array to save
+    chi_arr : np.ndarray, optional
+        Comoving distance array to save
+    damping_factor : np.ndarray, optional
+        BBH damping factor to save
+    save_kernels : bool, default=False
+        Whether to save kernel arrays
+    save_windows : bool, default=False
+        Whether to save window function arrays
+    survey_observables : dict, optional
+        Survey observables for kernel/window saving
+    obs_b : Observable, optional
+        BBH observable for kernel/window saving
+    obs_k : Observable, optional
+        CMB lensing observable for kernel/window saving
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     logger.info(f"Saving outputs to {output_dir}")
 
@@ -314,36 +511,23 @@ def save_outputs(
         spec.to_file(output_dir)
         logger.info(f"  Saved {spec.filename}")
 
-    # Save kernels/windows if requested
-    save_kernels = config.get("angular_power_spectra.save_kernels", False)
-    save_windows = config.get("angular_power_spectra.save_window_functions", False)
-
     # Helper to save observable internals
     def save_obs_internals(obs: Observable, label: str, survey: str | None = None):
         suffix = f"_{survey}" if survey else ""
 
-        if save_kernels and hasattr(obs, "kernel"):
-            # Observable.kernel returns the total kernel interpolator
+        if save_kernels:
             try:
-                # We need to evaluate it on the k grid to save it as array
-                # Or access the internal cached values if available
-                # For now, let's just save the k and kernel from the first kernel component
-                # as a proxy, or if compute_kernel was called, we might have it.
-                # Actually, Observable.kernel property returns the cached interpolator
-                # from the last compute_kernel call.
                 k_interp = obs.kernel
                 np.save(output_dir / f"kernel_{label}{suffix}_k.npy", k_interp.k)
                 np.save(
                     output_dir / f"kernel_{label}{suffix}_kernel.npy", k_interp.kernel
                 )
             except ValueError:
-                pass  # Kernel not computed yet
+                pass
 
-        if save_windows:
-            # Compute window on chi array
-            if chi_arr is not None:
-                window = obs.window_function(chi_arr)
-                np.save(output_dir / f"window_{label}{suffix}.npy", window)
+        if save_windows and chi_arr is not None:
+            window = obs.window_function(chi_arr)
+            np.save(output_dir / f"window_{label}{suffix}.npy", window)
 
     if survey_observables:
         for survey, tracers in survey_observables.items():
@@ -356,41 +540,101 @@ def save_outputs(
         save_obs_internals(obs_k, "k")
 
     # Copy config
-    if hasattr(config, "config_file") and config.config_file is not None:
-        config_source = Path(config.config_file)
-        if config_source.exists():
-            shutil.copy2(config_source, output_dir / "config.toml")
+    if config_file is not None and config_file.exists():
+        shutil.copy2(config_file, output_dir / "config.toml")
 
 
-def compute_angular_power_spectra(config: Config):
-    """Main computation function."""
-    # Setup
-    cosmology, survey_observables, obs_b, obs_k = setup_observables(config)
+# --- Main Computation ---
+
+
+def compute_angular_power_spectra(
+    cosmology_params: CosmologyParams,
+    integration_params: IntegrationParams,
+    survey_names: list[str],
+    input_dir: Path,
+    output_dir: Path,
+    alpha: float,
+    galaxy_bias: BiasParams,
+    bbh_bias: BiasParams,
+    bbh_n_events: int,
+    bbh_sky_area_uncertainty: float,
+    cmb_survey: str,
+    apply_bbh_damping: bool = True,
+    save_kernels: bool = False,
+    save_windows: bool = False,
+    config_file: Path | None = None,
+) -> None:
+    """Main computation function.
+
+    Parameters
+    ----------
+    cosmology_params : CosmologyParams
+        Cosmological parameters
+    integration_params : IntegrationParams
+        Integration grid parameters
+    survey_names : list[str]
+        List of survey names
+    input_dir : Path
+        Input data directory
+    output_dir : Path
+        Output directory
+    alpha : float
+        Velocity uncertainty parameter
+    galaxy_bias : BiasParams
+        Galaxy bias parameters
+    bbh_bias : BiasParams
+        BBH bias parameters
+    bbh_n_events : int
+        Number of BBH events
+    bbh_sky_area_uncertainty : float
+        BBH sky area uncertainty in deg^2
+    cmb_survey : str
+        CMB survey name
+    apply_bbh_damping : bool, default=True
+        Whether to apply BBH damping
+    save_kernels : bool, default=False
+        Whether to save kernel arrays
+    save_windows : bool, default=False
+        Whether to save window function arrays
+    config_file : Path, optional
+        Config file to copy to output
+    """
+    # Setup observables
+    result = setup_observables(
+        cosmology_params=cosmology_params,
+        integration_params=integration_params,
+        survey_names=survey_names,
+        input_dir=input_dir,
+        alpha=alpha,
+        galaxy_bias=galaxy_bias,
+        bbh_n_events=bbh_n_events,
+        bbh_bias=bbh_bias,
+        cmb_survey=cmb_survey,
+    )
+
+    cosmology = result.cosmology
+    survey_observables = result.survey_observables
+    obs_b = result.bbh_observable
+    obs_k = result.cmb_observable
 
     # Grids
-    lmax = config["angular_power_spectra.lmax"]
-    lmin = config.get("angular_power_spectra.lmin", 2)
-    ells = np.arange(lmin, lmax + 1)
-
-    kmin = config.get("angular_power_spectra.kmin", 1e-4)
-    kmax = config.get("angular_power_spectra.kmax", 100)
-    npoints = config.get("angular_power_spectra.camb.npoints", 1024)
-    k_arr = np.geomspace(kmin, kmax, npoints)
-
-    # Chi grid for Limber (use survey cosmology as reference)
-    zmax = config["angular_power_spectra.camb.zmax_bbh"]  # Use max z
-    z_arr = np.linspace(0, zmax, npoints)
+    ells = np.arange(integration_params.lmin, integration_params.lmax + 1)
+    k_arr = np.geomspace(
+        integration_params.kmin,
+        integration_params.kmax,
+        integration_params.npoints,
+    )
+    z_arr = np.linspace(0, integration_params.zmax_bbh, integration_params.npoints)
     chi_arr = cosmology.comoving_radial_distance(z_arr)
 
     # BBH Damping
-    sky_area_uncertainty = config["tracers.binary_black_holes.sky_area_uncertainty"]
     ell_dampen = multipole_damping_factor_from_sky_area_uncertainty(
-        sky_area_uncertainty, degrees=True
+        bbh_sky_area_uncertainty, degrees=True
     )
     damping_factor = np.exp(-ells * (ells + 1) / ell_dampen**2)
     logger.info(f"BBH damping: ell_dampen = {ell_dampen:.1f}")
 
-    # Pre-compute kernels for FFTLog (optional but good for caching)
+    # Pre-compute kernels
     logger.info("Pre-computing kernels...")
     for survey, tracers in survey_observables.items():
         logger.info("Computing kernels for survey %s", survey)
@@ -400,11 +644,11 @@ def compute_angular_power_spectra(config: Config):
     obs_b.compute_kernel(ells, k_arr)
     obs_k.compute_kernel(ells, k_arr)
 
-    # --- Main Loop ---
-    spectra_cache = {}
-    all_spectra_list = []
+    # Compute spectra
+    all_spectra: list[AngularPowerSpectrum] = []
+    methods = integration_params.methods
 
-    # 1. Survey-dependent pairs
+    # Survey-dependent pairs
     for survey, tracers in survey_observables.items():
         obs_u = tracers["u"]
         obs_g = tracers["g"]
@@ -421,46 +665,57 @@ def compute_angular_power_spectra(config: Config):
 
         for obs_i, obs_j in pairs:
             logger.info(
-                f"Computing {obs_i.tracer_type.value}-{obs_j.tracer_type.value} for {survey}"
+                f"Computing {obs_i.tracer_type.value}-{obs_j.tracer_type.value} "
+                f"for {survey}"
             )
             specs = compute_spectrum_for_pair(
-                obs_i, obs_j, config, ells, k_arr, z_arr, damping_factor, survey
+                obs_i=obs_i,
+                obs_j=obs_j,
+                ells=ells,
+                k_arr=k_arr,
+                z_arr=z_arr,
+                methods=methods,
+                damping_factor=damping_factor,
+                apply_damping=apply_bbh_damping,
+                survey_label=survey,
             )
-            all_spectra_list.extend(specs)
+            all_spectra.extend(specs)
 
-            # Cache logic (using first method as key for now, or list)
-            # Key: (tracer_type_i, tracer_type_j, survey)
-            key = (obs_i.tracer_type, obs_j.tracer_type, survey)
-            spectra_cache[key] = specs
-
-    # 2. Survey-independent pairs
+    # Survey-independent pairs
     independent_pairs = [(obs_b, obs_b), (obs_k, obs_k), (obs_b, obs_k)]
 
     for obs_i, obs_j in independent_pairs:
         logger.info(
-            f"Computing {obs_i.tracer_type.value}-{obs_j.tracer_type.value} (Survey Independent)"
+            f"Computing {obs_i.tracer_type.value}-{obs_j.tracer_type.value} "
+            "(Survey Independent)"
         )
         specs = compute_spectrum_for_pair(
-            obs_i, obs_j, config, ells, k_arr, z_arr, damping_factor, None
+            obs_i=obs_i,
+            obs_j=obs_j,
+            ells=ells,
+            k_arr=k_arr,
+            z_arr=z_arr,
+            methods=methods,
+            damping_factor=damping_factor,
+            apply_damping=apply_bbh_damping,
+            survey_label=None,
         )
-        all_spectra_list.extend(specs)
+        all_spectra.extend(specs)
 
-        key = (obs_i.tracer_type, obs_j.tracer_type, None)
-        spectra_cache[key] = specs
-
-    # Save
-    output_dir = Path(config["output_dir"])
+    # Save outputs
     save_outputs(
-        output_dir,
-        ells,
-        all_spectra_list,
-        config,
-        k_arr,
-        chi_arr,
-        damping_factor,
-        survey_observables,
-        obs_b,
-        obs_k,
+        output_dir=output_dir,
+        ells=ells,
+        spectra=all_spectra,
+        config_file=config_file,
+        k_arr=k_arr,
+        chi_arr=chi_arr,
+        damping_factor=damping_factor,
+        save_kernels=save_kernels,
+        save_windows=save_windows,
+        survey_observables=survey_observables,
+        obs_b=obs_b,
+        obs_k=obs_k,
     )
     logger.info("Done!")
 
@@ -468,7 +723,68 @@ def compute_angular_power_spectra(config: Config):
 def main():
     """CLI entry point."""
     config = Config.from_cli(description=__doc__)
-    compute_angular_power_spectra(config)
+
+    # Extract all parameters from config
+    cosmology_params = CosmologyParams(
+        h=config["cosmology.h"],
+        Omega_b_h2=config["cosmology.Omega_b_h2"],
+        Omega_c_h2=config["cosmology.Omega_c_h2"],
+        A_s=config["cosmology.A_s"],
+        n_s=config["cosmology.n_s"],
+        Neff=config.get("cosmology.Neff", 3.046),
+        m_nu=config.get("cosmology.m_nu", 0.0),
+    )
+
+    methods = config.get("angular_power_spectra.methods", ["fftlog", "limber"])
+    if isinstance(methods, str):
+        methods = [methods]
+
+    integration_params = IntegrationParams(
+        lmin=config.get("angular_power_spectra.lmin", 2),
+        lmax=config["angular_power_spectra.lmax"],
+        kmin=config.get("angular_power_spectra.kmin", 1e-4),
+        kmax=config.get("angular_power_spectra.kmax", 100),
+        npoints=config.get("angular_power_spectra.camb.npoints", 1024),
+        zmin=config["angular_power_spectra.camb.zmin"],
+        zmax_surveys=config["angular_power_spectra.camb.zmax_surveys"],
+        zmax_bbh=config["angular_power_spectra.camb.zmax_bbh"],
+        nsparse=config.get("angular_power_spectra.camb.nsparse", 256),
+        accuracy_boost=config.get("angular_power_spectra.camb.accuracy_boost", 4),
+        methods=methods,
+    )
+
+    galaxy_bias = BiasParams(
+        type=config["tracers.galaxy_clustering.bias.type"],
+        const=config["tracers.galaxy_clustering.bias.const"],
+        exponent=config.get("tracers.galaxy_clustering.bias.exponent", 1.0),
+    )
+
+    bbh_bias = BiasParams(
+        type=config["tracers.binary_black_holes.bias.type"],
+        const=config["tracers.binary_black_holes.bias.const"],
+        exponent=config.get("tracers.binary_black_holes.bias.exponent", 1.0),
+    )
+
+    # Call main computation with explicit parameters
+    compute_angular_power_spectra(
+        cosmology_params=cosmology_params,
+        integration_params=integration_params,
+        survey_names=config["surveys"],
+        input_dir=Path(config["input_dir"]),
+        output_dir=Path(config["output_dir"]),
+        alpha=config.get("tracers.peculiar_velocity.alpha", 0.2),
+        galaxy_bias=galaxy_bias,
+        bbh_bias=bbh_bias,
+        bbh_n_events=config.get("tracers.binary_black_holes.n_events", 50),
+        bbh_sky_area_uncertainty=config[
+            "tracers.binary_black_holes.sky_area_uncertainty"
+        ],
+        cmb_survey=config.get("tracers.cmb_lensing.survey", "PLANCK"),
+        apply_bbh_damping=config.get("angular_power_spectra.apply_bbh_damping", True),
+        save_kernels=config.get("angular_power_spectra.save_kernels", False),
+        save_windows=config.get("angular_power_spectra.save_window_functions", False),
+        config_file=Path(config.config_file) if config.config_file else None,
+    )
 
 
 if __name__ == "__main__":
