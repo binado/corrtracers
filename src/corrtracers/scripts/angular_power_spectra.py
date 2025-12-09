@@ -27,6 +27,11 @@ from corrtracers.correlations import (
     compute_angular_cl_limber,
 )
 from corrtracers.cosmology import CAMBCosmology
+from corrtracers.covariance import (
+    CMBLensingNoiseData,
+    compute_auto_covariance,
+    compute_cross_covariance,
+)
 from corrtracers.kernel import DensityKernel, PeculiarVelocityKernel
 from corrtracers.observables import (
     BinaryBlackHoleClustering,
@@ -448,6 +453,159 @@ def compute_spectrum_for_pair(
     return spectra
 
 
+def compute_covariances(
+    spectra: list[AngularPowerSpectrum],
+    survey_observables: dict[str, dict[str, Observable]],
+    obs_b: Observable,
+    obs_k: Observable,
+    ells: npt.NDArray,
+    input_dir: Path,
+) -> None:
+    """Compute covariances for all angular power spectra in-place.
+
+    Parameters
+    ----------
+    spectra : list[AngularPowerSpectrum]
+        List of computed angular power spectra to add covariances to
+    survey_observables : dict
+        Nested dict of observables: {survey: {"u": obs_u, "g": obs_g}}
+    obs_b : Observable
+        BBH observable
+    obs_k : Observable
+        CMB lensing observable
+    ells : np.ndarray
+        Multipole array
+    input_dir : Path
+        Directory containing input data (for CMB noise files)
+    """
+    logger.info("Computing covariances")
+
+    # Build noise map: (tracer_type, survey) -> {noise_key: noise_array}
+    noise_map: dict[tuple, dict[str, npt.NDArray]] = {}
+
+    # Survey-dependent observables
+    for survey, tracers in survey_observables.items():
+        for tracer_key, obs in tracers.items():
+            noise = obs.noise_spectrum(ells)
+            noise_map[(obs.tracer_type, survey)] = {"default": noise}
+
+    # BBH (survey-independent)
+    noise_b = obs_b.noise_spectrum(ells)
+    noise_map[(obs_b.tracer_type, None)] = {"default": noise_b}
+
+    # CMB lensing - compute noise for all available CMB surveys
+    noise_k_dict: dict[str, npt.NDArray] = {}
+    for noise_data in CMBLensingNoiseData:
+        survey_name = noise_data.name
+        try:
+            from corrtracers.covariance import get_cmb_lensing_noise
+
+            noise_k = get_cmb_lensing_noise(
+                ells, survey=survey_name, input_dir=input_dir
+            )
+            noise_k_dict[survey_name] = noise_k
+            logger.info(f"  Computed noise for CMB survey: {survey_name}")
+        except Exception as e:
+            logger.warning(
+                f"  Could not compute noise for CMB survey {survey_name}: {e}"
+            )
+    noise_map[(obs_k.tracer_type, None)] = noise_k_dict
+
+    # Build C_ell lookup map for retrieving auto-spectra
+    cl_map: dict[tuple, npt.NDArray] = {}
+    for spec in spectra:
+        t1 = spec.tracer_type_i
+        t2 = spec.tracer_type_j
+        # Sort by value to be consistent with map keys
+        if t1.value > t2.value:
+            t1, t2 = t2, t1
+        key = (t1, t2, spec.survey, spec.method)
+        cl_map[key] = spec.cl
+
+    # Build sky area map
+    sky_areas: dict[str, float] = {}
+    for survey, tracers in survey_observables.items():
+        obs = list(tracers.values())[0]
+        sky_areas[survey] = obs.survey.sky_area
+
+    # Compute covariance for each spectrum
+    for spec in spectra:
+        t1 = spec.tracer_type_i
+        t2 = spec.tracer_type_j
+        survey = spec.survey
+        method = spec.method
+
+        # Determine f_sky
+        f_sky = 1.0
+        if survey is not None:
+            sky_area_sr = sky_areas[survey]
+            f_sky = sky_area_sr / (4 * np.pi)
+
+        # Helper to get noise key
+        def get_noise_key(tracer_type, s):
+            if tracer_type.value in ["u", "g"]:
+                return (tracer_type, s)
+            else:
+                return (tracer_type, None)
+
+        noise_1_dict = noise_map.get(get_noise_key(t1, survey))
+        noise_2_dict = noise_map.get(get_noise_key(t2, survey))
+
+        if noise_1_dict is None or noise_2_dict is None:
+            logger.warning(f"Missing noise for covariance of {spec.label}, skipping.")
+            continue
+
+        # Helper to get auto-spectrum key
+        def get_cl_key(tracer_type, s, m):
+            if tracer_type.value in ["u", "g"]:
+                return (tracer_type, tracer_type, s, m)
+            else:
+                return (tracer_type, tracer_type, None, m)
+
+        cl_11 = cl_map.get(get_cl_key(t1, survey, method))
+        cl_22 = cl_map.get(get_cl_key(t2, survey, method))
+
+        if cl_11 is None or cl_22 is None:
+            logger.warning(
+                f"Missing auto-spectra for covariance of {spec.label}, skipping."
+            )
+            continue
+
+        # Determine which noise keys to iterate over
+        noise_keys = set(noise_1_dict.keys()) | set(noise_2_dict.keys())
+        real_keys = [k for k in noise_keys if k != "default"]
+        if not real_keys:
+            real_keys = ["default"]
+
+        cov_dict: dict[str, npt.NDArray] = {}
+        for key in real_keys:
+            n1 = noise_1_dict.get(key, noise_1_dict.get("default"))
+            n2 = noise_2_dict.get(key, noise_2_dict.get("default"))
+
+            if n1 is None or n2 is None:
+                continue
+
+            if spec.is_auto_correlation:
+                cov = compute_auto_covariance(ells, spec.cl, n1, f_sky)
+            else:
+                cov = compute_cross_covariance(
+                    ells,
+                    cl_11,
+                    cl_22,
+                    spec.cl,
+                    n1,
+                    n2,
+                    noise_12=None,
+                    f_sky=f_sky,
+                )
+            cov_dict[key] = cov
+
+        if len(cov_dict) == 1 and "default" in cov_dict:
+            spec.covariance = cov_dict["default"]
+        else:
+            spec.covariance = cov_dict
+
+
 # --- Output Functions ---
 
 
@@ -701,6 +859,16 @@ def compute_angular_power_spectra(
             survey_label=None,
         )
         all_spectra.extend(specs)
+
+    # Compute covariances
+    compute_covariances(
+        spectra=all_spectra,
+        survey_observables=survey_observables,
+        obs_b=obs_b,
+        obs_k=obs_k,
+        ells=ells,
+        input_dir=input_dir,
+    )
 
     # Save outputs
     save_outputs(
