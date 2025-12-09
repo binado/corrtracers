@@ -978,4 +978,4 @@ class PeculiarVelocityKernel(Kernel):
         # For peculiar velocity, we need to override the base transfer function
         # to include the 1/k factor
         base_transfer = super().transfer_function(k, z)
-        return base_transfer / k[..., None]
+        return base_transfer / k
