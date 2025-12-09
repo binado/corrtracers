@@ -381,8 +381,8 @@ def compute_angular_cl_from_observables(
 
 
 def compute_angular_cl_limber(
-    tracer_i: Union["Tracer", "Observable"],
-    tracer_j: Union["Tracer", "Observable"],
+    tracer_i: "Observable",
+    tracer_j: "Observable",
     cosmology: BaseCosmology,
     ells: np.ndarray,
     z_arr: np.ndarray,
@@ -446,8 +446,8 @@ def compute_angular_cl_limber(
     """
     # Get window functions at chi_arr points
     chi_arr = cosmology.comoving_radial_distance(z_arr)
-    w_i = tracer_i.window_function(chi_arr)
-    w_j = tracer_j.window_function(chi_arr)
+    w_i = tracer_i.limber_integrand(z_arr, ells)
+    w_j = tracer_j.limber_integrand(z_arr, ells)
 
     # Handle any NaN values from extrapolation
     valid_mask = np.isfinite(z_arr)
@@ -455,10 +455,11 @@ def compute_angular_cl_limber(
         # Restrict to valid range
         chi_arr = chi_arr[valid_mask]
         z_arr = z_arr[valid_mask]
-        w_i = w_i[valid_mask]
-        w_j = w_j[valid_mask]
+        w_i = w_i[:, valid_mask]
+        w_j = w_j[:, valid_mask]
 
-    k_limber = (ells + 0.5)[:, None] / chi_arr[None, :]  # (n_ell, n_chi)
-    pk_arr = cosmology.matter_power_spectrum(k_limber, z=z_arr, nonlinear=nonlinear)
-    integrand = w_i * w_j * pk_arr / chi_arr**2
-    return np.trapezoid(integrand, x=chi_arr, axis=-1)
+    k_limber = (ells + 0.5).reshape(-1, 1) / chi_arr  # (n_ell, n_chi)
+    pk = cosmology.primordial_power_spectrum(k_limber) / (k_limber**3 / (2 * np.pi**2))
+    integrand = w_i * w_j * pk / chi_arr**2
+    res = np.trapezoid(integrand, x=chi_arr, axis=-1)
+    return res
