@@ -427,12 +427,11 @@ class CAMBCosmology(BaseCosmology):
 
             # Extract transfer function using CAMB model index
             # Shape: (n_k, n_z)
-            t_kz = (
-                matter_transfer_data.transfer_data[
-                    transfer_function.camb_model, :, ::-1
-                ]
-                * k_camb[:, None] ** 2
-            )
+            t_kz = matter_transfer_data.transfer_data[
+                transfer_function.camb_model - 1, :, ::-1
+            ]
+            if transfer_function is not TransferFunction.WEYL_POTENTIAL:
+                t_kz *= k_camb[:, np.newaxis] ** 2
 
             # Decompose into T(k) * T(z)
             tk_camb, tz_camb = decompose_separable_projection(t_kz)
@@ -525,12 +524,11 @@ class CAMBCosmology(BaseCosmology):
 
             # Extract transfer function using CAMB model index
             # Shape: (n_k, n_z) - but z dimension is in descending order, so reverse it
-            t_kz = (
-                matter_transfer_data.transfer_data[
-                    transfer_function.camb_model, :, ::-1
-                ]
-                * k_camb[:, None] ** 2
-            )
+            t_kz = matter_transfer_data.transfer_data[
+                transfer_function.camb_model - 1, :, ::-1
+            ]
+            if transfer_function is not TransferFunction.WEYL_POTENTIAL:
+                t_kz *= k_camb[:, np.newaxis] ** 2
 
             # Create 2D interpolator using RectBivariateSpline for better broadcasting
             interpolator = RectBivariateSpline(k_camb, z_camb, t_kz, kx=3, ky=3, s=0)
