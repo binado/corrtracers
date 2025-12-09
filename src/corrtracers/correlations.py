@@ -1,8 +1,8 @@
 """Angular power spectra computation utilities."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Optional, Union
+from typing import TYPE_CHECKING, Dict, Literal, Optional, Union
 
 import numpy as np
 import numpy.typing as npt
@@ -90,6 +90,9 @@ class AngularPowerSpectrum:
     tracer_type_j: TracerType
     method: Literal["fftlog", "limber"]
     survey: Optional[str] = None
+    covariance: Optional[Union[npt.NDArray, Dict[str, npt.NDArray]]] = field(
+        default=None, repr=False
+    )
 
     @property
     def label(self) -> str:
@@ -137,7 +140,7 @@ class AngularPowerSpectrum:
         return self.tracer_type_i == self.tracer_type_j
 
     def to_file(self, base_path: Optional[Path] = None) -> None:
-        """Save the angular power spectrum to a .npy file.
+        """Save the angular power spectrum to a .npz file.
 
         Parameters
         ----------
@@ -157,7 +160,16 @@ class AngularPowerSpectrum:
         else:
             filepath = Path(filename)
 
-        np.savez(filepath.with_suffix(".npz"), cl=self.cl, ells=self.ells)
+        save_dict: Dict[str, npt.NDArray] = {"cl": self.cl, "ells": self.ells}
+
+        if self.covariance is not None:
+            if isinstance(self.covariance, dict):
+                for key, cov in self.covariance.items():
+                    save_dict[f"covariance_{key}"] = cov
+            else:
+                save_dict["covariance"] = self.covariance
+
+        np.savez(filepath.with_suffix(".npz"), **save_dict)
 
     @classmethod
     def from_file(cls, filepath: Path) -> "AngularPowerSpectrum":
@@ -192,7 +204,22 @@ class AngularPowerSpectrum:
         # Type cast to satisfy the Literal type
         method_literal: Literal["fftlog", "limber"] = method  # type: ignore
 
-        return cls(cl, ells, tracer_type_i, tracer_type_j, method_literal, survey)
+        # Load covariance if present
+        covariance: Optional[Union[npt.NDArray, Dict[str, npt.NDArray]]] = None
+        if "covariance" in data:
+            covariance = data["covariance"]
+        else:
+            cov_dict: Dict[str, npt.NDArray] = {}
+            for key in data.files:
+                if key.startswith("covariance_"):
+                    cov_key = key.replace("covariance_", "")
+                    cov_dict[cov_key] = data[key]
+            if cov_dict:
+                covariance = cov_dict
+
+        return cls(
+            cl, ells, tracer_type_i, tracer_type_j, method_literal, survey, covariance
+        )
 
     @property
     def filename(self) -> str:
