@@ -627,7 +627,13 @@ class CMBLensing(Observable[CMBLensingSurvey]):
             kernel = CMBLensingKernel(cosmology, survey.z)
             kernels = [kernel]
 
-        super().__init__(cosmology, survey, kernels)
+        _cosmology = cosmology
+        for kernel in kernels:
+            if isinstance(kernel, CMBLensingKernel):
+                _cosmology = kernel.cosmology
+                break
+
+        super().__init__(_cosmology, survey, kernels)
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         return self.survey.noise_spectrum(ells)
