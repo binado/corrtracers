@@ -15,7 +15,12 @@
 ## Data
 *.h5
 *.hdf5
+*.npz
 *.npy
+
+## Figures
+*.pdf
+*.png
 
 ## Intermediate documents:
 *.dvi
@@ -472,3 +477,4 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 pyrightconfig.json
+prompts/
