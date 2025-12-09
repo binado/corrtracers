@@ -439,8 +439,9 @@ class CAMBCosmology(BaseCosmology):
             # Create and cache interpolators
             # Using log-space for k might be better? But CubicSpline works in lin-space.
             # k_camb is usually log-spaced.
+            logk_camb = np.log(k_camb)
             self._transfer_k_interpolators[transfer_function] = CubicSpline(
-                k_camb, tk_camb, extrapolate=True
+                logk_camb, tk_camb, extrapolate=True
             )
             self._transfer_z_interpolators[transfer_function] = CubicSpline(
                 z_camb, tz_camb, extrapolate=True
@@ -451,8 +452,8 @@ class CAMBCosmology(BaseCosmology):
     ) -> npt.NDArray:
         """Get k-dependent part of transfer function T(k)."""
         self._ensure_separable_transfer(transfer_function)
-        k = np.asarray(k)
-        return self._transfer_k_interpolators[transfer_function](k)
+        logk = np.log(k)
+        return self._transfer_k_interpolators[transfer_function](logk)
 
     def get_transfer_z(
         self, z: npt.ArrayLike, transfer_function: TransferFunction
@@ -531,7 +532,8 @@ class CAMBCosmology(BaseCosmology):
                 t_kz *= k_camb[:, np.newaxis] ** 2
 
             # Create 2D interpolator using RectBivariateSpline for better broadcasting
-            interpolator = RectBivariateSpline(k_camb, z_camb, t_kz, kx=3, ky=3, s=0)
+            logk_camb = np.log(k_camb)
+            interpolator = RectBivariateSpline(logk_camb, z_camb, t_kz, kx=3, ky=3, s=0)
 
             # Cache the interpolator
             self._transfer_interpolators[transfer_function] = interpolator
@@ -539,27 +541,15 @@ class CAMBCosmology(BaseCosmology):
         # Get cached interpolator
         interp = self._transfer_interpolators[transfer_function]
 
-        # Use RectBivariateSpline's native broadcasting capabilities
-        # Handle scalar inputs
-        z_scalar = z.ndim == 0
-        k_scalar = k.ndim == 0
-
-        z_array = np.atleast_1d(z)
-        k_array = np.atleast_1d(k)
-
         # RectBivariateSpline can handle broadcasting natively
-        # For 2D k arrays, use numpy broadcasting: k[..., None] to add dimension
-        result = interp(k_array[..., None], z_array, grid=False)
+        logk_array = np.log(k)
 
-        # Handle scalar dimensions
-        if z_scalar and k_scalar:
-            return result.squeeze()
-        elif z_scalar:
-            return result.squeeze(1)  # Remove z dimension
-        elif k_scalar:
-            return result.squeeze(0)  # Remove k dimension
-        else:
-            return result
+        # Ensure shapes match for grid=False
+        if logk_array.shape != z.shape:
+            logk_array, z = np.broadcast_arrays(logk_array, z)
+
+        result = interp(logk_array, z, grid=False)
+        return result
 
     def primordial_power_spectrum(self, k: npt.ArrayLike) -> npt.NDArray:
         """ """
