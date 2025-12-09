@@ -554,4 +554,5 @@ class CAMBCosmology(BaseCosmology):
     def primordial_power_spectrum(self, k: npt.ArrayLike) -> npt.NDArray:
         """ """
         k = np.asarray(k)
-        return self.quantities.params.scalar_power(k)
+        shape = k.shape
+        return self.quantities.params.scalar_power(k.ravel()).reshape(shape)
