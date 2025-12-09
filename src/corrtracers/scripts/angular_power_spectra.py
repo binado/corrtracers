@@ -782,7 +782,7 @@ def compute_angular_power_spectra(
         integration_params.kmax,
         integration_params.npoints,
     )
-    z_arr = np.linspace(0, integration_params.zmax_bbh, integration_params.npoints)
+    z_arr = np.linspace(1e-3, integration_params.zmax_bbh, integration_params.npoints)
     chi_arr = cosmology.comoving_radial_distance(z_arr)
 
     # BBH Damping
@@ -801,6 +801,15 @@ def compute_angular_power_spectra(
     logger.info("Computing kernels for BBH and CMB Lensing")
     obs_b.compute_kernel(ells, k_arr)
     obs_k.compute_kernel(ells, k_arr)
+
+    # Use geomspace for CMB lensing to properly sample the kernel peak at z ~ 1-2
+    # while extending to z_star ~ 1100. Linear spacing is too sparse at low z.
+    z_arr_cmb = create_array(
+        integration_params.zmin,
+        obs_k.cosmology.z_star,
+        integration_params.npoints,
+        spacing="geometric",
+    )
 
     # Compute spectra
     all_spectra: list[AngularPowerSpectrum] = []
@@ -826,12 +835,15 @@ def compute_angular_power_spectra(
                 f"Computing {obs_i.tracer_type.value}-{obs_j.tracer_type.value} "
                 f"for {survey}"
             )
+
+            _zarr = z_arr_cmb if obs_j.tracer_type == TracerType.CMB_LENSING else z_arr
+
             specs = compute_spectrum_for_pair(
                 obs_i=obs_i,
                 obs_j=obs_j,
                 ells=ells,
                 k_arr=k_arr,
-                z_arr=z_arr,
+                z_arr=_zarr,
                 methods=methods,
                 damping_factor=damping_factor,
                 apply_damping=apply_bbh_damping,
@@ -843,16 +855,14 @@ def compute_angular_power_spectra(
     independent_pairs = [(obs_b, obs_b), (obs_k, obs_k), (obs_b, obs_k)]
 
     for obs_i, obs_j in independent_pairs:
-        logger.info(
-            f"Computing {obs_i.tracer_type.value}-{obs_j.tracer_type.value} "
-            "(Survey Independent)"
-        )
+        _zarr = z_arr_cmb if obs_j.tracer_type == TracerType.CMB_LENSING else z_arr
+        logger.info(f"Computing {obs_i.tracer_type.value}-{obs_j.tracer_type.value} ")
         specs = compute_spectrum_for_pair(
             obs_i=obs_i,
             obs_j=obs_j,
             ells=ells,
             k_arr=k_arr,
-            z_arr=z_arr,
+            z_arr=_zarr,
             methods=methods,
             damping_factor=damping_factor,
             apply_damping=apply_bbh_damping,
