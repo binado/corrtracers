@@ -250,6 +250,25 @@ class Kernel(ABC):
         """
         return self.cosmology.get_transfer_z(z, self.transfer_function_type)
 
+    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
+        """
+        Compute ell-dependent prefactor for kernel.
+        """
+        return np.ones_like(ells)
+
+    def limber_integrand(self, z: np.ndarray, ells: np.ndarray) -> np.ndarray:
+        """
+        Compute the integrand for Limber approximation.
+        """
+        chi = self.cosmology.comoving_radial_distance(z)
+        ells_batched_shape = ells.shape + (1,) * chi.ndim
+        k = (ells + 0.5).reshape(ells_batched_shape) / chi
+        return (
+            self.window_function(chi)
+            * self.transfer_function(k, z)
+            * self.ell_prefactor(ells).reshape(ells_batched_shape)
+        )
+
     def compute_kernel(
         self,
         ells: npt.ArrayLike,
@@ -326,6 +345,9 @@ class Kernel(ABC):
 
         # Apply k-dependent transfer function
         kernel_result *= tk
+
+        # Apply ell prefactor
+        kernel_result *= self.ell_prefactor(ells)[:, np.newaxis]
 
         # Mask to valid region (exclude artifacts from padding)
         k_masked = grid.k[..., mask]
@@ -772,7 +794,11 @@ class CMBLensingKernel(Kernel):
             chi = self.chi
 
         chi_star = self.cosmology.chi_star
-        return (chi_star - chi) / (chi_star * chi)
+        heaviside = (chi <= chi_star).astype(chi.dtype)
+        return 2 * (chi_star - chi) / (chi_star * chi) * heaviside
+
+    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
+        return ells * (ells + 1)
 
 
 class PeculiarVelocityKernel(Kernel):

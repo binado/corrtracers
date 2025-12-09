@@ -126,6 +126,29 @@ class Observable(ABC, Generic[S]):
             total_window += kernel.window_function(chi)
         return total_window
 
+    def limber_integrand(self, z: np.ndarray, ells: np.ndarray) -> np.ndarray:
+        """
+        Compute the integrand for Limber approximation.
+
+        This function already includes the transfer function for each kernel,
+        therefore it must be multiplied by the primordial scalar power spectrum.
+
+        Parameters
+        ----------
+        chi : np.ndarray
+            Comoving distance array
+        ells : np.ndarray
+            Multipole moments
+
+        Returns
+        -------
+        np.ndarray
+            Integrand values
+        """
+        return np.sum(
+            [kernel.limber_integrand(z, ells) for kernel in self.kernels], axis=0
+        )
+
     @abstractmethod
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         """
