@@ -112,6 +112,11 @@ class BaseCosmology(ABC):
         """Comoving distance to the surface of last scattering in Mpc."""
         raise NotImplementedError
 
+    @property
+    def z_star(self) -> float:
+        """Redshift of the surface of last scattering."""
+        raise NotImplementedError
+
     @abstractmethod
     def luminosity_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         raise NotImplementedError
@@ -357,6 +362,11 @@ class CAMBCosmology(BaseCosmology):
     def chi_star(self) -> float:
         """Comoving distance to the surface of last scattering in Mpc."""
         return self.results.conformal_time(0) - self.results.tau_maxvis
+
+    @property
+    def z_star(self) -> float:
+        """Redshift of the surface of last scattering."""
+        return self.results.redshift_at_conformal_time(self.results.tau_maxvis)
 
     def luminosity_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         z = np.asarray(z)
