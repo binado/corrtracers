@@ -1,6 +1,6 @@
 """Compute angular power spectra using the new Observable API and CAMB backend.
 
-This script implements the calculations from angular_power_spectra_camb.ipynb,
+This script implements the calculations from angular_power_spectra.ipynb,
 computing C_ell for multi-tracer combinations (peculiar velocity, galaxy clustering,
 BBH clustering, CMB lensing) using both Limber and fftlog (non-Limber) integration.
 
@@ -922,12 +922,12 @@ def main():
         lmax=config["angular_power_spectra.lmax"],
         kmin=config.get("angular_power_spectra.kmin", 1e-4),
         kmax=config.get("angular_power_spectra.kmax", 100),
-        npoints=config.get("angular_power_spectra.camb.npoints", 1024),
-        zmin=config["angular_power_spectra.camb.zmin"],
-        zmax_surveys=config["angular_power_spectra.camb.zmax_surveys"],
-        zmax_bbh=config["angular_power_spectra.camb.zmax_bbh"],
-        nsparse=config.get("angular_power_spectra.camb.nsparse", 256),
-        accuracy_boost=config.get("angular_power_spectra.camb.accuracy_boost", 4),
+        npoints=config.get("angular_power_spectra.npoints", 1024),
+        zmin=config["angular_power_spectra.zmin"],
+        zmax_surveys=config["angular_power_spectra.zmax_surveys"],
+        zmax_bbh=config["angular_power_spectra.zmax_bbh"],
+        nsparse=config.get("angular_power_spectra.nsparse", 256),
+        accuracy_boost=config.get("angular_power_spectra.accuracy_boost", 4),
         methods=methods,
     )
 

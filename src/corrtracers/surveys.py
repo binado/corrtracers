@@ -2,12 +2,11 @@ from abc import ABC
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Optional, Tuple, TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional, Tuple
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-import pyccl as ccl
 from scipy.interpolate import make_smoothing_spline
 
 if TYPE_CHECKING:
@@ -16,6 +15,7 @@ if TYPE_CHECKING:
 from .utils import safe_interpolate
 
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "inputs"
+SPEED_OF_LIGHT = 299792.458  # km/s (speed of light)
 
 GWTC_FILEPATH = "gwtc-distance-pdf.dat"
 
@@ -74,7 +74,7 @@ def _load_sdss_data(input_dir: Path) -> Tuple[float, pd.DataFrame]:
         skiprows=1,
     )
 
-    dndz["z"] = dndz["cz"] / ccl.physical_constants.CLIGHT
+    dndz["z"] = dndz["cz"] / SPEED_OF_LIGHT
 
     return skyarea, dndz
 
@@ -234,7 +234,7 @@ class Survey(ABC):
         if self.sky_area <= 0:
             raise ValueError("Sky area must be positive.")
         elif self.sky_area > 4 * np.pi:
-            raise ValueError("Sky area cannot exceed 4\pi steradians.")
+            raise ValueError("Sky area cannot exceed 4\\pi steradians.")
 
 
 class NumberCountsSurvey(Survey):

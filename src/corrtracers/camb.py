@@ -139,15 +139,15 @@ class CAMBQuantities:
             k: v for k, v in cosmology_config.items() if isinstance(v, numbers.Number)
         }
         defaults = {
-            "zmin": config["angular_power_spectra.camb.zmin"],
-            "zmax": config["angular_power_spectra.camb.zmax"],
+            "zmin": config["angular_power_spectra.zmin"],
+            "zmax": config["angular_power_spectra.zmax"],
             "kmax": config["kernels.kmax"],
             "lmax": config["angular_power_spectra.lmax"],
-            "npoints": config["angular_power_spectra.camb.npoints"],
-            "nsparse": config["angular_power_spectra.camb.nsparse"],
+            "npoints": config["angular_power_spectra.npoints"],
+            "nsparse": config["angular_power_spectra.nsparse"],
             "neutrino_hierarchy": config["cosmology.camb.neutrino_hierarchy"],
             "matter_power_spectrum": config["cosmology.camb.matter_power_spectrum"],
-            "redshift_spacing": config["angular_power_spectra.camb.z_spacing"],
+            "redshift_spacing": config["angular_power_spectra.z_spacing"],
             "accuracy_boost": config["cosmology.camb.accuracy_boost"],
             **cosmology_kwargs,
         }
@@ -278,15 +278,15 @@ def get_camb_quantities_from_config(config: Config, **kwargs) -> CAMBQuantities:
         k: v for k, v in cosmology_config.items() if isinstance(v, numbers.Number)
     }
     defaults = {
-        "zmin": config["angular_power_spectra.camb.zmin"],
-        "zmax": config["angular_power_spectra.camb.zmax"],
+        "zmin": config["angular_power_spectra.zmin"],
+        "zmax": config["angular_power_spectra.zmax"],
         "kmax": config["kernels.kmax"],
         "lmax": config["angular_power_spectra.lmax"],
-        "npoints": config["angular_power_spectra.camb.npoints"],
-        "nsparse": config["angular_power_spectra.camb.nsparse"],
+        "npoints": config["angular_power_spectra.npoints"],
+        "nsparse": config["angular_power_spectra.nsparse"],
         "neutrino_hierarchy": config["cosmology.camb.neutrino_hierarchy"],
         "matter_power_spectrum": config["cosmology.camb.matter_power_spectrum"],
-        "redshift_spacing": config["angular_power_spectra.camb.z_spacing"],
+        "redshift_spacing": config["angular_power_spectra.z_spacing"],
         "accuracy_boost": config["cosmology.camb.accuracy_boost"],
         **cosmology_kwargs,
     }

@@ -1,21 +1,20 @@
 import logging
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 import camb
 import numpy as np
 import numpy.typing as npt
-import pyccl as ccl
 from scipy.interpolate import CubicSpline, RectBivariateSpline
 
 from corrtracers.camb import CAMBQuantities
 
-from .utils import decompose_separable_projection, get_either, get_required
+from .utils import decompose_separable_projection
 
 logger = logging.getLogger(__name__)
 
-SPEED_OF_LIGHT = 1e-3 * ccl.physical_constants.CLIGHT  # in km/s
+SPEED_OF_LIGHT = 299792.458  # km/s (speed of light)
 
 
 class TransferFunction(Enum):
@@ -50,45 +49,6 @@ class TransferFunction(Enum):
     def camb_model(self) -> int:
         """Get the CAMB model index for this transfer function."""
         return self.value[1]
-
-
-def get_cosmology(**kwargs) -> ccl.Cosmology:
-    h = get_required(kwargs, "h")
-    key, value = get_either(kwargs, "Omega_c", "Omega_c_h2")
-    Omega_c = value if key == "Omega_c" else value / h**2
-    key, value = get_either(kwargs, "Omega_b", "Omega_b_h2")
-    Omega_b = value if key == "Omega_b" else value / h**2
-    n_s = get_required(kwargs, "n_s")
-    Neff = get_required(kwargs, "Neff")
-    key, value = get_either(kwargs, "A_s", "sigma8")
-    A_s = value if key == "A_s" else None
-    sigma8 = value if key == "sigma8" else None
-    Omega_k = kwargs.get("Omega_k", 0)
-    w0 = kwargs.get("w0", -1)
-    wa = kwargs.get("wa", 0)
-    m_nu = kwargs.get("m_nu", 0)
-    transfer_function = get_required(kwargs, "transfer_function")
-    matter_power_spectrum = get_required(kwargs, "matter_power_spectrum")
-    attrs = {
-        "h": h,
-        "Omega_b": Omega_b,
-        "Omega_c": Omega_c,
-        "Omega_k": Omega_k,
-        "w0": w0,
-        "wa": wa,
-        "n_s": n_s,
-        "A_s": A_s,
-        "sigma8": sigma8,
-        "Neff": Neff,
-        "m_nu": m_nu,
-        "transfer_function": transfer_function,
-        "matter_power_spectrum": matter_power_spectrum,
-    }
-    logger.info("Setting Cosmology instance with parameters:")
-    for k, v in attrs.items():
-        logger.info("%s: %s", k, v)
-
-    return ccl.Cosmology(**attrs)
 
 
 class BaseCosmology(ABC):
@@ -230,104 +190,6 @@ class BaseCosmology(ABC):
         Compute primordial power spectrum P_primordial(k).
         """
         raise NotImplementedError
-
-
-class CCLCosmology(BaseCosmology):
-    def __init__(self, cosmology: Optional[ccl.Cosmology] = None, **kwargs):
-        if cosmology is not None:
-            self._cosmo = cosmology
-        else:
-            self._cosmo = get_cosmology(**kwargs)
-
-    @property
-    def ccl_instance(self) -> ccl.Cosmology:
-        return self._cosmo
-
-    @property
-    def h(self) -> float:
-        """Dimensionless Hubble parameter (H0 / 100 km/s/Mpc)."""
-        return self._cosmo["h"]
-
-    @property
-    def H0(self) -> float:
-        """Hubble constant in km/s/Mpc."""
-        return self.h * 100
-
-    @property
-    def omega_m(self) -> float:
-        """Total matter density parameter (Omega_c + Omega_b)."""
-        return self._cosmo["Omega_c"] + self._cosmo["Omega_b"]
-
-    def luminosity_distance(self, z: npt.ArrayLike) -> npt.NDArray:
-        a = self.scale_factor(z)
-        return ccl.luminosity_distance(self._cosmo, a)
-
-    def comoving_radial_distance(self, z: npt.ArrayLike) -> npt.NDArray:
-        a = self.scale_factor(z)
-        return ccl.comoving_radial_distance(self._cosmo, a)
-
-    def hubble_parameter(
-        self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
-    ):
-        h: float = self._cosmo["h"]
-        H_0 = h * 100  # [km/s/Mpc]
-        if units == "inverse_Mpc":
-            H_0 /= SPEED_OF_LIGHT
-        a = self.scale_factor(z)
-        return H_0 * ccl.h_over_h0(self._cosmo, a)
-
-    def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
-        """Compute linear growth factor D(z) normalized to D(z=0)=1."""
-        a = self.scale_factor(z)
-        d_a = ccl.growth_factor(self._cosmo, a)
-        d_0 = ccl.growth_factor(self._cosmo, 1.0)
-        return d_a / d_0
-
-    def growth_rate(self, z: npt.ArrayLike) -> npt.NDArray:
-        """Compute growth rate f(z) = d ln D / d ln a."""
-        a = self.scale_factor(z)
-        return ccl.growth_rate(self._cosmo, a)
-
-    def matter_power_spectrum(
-        self,
-        k: npt.ArrayLike,
-        z: npt.ArrayLike = 0.0,
-        nonlinear: bool = False,
-    ) -> npt.NDArray:
-        """Compute matter power spectrum P(k, z)."""
-        a = self.scale_factor(z)
-        if nonlinear:
-            return ccl.nonlinear_matter_power(self._cosmo, k, a)
-        else:
-            return ccl.linear_matter_power(self._cosmo, k, a)
-
-    def transfer_function(
-        self,
-        k: npt.ArrayLike,
-        z: npt.ArrayLike,
-        transfer_function: TransferFunction,
-    ) -> npt.NDArray:
-        raise NotImplementedError(
-            "CCLCosmology does not support transfer functions yet"
-        )
-
-    def get_transfer_k(
-        self,
-        k: npt.ArrayLike,
-        transfer_function: TransferFunction,
-    ) -> npt.NDArray:
-        raise NotImplementedError(
-            "CCLCosmology does not support transfer functions yet"
-        )
-
-    def get_transfer_z(
-        self,
-        z: npt.ArrayLike,
-        transfer_function: TransferFunction,
-    ) -> npt.NDArray:
-        raise NotImplementedError(
-            "CCLCosmology does not support transfer functions yet"
-        )
 
 
 class CAMBCosmology(BaseCosmology):

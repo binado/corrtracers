@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 
 from corrtracers.cosmology import BaseCosmology
-from corrtracers.tracers import Tracer, TracerType
+from corrtracers.tracers import TracerType
 
 if TYPE_CHECKING:
     from corrtracers.observables import Observable
@@ -57,16 +57,21 @@ class AngularPowerSpectrum:
 
     Examples
     --------
-    >>> from corrtracers.tracers import GalaxyClusteringTracer, PeculiarVelocityTracer, TracerType
+    >>> from corrtracers.observables import GalaxyClustering, PeculiarVelocity
+    >>> from corrtracers.kernel import DensityKernel, PeculiarVelocityKernel
     >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey
     >>>
-    >>> # Create tracers
+    >>> # Create observables
     >>> cosmology = CAMBCosmology(...)
-    >>> tracer_g = GalaxyClusteringTracer(cosmology, z, nz, ...)
-    >>> tracer_u = PeculiarVelocityTracer(cosmology, z, nz, ...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> density_kernel = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[density_kernel])
+    >>> vel_kernel = PeculiarVelocityKernel.from_survey(cosmology, survey, alpha=0.2)
+    >>> obs_u = PeculiarVelocity(cosmology, survey, kernels=[vel_kernel])
     >>>
     >>> # Compute C_ell
-    >>> cl_ug = compute_angular_cl(tracer_u, tracer_g, cosmology, ells, k_arr)
+    >>> cl_ug = compute_angular_cl(obs_u, obs_g, cosmology, ells, k_arr)
     >>>
     >>> # Store in dataclass using tracer types
     >>> spectrum = AngularPowerSpectrum(
@@ -247,8 +252,8 @@ class AngularPowerSpectrum:
 
 
 def compute_angular_cl(
-    tracer_i: Tracer,
-    tracer_j: Tracer,
+    tracer_i: "Observable",
+    tracer_j: "Observable",
     cosmology: BaseCosmology,
     ells: np.ndarray,
     k: np.ndarray,
@@ -294,19 +299,19 @@ def compute_angular_cl(
 
     Examples
     --------
-    >>> from corrtracers.tracers import GalaxyClusteringTracer, PeculiarVelocityTracer
-    >>> from corrtracers.cosmology import CCLCosmology
-    >>> # Setup tracers
-    >>> cosmology = CCLCosmology(...)
-    >>> tracer_g = GalaxyClusteringTracer(cosmology, z, nz, ...)
-    >>> tracer_u = PeculiarVelocityTracer(cosmology, z, nz, ...)
-    >>> # Compute kernels
-    >>> ells = np.arange(2, 1001)
-    >>> tracer_g.compute_kernel(ells)
-    >>> tracer_u.compute_kernel(ells)
+    >>> from corrtracers.observables import GalaxyClustering, PeculiarVelocity
+    >>> from corrtracers.kernel import DensityKernel, PeculiarVelocityKernel
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey
+    >>> # Setup observables
+    >>> cosmology = CAMBCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias=1.5)])
+    >>> obs_u = PeculiarVelocity(cosmology, survey, kernels=[PeculiarVelocityKernel.from_survey(cosmology, survey, alpha=0.2)])
     >>> # Compute C_ell
+    >>> ells = np.arange(2, 1001)
     >>> k_grid = np.logspace(-4, 1, 500)
-    >>> cls_gu = compute_angular_cl(tracer_g, tracer_u, cosmology, ells, k_grid)
+    >>> cls_gu = compute_angular_cl(obs_g, obs_u, cosmology, ells, k_grid)
     """
     # Get kernels from tracers (will raise ValueError if not computed)
     kernel_i = tracer_i.kernel
@@ -428,10 +433,10 @@ def compute_angular_cl_limber(
 
     Parameters
     ----------
-    tracer_i : Tracer | Observable
-        First tracer instance with defined window function.
-    tracer_j : Tracer | Observable
-        Second tracer instance with defined window function.
+    tracer_i : Observable
+        First observable instance with defined window function.
+    tracer_j : Observable
+        Second observable instance with defined window function.
     cosmology : BaseCosmology
         Cosmology instance for computing matter power spectrum.
     ells : np.ndarray
@@ -458,17 +463,21 @@ def compute_angular_cl_limber(
 
     Examples
     --------
-    >>> from corrtracers.tracers import GalaxyClusteringTracer, CMBLensingTracer
-    >>> from corrtracers.cosmology import CCLCosmology
-    >>> # Setup tracers
-    >>> cosmology_ccl = CCLCosmology(ccl_cosmo)
-    >>> tracer_g = GalaxyClusteringTracer(cosmology_ccl, z=z_arr, nz=nz_arr, ...)
-    >>> tracer_k = CMBLensingTracer(cosmology_ccl, z_source=1100)
+    >>> from corrtracers.observables import GalaxyClustering, CMBLensing
+    >>> from corrtracers.kernel import DensityKernel, CMBLensingKernel
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey, CMBLensingSurvey
+    >>> # Setup observables
+    >>> cosmology = CAMBCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias=1.5)])
+    >>> cmb_survey = CMBLensingSurvey(z_source=1100)
+    >>> obs_k = CMBLensing(cosmology, cmb_survey, kernels=[CMBLensingKernel(cosmology, z_source=1100)])
     >>> # Compute C_ell with Limber
     >>> ells = np.arange(10, 2001)
     >>> z_arr = np.linspace(1e-3, 1100, 1024)  # Mpc
     >>> cls_gk = compute_angular_cl_limber(
-    ...     tracer_g, tracer_k, cosmology_ccl, ells, z_arr, nonlinear=False
+    ...     obs_g, obs_k, cosmology, ells, z_arr, nonlinear=False
     ... )
     """
     # Get window functions at chi_arr points
