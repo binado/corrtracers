@@ -32,7 +32,7 @@ from corrtracers.covariance import (
     compute_auto_covariance,
     compute_cross_covariance,
 )
-from corrtracers.kernel import DensityKernel, PeculiarVelocityKernel
+from corrtracers.kernel import DensityKernel, DensityPNGKernel, PeculiarVelocityKernel
 from corrtracers.observables import (
     BinaryBlackHoleClustering,
     CMBLensing,
@@ -96,6 +96,8 @@ class BiasParams:
     type: str
     const: float
     exponent: float = 1.0
+    f_NL: float = 0.0
+    p: float = 1.0
 
 
 @dataclass
@@ -200,8 +202,21 @@ def create_survey_observables(
         obs_u = PeculiarVelocity(cosmology, survey, kernels=[kernel_u], alpha=alpha)
 
         # Galaxy Clustering
-        kernel_g = DensityKernel.from_survey(cosmology, survey, bias=bias_g, z=z_arr)
-        obs_g = GalaxyClustering(cosmology, survey, kernels=[kernel_g])
+        galaxy_kernels = [
+            DensityKernel.from_survey(cosmology, survey, bias=bias_g, z=z_arr)
+        ]
+        if galaxy_bias.f_NL != 0.0:
+            galaxy_kernels.append(
+                DensityPNGKernel.from_survey(
+                    cosmology,
+                    survey,
+                    bias=bias_g,
+                    z=z_arr,
+                    f_NL=galaxy_bias.f_NL,
+                    p=galaxy_bias.p,
+                )
+            )
+        obs_g = GalaxyClustering(cosmology, survey, kernels=galaxy_kernels)
 
         survey_observables[survey_name] = {"u": obs_u, "g": obs_g}
 
@@ -253,8 +268,21 @@ def create_bbh_observable(
         exponent=bias.exponent,
     )
 
-    kernel_b = DensityKernel.from_survey(cosmology, gw_survey, bias=bias_b, z=z_arr)
-    obs_b = BinaryBlackHoleClustering(cosmology, gw_survey, kernels=[kernel_b])
+    bbh_kernels = [
+        DensityKernel.from_survey(cosmology, gw_survey, bias=bias_b, z=z_arr)
+    ]
+    if bias.f_NL != 0.0:
+        bbh_kernels.append(
+            DensityPNGKernel.from_survey(
+                cosmology,
+                gw_survey,
+                bias=bias_b,
+                z=z_arr,
+                f_NL=bias.f_NL,
+                p=bias.p,
+            )
+        )
+    obs_b = BinaryBlackHoleClustering(cosmology, gw_survey, kernels=bbh_kernels)
 
     logger.info(f"  BBH: shot_noise={obs_b.shot_noise:.2e}")
     return obs_b
@@ -705,12 +733,11 @@ def save_outputs(
 # --- Main Computation ---
 
 
-def compute_angular_power_spectra(
+def get_angular_power_spectra(
     cosmology_params: CosmologyParams,
     integration_params: IntegrationParams,
     survey_names: list[str],
     input_dir: Path,
-    output_dir: Path,
     alpha: float,
     galaxy_bias: BiasParams,
     bbh_bias: BiasParams,
@@ -718,11 +745,17 @@ def compute_angular_power_spectra(
     bbh_sky_area_uncertainty: float,
     cmb_survey: str,
     apply_bbh_damping: bool = True,
-    save_kernels: bool = False,
-    save_windows: bool = False,
-    config_file: Path | None = None,
-) -> None:
-    """Main computation function.
+) -> tuple[
+    list[AngularPowerSpectrum],
+    npt.NDArray,
+    npt.NDArray,
+    npt.NDArray,
+    npt.NDArray,
+    dict[str, dict[str, Observable]],
+    Observable,
+    Observable,
+]:
+    """Compute angular power spectra without saving to disk.
 
     Parameters
     ----------
@@ -734,8 +767,6 @@ def compute_angular_power_spectra(
         List of survey names
     input_dir : Path
         Input data directory
-    output_dir : Path
-        Output directory
     alpha : float
         Velocity uncertainty parameter
     galaxy_bias : BiasParams
@@ -750,12 +781,11 @@ def compute_angular_power_spectra(
         CMB survey name
     apply_bbh_damping : bool, default=True
         Whether to apply BBH damping
-    save_kernels : bool, default=False
-        Whether to save kernel arrays
-    save_windows : bool, default=False
-        Whether to save window function arrays
-    config_file : Path, optional
-        Config file to copy to output
+
+    Returns
+    -------
+    tuple
+        (spectra, ells, k_arr, chi_arr, damping_factor, survey_observables, obs_b, obs_k)
     """
     # Setup observables
     result = setup_observables(
@@ -880,6 +910,93 @@ def compute_angular_power_spectra(
         input_dir=input_dir,
     )
 
+    return (
+        all_spectra,
+        ells,
+        k_arr,
+        chi_arr,
+        damping_factor,
+        survey_observables,
+        obs_b,
+        obs_k,
+    )
+
+
+def compute_angular_power_spectra(
+    cosmology_params: CosmologyParams,
+    integration_params: IntegrationParams,
+    survey_names: list[str],
+    input_dir: Path,
+    output_dir: Path,
+    alpha: float,
+    galaxy_bias: BiasParams,
+    bbh_bias: BiasParams,
+    bbh_n_events: int,
+    bbh_sky_area_uncertainty: float,
+    cmb_survey: str,
+    apply_bbh_damping: bool = True,
+    save_kernels: bool = False,
+    save_windows: bool = False,
+    config_file: Path | None = None,
+) -> None:
+    """Main computation function (wrapper for saving).
+
+    Parameters
+    ----------
+    cosmology_params : CosmologyParams
+        Cosmological parameters
+    integration_params : IntegrationParams
+        Integration grid parameters
+    survey_names : list[str]
+        List of survey names
+    input_dir : Path
+        Input data directory
+    output_dir : Path
+        Output directory
+    alpha : float
+        Velocity uncertainty parameter
+    galaxy_bias : BiasParams
+        Galaxy bias parameters
+    bbh_bias : BiasParams
+        BBH bias parameters
+    bbh_n_events : int
+        Number of BBH events
+    bbh_sky_area_uncertainty : float
+        BBH sky area uncertainty in deg^2
+    cmb_survey : str
+        CMB survey name
+    apply_bbh_damping : bool, default=True
+        Whether to apply BBH damping
+    save_kernels : bool, default=False
+        Whether to save kernel arrays
+    save_windows : bool, default=False
+        Whether to save window function arrays
+    config_file : Path, optional
+        Config file to copy to output
+    """
+    (
+        all_spectra,
+        ells,
+        k_arr,
+        chi_arr,
+        damping_factor,
+        survey_observables,
+        obs_b,
+        obs_k,
+    ) = get_angular_power_spectra(
+        cosmology_params=cosmology_params,
+        integration_params=integration_params,
+        survey_names=survey_names,
+        input_dir=input_dir,
+        alpha=alpha,
+        galaxy_bias=galaxy_bias,
+        bbh_bias=bbh_bias,
+        bbh_n_events=bbh_n_events,
+        bbh_sky_area_uncertainty=bbh_sky_area_uncertainty,
+        cmb_survey=cmb_survey,
+        apply_bbh_damping=apply_bbh_damping,
+    )
+
     # Save outputs
     save_outputs(
         output_dir=output_dir,
@@ -935,12 +1052,16 @@ def main():
         type=config["tracers.galaxy_clustering.bias.type"],
         const=config["tracers.galaxy_clustering.bias.const"],
         exponent=config.get("tracers.galaxy_clustering.bias.exponent", 1.0),
+        f_NL=config.get("tracers.galaxy_clustering.bias.f_NL", 0.0),
+        p=config.get("tracers.galaxy_clustering.bias.p", 1.0),
     )
 
     bbh_bias = BiasParams(
         type=config["tracers.binary_black_holes.bias.type"],
         const=config["tracers.binary_black_holes.bias.const"],
         exponent=config.get("tracers.binary_black_holes.bias.exponent", 1.0),
+        f_NL=config.get("tracers.binary_black_holes.bias.f_NL", 0.0),
+        p=config.get("tracers.binary_black_holes.bias.p", 1.0),
     )
 
     # Call main computation with explicit parameters
