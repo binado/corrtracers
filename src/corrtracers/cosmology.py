@@ -351,18 +351,19 @@ class CAMBCosmology(BaseCosmology):
         -------
         T : np.ndarray
             Transfer function values at the given wavenumbers and redshifts.
-            - If both k and z are scalars: returns scalar
-            - If k is scalar, z is array: returns shape (len(z),)
-            - If k is array, z is scalar: returns shape (len(k),)
-            - If both are arrays: returns shape (len(k), len(z))
+            The shape is determined by broadcasting ``k`` and ``z`` against each other.
+            
+            - If both are scalars: returns scalar
+            - If one is scalar and other array: returns array
+            - If both are arrays: must be broadcastable. For example, use
+              ``k[:, None]`` and ``z[None, :]`` to evaluate on a grid.
 
         Notes
         -----
         This method caches interpolators for each transfer function type to improve
         performance on repeated calls.
 
-        The transfer function is evaluated on all combinations of (z, k), creating
-        a meshgrid internally.
+        The transfer function is evaluated on the broadcasted shape of (z, k).
 
         Examples
         --------

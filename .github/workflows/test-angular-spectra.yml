@@ -36,6 +36,9 @@ jobs:
           [ -f outputs/ells.npy ] || (echo "ERROR: ells.npy not found" && exit 1)
           echo "✓ Output files created successfully"
 
+      - name: Run pytest
+        run: pixi run pytest
+
       - name: Upload computation outputs
         uses: actions/upload-artifact@v4
         if: always()

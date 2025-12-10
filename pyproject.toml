@@ -45,6 +45,7 @@ ruff = ">=0.12.10,<0.13"
 pre-commit = ">=4.3.0,<5"
 nb-clean = ">=4.0.1,<5"
 pyrefly = ">=0.42.2,<0.43"
+pytest = ">=9.0.2,<10"
 
 [tool.pixi.environments]
 dev = ["dev", "class"]
