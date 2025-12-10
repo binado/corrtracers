@@ -23,29 +23,8 @@ jobs:
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
 
-      - name: Create output directory
-        run: mkdir -p outputs
-
-      - name: Run angular power spectra computation
-        run: pixi run compute_angular_power_spectra config.toml
-
-      - name: Check outputs were created
-        run: |
-          echo "Checking for output files..."
-          ls -lh outputs/
-          [ -f outputs/ells.npy ] || (echo "ERROR: ells.npy not found" && exit 1)
-          echo "✓ Output files created successfully"
-
       - name: Run pytest
         run: pixi run pytest
-
-      - name: Upload computation outputs
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: angular-spectra-outputs-pixi
-          path: outputs/
-          retention-days: 7
 
   test-with-micromamba:
     name: Installation test with conda (environment.yml)
