@@ -41,21 +41,37 @@ def get_parser() -> argparse.ArgumentParser:
         choices=["png", "pdf", "svg"],
         help="Output format for plots (default: png).",
     )
+    parser.add_argument(
+        "--include-method",
+        type=str,
+        choices=["fftlog", "limber"],
+        help="Only plot results computed with this method.",
+    )
+    parser.add_argument(
+        "--one-plot-per-survey",
+        action="store_true",
+        help="Plot each survey separately. Default is to aggregate surveys for a tracer pair.",
+    )
     return parser
 
 
-def load_spectra(output_dir: Path) -> dict[tuple, list[AngularPowerSpectrum]]:
+def load_spectra(
+    output_dir: Path, one_plot_per_survey: bool = False
+) -> dict[tuple, list[AngularPowerSpectrum]]:
     """Load and group spectra from .npz files.
 
     Parameters
     ----------
     output_dir : Path
         Directory containing .npz files
+    one_plot_per_survey : bool, optional
+        If True, group by label and survey. If False, group by label only.
 
     Returns
     -------
     dict
-        Spectra grouped by (label, survey) key
+        Spectra grouped by (label, survey) key. If one_plot_per_survey is False,
+        survey in key will be None.
     """
     npz_files = list(output_dir.glob("cls_*.npz"))
     if not npz_files:
@@ -68,7 +84,8 @@ def load_spectra(output_dir: Path) -> dict[tuple, list[AngularPowerSpectrum]]:
     for npz_file in npz_files:
         try:
             spec = AngularPowerSpectrum.from_file(npz_file)
-            key = (spec.label, spec.survey)
+            survey_key = spec.survey if one_plot_per_survey else None
+            key = (spec.label, survey_key)
             if key not in grouped_spectra:
                 grouped_spectra[key] = []
             grouped_spectra[key].append(spec)
@@ -98,28 +115,29 @@ def plot_cls(
     output_path : Path
         Output file path
     """
-    plt.figure(figsize=(8, 6))
+    fig, ax = plt.subplots(figsize=(8, 6))
 
     all_positive = all(np.all(spec.cl > 0) for spec in specs)
 
     for spec in specs:
         linestyle = "--" if spec.method == "limber" else "-"
-        plt.plot(spec.ells, spec.cl, label=spec.method, linestyle=linestyle)
+        ax.plot(spec.ells, spec.cl, label=spec.survey, linestyle=linestyle)
 
-    plt.xscale("log")
+    ax.set_xscale("log")
     if all_positive:
-        plt.yscale("log")
+        ax.set_yscale("log")
 
-    plt.xlabel(r"$\ell$")
-    plt.ylabel(r"$C_\ell$")
+    ax.set_xlabel(r"$\ell$")
+    ax.set_ylabel(r"$C_\ell$")
 
     survey_str = f" ({survey})" if survey else ""
-    plt.title(f"Angular Power Spectrum: {label}{survey_str}")
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(output_path)
-    plt.close()
+    ax.set_title(f"Angular Power Spectrum: {label}{survey_str}")
+    if ax.get_legend_handles_labels()[1]:
+        ax.legend()
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(output_path)
+    plt.close(fig)
 
 
 def plot_covariance(
@@ -145,7 +163,7 @@ def plot_covariance(
     if not specs_with_cov:
         return
 
-    plt.figure(figsize=(8, 6))
+    fig, ax = plt.subplots(figsize=(8, 6))
     all_positive = True
 
     for spec in specs_with_cov:
@@ -157,25 +175,33 @@ def plot_covariance(
             cov_dict = {"default": spec.covariance}
 
         for key, cov in cov_dict.items():
-            plot_label = f"{key} ({spec.method})" if key != "default" else spec.method
-            plt.plot(spec.ells, cov, label=plot_label, linestyle=linestyle)
+            survey_label = spec.survey
+            plot_label = (
+                f"{key} ({survey_label})"
+                if key != "default" and survey_label
+                else (
+                    survey_label if survey_label else key if key != "default" else None
+                )
+            )
+            ax.plot(spec.ells, cov, label=plot_label, linestyle=linestyle)
             if np.any(cov <= 0):
                 all_positive = False
 
-    plt.xscale("log")
+    ax.set_xscale("log")
     if all_positive:
-        plt.yscale("log")
+        ax.set_yscale("log")
 
-    plt.xlabel(r"$\ell$")
-    plt.ylabel(r"Covariance ($C_\ell$ variance)")
+    ax.set_xlabel(r"$\ell$")
+    ax.set_ylabel(r"Covariance ($C_\ell$ variance)")
 
     survey_str = f" ({survey})" if survey else ""
-    plt.title(f"Covariance: {label}{survey_str}")
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(output_path)
-    plt.close()
+    ax.set_title(f"Covariance: {label}{survey_str}")
+    if ax.get_legend_handles_labels()[1]:
+        ax.legend()
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(output_path)
+    plt.close(fig)
 
 
 def plot_snr(
@@ -201,7 +227,7 @@ def plot_snr(
     if not specs_with_cov:
         return
 
-    plt.figure(figsize=(8, 6))
+    fig, ax = plt.subplots(figsize=(8, 6))
 
     for spec in specs_with_cov:
         linestyle = "--" if spec.method == "limber" else "-"
@@ -218,24 +244,37 @@ def plot_snr(
             snr[mask] = np.abs(spec.cl[mask]) / sigma[mask]
             cumulative_snr = np.sqrt(np.cumsum(snr**2))
 
-            plot_label = f"{key} ({spec.method})" if key != "default" else spec.method
-            plt.plot(spec.ells, cumulative_snr, label=plot_label, linestyle=linestyle)
+            survey_label = spec.survey
+            plot_label = (
+                f"{key} ({survey_label})"
+                if key != "default" and survey_label
+                else (
+                    survey_label if survey_label else key if key != "default" else None
+                )
+            )
+            ax.plot(spec.ells, cumulative_snr, label=plot_label, linestyle=linestyle)
 
-    plt.xscale("log")
-    plt.yscale("log")
-    plt.xlabel(r"$\ell$")
-    plt.ylabel("Cumulative SNR")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel(r"$\ell$")
+    ax.set_ylabel("Cumulative SNR")
 
     survey_str = f" ({survey})" if survey else ""
-    plt.title(f"Signal-to-Noise Ratio: {label}{survey_str}")
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(output_path)
-    plt.close()
+    ax.set_title(f"Signal-to-Noise Ratio: {label}{survey_str}")
+    if ax.get_legend_handles_labels()[1]:
+        ax.legend()
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(output_path)
+    plt.close(fig)
 
 
-def plot_results(output_dir: Path, fmt: str = "png") -> None:
+def plot_results(
+    output_dir: Path,
+    fmt: str = "png",
+    include_method: str | None = None,
+    one_plot_per_survey: bool = False,
+) -> None:
     """Generate all plots from computed spectra.
 
     Parameters
@@ -244,6 +283,10 @@ def plot_results(output_dir: Path, fmt: str = "png") -> None:
         Directory containing .npz files
     fmt : str
         Output format for plots (png, pdf, svg)
+    include_method : str, optional
+        Only plot results computed with this method.
+    one_plot_per_survey : bool, optional
+        If True, plot each survey separately. If False, aggregate surveys.
     """
     if not output_dir.exists():
         logger.error(f"Output directory '{output_dir}' does not exist.")
@@ -259,13 +302,32 @@ def plot_results(output_dir: Path, fmt: str = "png") -> None:
     snr_dir.mkdir(parents=True, exist_ok=True)
 
     # Load and group spectra
-    grouped_spectra = load_spectra(output_dir)
+    grouped_spectra = load_spectra(output_dir, one_plot_per_survey=one_plot_per_survey)
     if not grouped_spectra:
         return
 
     logger.info(f"Processing {len(grouped_spectra)} tracer pair combinations...")
 
     for (label, survey), specs in grouped_spectra.items():
+        # Filter specs
+        filtered_specs = []
+        for spec in specs:
+            if include_method and spec.method != include_method:
+                continue
+
+            if spec.method == "limber" and "u" in spec.label:
+                logger.warning(
+                    f"Skipping Limber result for {spec.label} ({spec.survey}) as it involves velocity."
+                )
+                continue
+
+            filtered_specs.append(spec)
+
+        if not filtered_specs:
+            continue
+
+        specs = filtered_specs
+
         survey_str = f" ({survey})" if survey else ""
         filename_base = f"{label}_{survey}" if survey else label
 
@@ -289,7 +351,12 @@ def main() -> None:
     """CLI entry point."""
     parser = get_parser()
     args = parser.parse_args()
-    plot_results(args.output_dir, fmt=args.format)
+    plot_results(
+        args.output_dir,
+        fmt=args.format,
+        include_method=args.include_method,
+        one_plot_per_survey=args.one_plot_per_survey,
+    )
 
 
 if __name__ == "__main__":
