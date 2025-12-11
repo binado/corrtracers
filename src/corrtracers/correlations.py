@@ -1,15 +1,17 @@
 """Angular power spectra computation utilities."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Optional
+from typing import TYPE_CHECKING, Dict, Literal, Optional, Union
 
 import numpy as np
 import numpy.typing as npt
-import scipy.interpolate
 
 from corrtracers.cosmology import BaseCosmology
-from corrtracers.tracers import Tracer, TracerType
+from corrtracers.tracers import TracerType
+
+if TYPE_CHECKING:
+    from corrtracers.observables import Observable
 
 TWO_OVER_PI = 2 / np.pi
 
@@ -55,16 +57,21 @@ class AngularPowerSpectrum:
 
     Examples
     --------
-    >>> from corrtracers.tracers import GalaxyClusteringTracer, PeculiarVelocityTracer, TracerType
+    >>> from corrtracers.observables import GalaxyClustering, PeculiarVelocity
+    >>> from corrtracers.kernel import DensityKernel, PeculiarVelocityKernel
     >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey
     >>>
-    >>> # Create tracers
+    >>> # Create observables
     >>> cosmology = CAMBCosmology(...)
-    >>> tracer_g = GalaxyClusteringTracer(cosmology, z, nz, ...)
-    >>> tracer_u = PeculiarVelocityTracer(cosmology, z, nz, ...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> density_kernel = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[density_kernel])
+    >>> vel_kernel = PeculiarVelocityKernel.from_survey(cosmology, survey, alpha=0.2)
+    >>> obs_u = PeculiarVelocity(cosmology, survey, kernels=[vel_kernel])
     >>>
     >>> # Compute C_ell
-    >>> cl_ug = compute_angular_cl(tracer_u, tracer_g, cosmology, ells, k_arr)
+    >>> cl_ug = compute_angular_cl(obs_u, obs_g, cosmology, ells, k_arr)
     >>>
     >>> # Store in dataclass using tracer types
     >>> spectrum = AngularPowerSpectrum(
@@ -88,6 +95,9 @@ class AngularPowerSpectrum:
     tracer_type_j: TracerType
     method: Literal["fftlog", "limber"]
     survey: Optional[str] = None
+    covariance: Optional[Union[npt.NDArray, Dict[str, npt.NDArray]]] = field(
+        default=None, repr=False
+    )
 
     @property
     def label(self) -> str:
@@ -135,7 +145,7 @@ class AngularPowerSpectrum:
         return self.tracer_type_i == self.tracer_type_j
 
     def to_file(self, base_path: Optional[Path] = None) -> None:
-        """Save the angular power spectrum to a .npy file.
+        """Save the angular power spectrum to a .npz file.
 
         Parameters
         ----------
@@ -155,7 +165,16 @@ class AngularPowerSpectrum:
         else:
             filepath = Path(filename)
 
-        np.savez(filepath.with_suffix(".npz"), cl=self.cl, ells=self.ells)
+        save_dict: Dict[str, npt.NDArray] = {"cl": self.cl, "ells": self.ells}
+
+        if self.covariance is not None:
+            if isinstance(self.covariance, dict):
+                for key, cov in self.covariance.items():
+                    save_dict[f"covariance_{key}"] = cov
+            else:
+                save_dict["covariance"] = self.covariance
+
+        np.savez(filepath.with_suffix(".npz"), **save_dict)
 
     @classmethod
     def from_file(cls, filepath: Path) -> "AngularPowerSpectrum":
@@ -190,7 +209,22 @@ class AngularPowerSpectrum:
         # Type cast to satisfy the Literal type
         method_literal: Literal["fftlog", "limber"] = method  # type: ignore
 
-        return cls(cl, ells, tracer_type_i, tracer_type_j, method_literal, survey)
+        # Load covariance if present
+        covariance: Optional[Union[npt.NDArray, Dict[str, npt.NDArray]]] = None
+        if "covariance" in data:
+            covariance = data["covariance"]
+        else:
+            cov_dict: Dict[str, npt.NDArray] = {}
+            for key in data.files:
+                if key.startswith("covariance_"):
+                    cov_key = key.replace("covariance_", "")
+                    cov_dict[cov_key] = data[key]
+            if cov_dict:
+                covariance = cov_dict
+
+        return cls(
+            cl, ells, tracer_type_i, tracer_type_j, method_literal, survey, covariance
+        )
 
     @property
     def filename(self) -> str:
@@ -218,8 +252,8 @@ class AngularPowerSpectrum:
 
 
 def compute_angular_cl(
-    tracer_i: Tracer,
-    tracer_j: Tracer,
+    tracer_i: "Observable",
+    tracer_j: "Observable",
     cosmology: BaseCosmology,
     ells: np.ndarray,
     k: np.ndarray,
@@ -234,8 +268,7 @@ def compute_angular_cl(
 
         C_\ell^{ij} = \frac{2}{\pi} \int dk  k^2  \Delta_\ell^i(k)  \Delta_\ell^j(k)  P(k, z)
 
-    where \Delta_\ell^i(k) and \Delta_\ell^j(k) are the tracer kernels and P(k, z) is
-    the matter power spectrum.
+    where the kernels are the tracer kernels and P(k, z) is the matter power spectrum.
 
     Parameters
     ----------
@@ -266,19 +299,19 @@ def compute_angular_cl(
 
     Examples
     --------
-    >>> from corrtracers.tracers import GalaxyClusteringTracer, PeculiarVelocityTracer
-    >>> from corrtracers.cosmology import CCLCosmology
-    >>> # Setup tracers
-    >>> cosmology = CCLCosmology(...)
-    >>> tracer_g = GalaxyClusteringTracer(cosmology, z, nz, ...)
-    >>> tracer_u = PeculiarVelocityTracer(cosmology, z, nz, ...)
-    >>> # Compute kernels
-    >>> ells = np.arange(2, 1001)
-    >>> tracer_g.compute_kernel(ells)
-    >>> tracer_u.compute_kernel(ells)
+    >>> from corrtracers.observables import GalaxyClustering, PeculiarVelocity
+    >>> from corrtracers.kernel import DensityKernel, PeculiarVelocityKernel
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey
+    >>> # Setup observables
+    >>> cosmology = CAMBCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias=1.5)])
+    >>> obs_u = PeculiarVelocity(cosmology, survey, kernels=[PeculiarVelocityKernel.from_survey(cosmology, survey, alpha=0.2)])
     >>> # Compute C_ell
+    >>> ells = np.arange(2, 1001)
     >>> k_grid = np.logspace(-4, 1, 500)
-    >>> cls_gu = compute_angular_cl(tracer_g, tracer_u, cosmology, ells, k_grid)
+    >>> cls_gu = compute_angular_cl(obs_g, obs_u, cosmology, ells, k_grid)
     """
     # Get kernels from tracers (will raise ValueError if not computed)
     kernel_i = tracer_i.kernel
@@ -301,33 +334,90 @@ def compute_angular_cl(
     return c_ells
 
 
-def _z_from_chi_interpolator(
-    tracer: "Tracer",
-) -> scipy.interpolate.CubicSpline:
-    """
-    Create interpolator to convert comoving distance to redshift.
+def compute_angular_cl_from_observables(
+    obs_i: "Observable",
+    obs_j: "Observable",
+    ells: np.ndarray,
+    k: np.ndarray,
+    **kwargs,
+) -> np.ndarray:
+    r"""
+    Compute angular power spectrum C_ell between two observables.
 
-    Uses the tracer's stored (z, chi) arrays to build an inverse interpolator.
+    The angular power spectrum is computed using FFTLog integration:
+
+    .. math::
+
+        C_\ell^{ij} = \frac{2}{\pi} \int dk\, k^2\, \Delta_\ell^i(k)\, \Delta_\ell^j(k)\, P(k, z)
+
+    where the kernels are the total observable kernels (sum of all kernel
+    contributions) and P(k, z) is the matter power spectrum.
 
     Parameters
     ----------
-    tracer : Tracer
-        Tracer instance with computed z and chi arrays.
+    obs_i : Observable
+        First observable instance.
+    obs_j : Observable
+        Second observable instance.
+    ells : np.ndarray
+        Array of multipole moments to compute.
+    k : np.ndarray
+        Common k grid for integration in 1/Mpc.
+    nonlinear : bool, default=False
+        If True, use nonlinear matter power spectrum. If False, use linear.
+    **kwargs
+        Additional arguments passed to observable.compute_kernel().
 
     Returns
     -------
-    scipy.interpolate.CubicSpline
-        Interpolator that maps chi -> z.
+    np.ndarray
+        Angular power spectrum C_ell values, shape (len(ells),).
+
+    Raises
+    ------
+    ValueError
+        If observables use different cosmology instances.
+
+    Examples
+    --------
+    >>> from corrtracers.observables import GalaxyClustering
+    >>> from corrtracers.kernel import DensityKernel
+    >>> from corrtracers.surveys import NumberCountsSurvey
+    >>> from corrtracers.cosmology import CCLCosmology
+    >>> # Setup observables
+    >>> cosmology = CCLCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> galaxy = GalaxyClustering(cosmology, survey, kernels=[density])
+    >>> # Compute C_ell
+    >>> ells = np.arange(2, 1001)
+    >>> k_grid = np.logspace(-4, 1, 500)
+    >>> cls_gg = compute_angular_cl_from_observables(galaxy, galaxy, ells, k_grid)
     """
-    return scipy.interpolate.CubicSpline(tracer.chi, tracer.z, extrapolate=False)
+    cosmology = obs_i.cosmology
+
+    # Compute kernels for both observables (returns shape (n_ell, n_k))
+    kernel_i_grid = obs_i.compute_kernel(ells, k, **kwargs)
+    kernel_j_grid = obs_j.compute_kernel(ells, k, **kwargs)
+
+    # Compute matter power spectrum at redshift z = 0
+    pk = cosmology.primordial_power_spectrum(k) / (k**3 / (2 * np.pi**2))
+
+    # k**2 and pk[None, :] broadcast to (n_ell, n_k)
+    integrand = k**2 * kernel_i_grid * kernel_j_grid * pk[None, :]
+
+    # Integrate over k (axis 1) for each ell
+    c_ells = TWO_OVER_PI * np.trapezoid(integrand, x=k, axis=-1)
+
+    return c_ells
 
 
 def compute_angular_cl_limber(
-    tracer_i: Tracer,
-    tracer_j: Tracer,
+    tracer_i: "Observable",
+    tracer_j: "Observable",
     cosmology: BaseCosmology,
     ells: np.ndarray,
-    chi_arr: np.ndarray,
+    z_arr: np.ndarray,
     nonlinear: bool = False,
 ) -> np.ndarray:
     r"""
@@ -338,22 +428,21 @@ def compute_angular_cl_limber(
 
         C^{ij}_\ell = \int d\chi  W^i(\chi) W^j(\chi)  P_m(z(\chi), k=(\ell+0.5)/\chi) / \chi^2
 
-    This is valid for high multipoles where the Bessel function j_ell(kchi)
-    is strongly peaked. The approximation simplifies the full 3D integration
-    to a 1D radial integral.
+    This is valid for high multipoles where the Bessel function is strongly peaked.
+    The approximation simplifies the full 3D integration to a 1D radial integral.
 
     Parameters
     ----------
-    tracer_i : Tracer
-        First tracer instance with defined window function.
-    tracer_j : Tracer
-        Second tracer instance with defined window function.
+    tracer_i : Observable
+        First observable instance with defined window function.
+    tracer_j : Observable
+        Second observable instance with defined window function.
     cosmology : BaseCosmology
         Cosmology instance for computing matter power spectrum.
     ells : np.ndarray
         Array of multipole moments to compute.
-    chi_arr : np.ndarray
-        Comoving distance grid for integration in Mpc.
+    z_arr : np.ndarray
+        Array of redshifts.
         Should span the range where both window functions are non-zero.
     nonlinear : bool, default=False
         If True, use nonlinear matter power spectrum. If False, use linear.
@@ -374,27 +463,27 @@ def compute_angular_cl_limber(
 
     Examples
     --------
-    >>> from corrtracers.tracers import GalaxyClusteringTracer, CMBLensingTracer
-    >>> from corrtracers.cosmology import CCLCosmology
-    >>> # Setup tracers
-    >>> cosmology_ccl = CCLCosmology(ccl_cosmo)
-    >>> tracer_g = GalaxyClusteringTracer(cosmology_ccl, z=z_arr, nz=nz_arr, ...)
-    >>> tracer_k = CMBLensingTracer(cosmology_ccl, z_source=1100)
+    >>> from corrtracers.observables import GalaxyClustering, CMBLensing
+    >>> from corrtracers.kernel import DensityKernel, CMBLensingKernel
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey, CMBLensingSurvey
+    >>> # Setup observables
+    >>> cosmology = CAMBCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias=1.5)])
+    >>> cmb_survey = CMBLensingSurvey(z_source=1100)
+    >>> obs_k = CMBLensing(cosmology, cmb_survey, kernels=[CMBLensingKernel(cosmology, z_source=1100)])
     >>> # Compute C_ell with Limber
     >>> ells = np.arange(10, 2001)
-    >>> chi_arr = np.linspace(100, 5000, 500)  # Mpc
+    >>> z_arr = np.linspace(1e-3, 1100, 1024)  # Mpc
     >>> cls_gk = compute_angular_cl_limber(
-    ...     tracer_g, tracer_k, cosmology_ccl, ells, chi_arr, nonlinear=False
+    ...     obs_g, obs_k, cosmology, ells, z_arr, nonlinear=False
     ... )
     """
     # Get window functions at chi_arr points
-    w_i = tracer_i.window_function(chi_arr)
-    w_j = tracer_j.window_function(chi_arr)
-
-    # Convert chi to z using interpolation from tracer_i's stored arrays
-    # (Both tracers should have same cosmology, so either works)
-    chi_to_z = _z_from_chi_interpolator(tracer_i)
-    z_arr = chi_to_z(chi_arr)
+    chi_arr = cosmology.comoving_radial_distance(z_arr)
+    w_i = tracer_i.limber_integrand(z_arr, ells)
+    w_j = tracer_j.limber_integrand(z_arr, ells)
 
     # Handle any NaN values from extrapolation
     valid_mask = np.isfinite(z_arr)
@@ -402,10 +491,11 @@ def compute_angular_cl_limber(
         # Restrict to valid range
         chi_arr = chi_arr[valid_mask]
         z_arr = z_arr[valid_mask]
-        w_i = w_i[valid_mask]
-        w_j = w_j[valid_mask]
+        w_i = w_i[:, valid_mask]
+        w_j = w_j[:, valid_mask]
 
-    k_limber = (ells + 0.5)[:, None] / chi_arr[None, :]  # (n_ell, n_chi)
-    pk_arr = cosmology.matter_power_spectrum(k_limber, z=z_arr, nonlinear=nonlinear)
-    integrand = w_i * w_j * pk_arr / chi_arr**2
-    return np.trapezoid(integrand, x=chi_arr, axis=-1)
+    k_limber = (ells + 0.5).reshape(-1, 1) / chi_arr  # (n_ell, n_chi)
+    pk = cosmology.primordial_power_spectrum(k_limber) / (k_limber**3 / (2 * np.pi**2))
+    integrand = w_i * w_j * pk / chi_arr**2
+    res = np.trapezoid(integrand, x=chi_arr, axis=-1)
+    return res

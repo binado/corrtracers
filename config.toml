@@ -1,7 +1,7 @@
 # Path to the directory with the data files
 input_dir = "inputs"
 # Path to output directory
-output_dir = "outputs"
+output_dir = "outputs_test"
 # Which surveys to include in the calculations
 surveys = ["DESI", "4HS", "LSST"]
 
@@ -17,27 +17,12 @@ Omega_k = 0
 m_nu = 0
 Neff = 3.046
 
-[cosmology.ccl]
-transfer_function = "boltzmann_camb"
-matter_power_spectrum = "camb"
-
 [cosmology.camb]
 # {linear, nonlinear}
 matter_power_spectrum = "linear"
 neutrino_hierarchy = "degenerate"
 # Increase grid resolution for internal CAMB computations
 accuracy_boost = 4
-
-[angular_power_spectra]
-output_file = "cls_ccl_nolimber.hdf5"
-save_cls = true
-save_kernels = true
-lmin = 2
-lmax = 1000
-# Step size in l: Compute Cl for l_min, l_min + delta_l, ..., l_max
-delta_l = 2
-# Which backend to use to compute the angular power spectra {camb, ccl}
-backend = "ccl"
 
 [kernels]
 output_file = "kernels_test_simpson_k=10.hdf5"
@@ -52,20 +37,14 @@ store_radial_kernels = true
 # Whether to include transfer functions as a dataset in output file
 store_transfer_functions = false
 
-[angular_power_spectra.ccl]
-# Multipole l beyond which to use the Limber approximation.
-# Set l_limber = -1 to only use Limber,
-# or set l_limber = "auto" to let CCL decide based on the error estimates from
-# the non-Limber integrator
-l_limber = 2000
-print_integration_results = true
-# Grid size for non-limber integration
-npoints = 4096
-chi_min = 1e-2
-
-[angular_power_spectra.camb]
-# Configuration for the new angular_power_spectra.py script
-# (legacy script uses zmin/zmax directly from tracers)
+[angular_power_spectra]
+save_cls = true
+save_kernels = true
+lmin = 2
+lmax = 1000
+# Step size in l: Compute Cl for l_min, l_min + delta_l, ..., l_max
+delta_l = 1
+# Configuration for angular power spectra computation
 zmin = 1e-3
 # Maximum redshift for survey tracers (u, g)
 zmax_surveys = 1.0
@@ -78,20 +57,17 @@ npoints = 1024
 nsparse = 256
 # Increase grid resolution for internal CAMB computations
 accuracy_boost = 4
-# Number of CPU threads for bessel function computation (legacy script only)
+# Number of CPU threads for bessel function computation
 nthreads = 8
-
-# Integration method settings (for new angular_power_spectra.py script)
-# Which methods to use for C_ℓ computation: "exact", "limber", or both
-methods = ["exact", "limber"]
-# k grid for exact (non-Limber) integration
+# Integration method settings
+# Which methods to use for C_ℓ computation: "fftlog", "limber", or both
+methods = ["fftlog", "limber"]
+# k grid for fftlog (non-Limber) integration
 kmin = 1e-4
 kmax = 100
 npoints_k = 1024
 # chi grid size for Limber integration
 npoints_chi = 1024
-# Whether to save tracer kernels as .npy files
-save_kernels = true
 # Whether to save window functions as .npy files
 save_window_functions = false
 # Whether to apply BBH Gaussian beam damping factor
@@ -108,7 +84,7 @@ include = true
 zmin = 1e-3
 zmax = 0.5
 z_spacing = "linear"
-# Velocity uncertainty parameter (for new angular_power_spectra.py script)
+# Velocity uncertainty parameter
 alpha = 0.2
 
 [tracers.galaxy_clustering]

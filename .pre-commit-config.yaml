@@ -7,7 +7,7 @@ repos:
       - id: trailing-whitespace
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # Ruff version.
-    rev: v0.14.6
+    rev: v0.14.8
     hooks:
       # Run the linter.
       - id: ruff
@@ -30,12 +30,10 @@ repos:
       - id: commitizen-branch
         stages: [pre-push]
   - repo: https://github.com/binado/pixi-sync-environment
-    rev: v0.2.1
+    rev: v0.3.1
     hooks:
       - id: pixi-sync-environment
         files: ^(pyproject\.toml|pixi\.lock|environment\.yml)$
         args:
-        - --explicit
         - --name
         - corrtracers
-        - --include-pip-packages
