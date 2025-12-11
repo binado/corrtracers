@@ -12,13 +12,21 @@ from .surveys import DATA_DIR
 
 
 class CMBLensingNoiseData(Enum):
-    CMB_S4_REALISTIC = "nlkk_cmb_s4_realistic.dat"
-    CMB_S4_IDEAL = "nlkk_cmb_s4_ideal.dat"
-    PLANCK = "nlkk_mv.dat"
-    SO = "nlkk_v3_1_0_deproj0_SENS1_fsky0p4_it_lT30-3000_lP30-5000.dat"
+    CMB_S4_REALISTIC = ("CMB-S4 (realistic)", "nlkk_cmb_s4_realistic.dat")
+    CMB_S4_IDEAL = ("CMB-S4 (ideal)", "nlkk_cmb_s4_ideal.dat")
+    PLANCK = ("Planck", "nlkk_mv.dat")
+    SO = ("SO", "nlkk_v3_1_0_deproj0_SENS1_fsky0p4_it_lT30-3000_lP30-5000.dat")
+
+    @property
+    def label(self) -> str:
+        return self.value[0]
+    
+    @property
+    def filepath(self) -> str:
+        return self.value[1]
 
     def fullpath(self, input_dir: Path = DATA_DIR) -> Path:
-        filepath = input_dir / self.value
+        filepath = input_dir / self.filepath
         if not filepath.exists():
             raise FileNotFoundError(f"File {filepath} not found for survey {self.name}")
 
