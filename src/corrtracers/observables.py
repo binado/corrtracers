@@ -6,7 +6,7 @@ from typing import Dict, Generic, List, Optional, TypeVar
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.cosmology import BaseCosmology
+from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.kernel import (
     CMBLensingKernel,
     DensityKernel,
@@ -432,7 +432,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         float
             Shot noise value
         """
-        return self.survey.shot_noise
+        return self.survey.shot_noise(self.cosmology)
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         """
@@ -621,10 +621,13 @@ class CMBLensing(Observable[CMBLensingSurvey]):
         survey: CMBLensingSurvey,
         kernels: Optional[List[Kernel]] = None,
     ):
+        if not isinstance(cosmology, CAMBCosmology):
+            raise ValueError("CMBLensing observable requires CAMBCosmology instance.")
+
         if kernels is None:
             # Create default kernel
             # CMBLensingKernel needs z array. We can use survey.z
-            kernel = CMBLensingKernel(cosmology, survey.z)
+            kernel = CMBLensingKernel(cosmology)
             kernels = [kernel]
 
         _cosmology = cosmology

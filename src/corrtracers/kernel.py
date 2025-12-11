@@ -739,8 +739,7 @@ class CMBLensingKernel(Kernel):
     def __init__(
         self,
         cosmology: CAMBCosmology,
-        z: npt.ArrayLike,
-        z_star: Optional[float] = None,
+        z: npt.ArrayLike | None = None,
     ):
         """
         Initialize CMB lensing kernel.
@@ -755,17 +754,21 @@ class CMBLensingKernel(Kernel):
             Redshift of last scattering surface. If None, try to get from cosmology.
         """
         # Get redshift of last scattering
-        if z_star is None:
-            z_star = cosmology.quantities.z_star
-
-        self.z_star = z_star
-        self.chi_star = cosmology.comoving_radial_distance(z_star)
+        self.z_star = cosmology.quantities.z_star
+        self.chi_star = cosmology.comoving_radial_distance(self.z_star)
 
         # Resample redshift arrays to geometric grid up to z_star
-        z = np.asarray(z)
-        z_cmb = np.geomspace(z[0], self.z_star, z.shape[0])
+        if z is not None:
+            z = np.asarray(z)
+            zmin = z[0]
+            nz = z.shape[0]
+        else:
+            # TODO: store the hardcoded values elsewhere?
+            zmin = 1e-3
+            nz = 1024
+        z_cmb = np.geomspace(zmin, self.z_star, nz)
         params = cosmology.quantities.params.copy()
-        z_resampled_cmb = np.geomspace(z[0], self.z_star, N_POINTS_DEFAULT_CAMB)
+        z_resampled_cmb = np.geomspace(zmin, self.z_star, N_POINTS_DEFAULT_CAMB)
         params.Transfer.PK_redshifts = z_resampled_cmb[::-1]
         cosmology_cmb_quantities = CAMBQuantities(params, z_cmb)
         cosmology_cmb = CAMBCosmology(cosmology_cmb_quantities)
