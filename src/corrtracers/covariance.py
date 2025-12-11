@@ -32,8 +32,6 @@ class CMBLensingNoiseData(Enum):
         return filepath
 
 
-def get_galaxy_clustering_tracer_noise(survey_data: pd.DataFrame) -> npt.NDArray:
-    return survey_data["cz_hist"].sum() / (4.0 * np.pi)
 
 
 def _get_cmb_s4_ideal_noise(input_dir: Path) -> Tuple[npt.NDArray, npt.NDArray]:
