@@ -28,7 +28,6 @@ from corrtracers.correlations import (
 )
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.covariance import (
-    CMBLensingNoiseData,
     compute_auto_covariance,
     compute_cross_covariance,
 )
@@ -42,6 +41,7 @@ from corrtracers.observables import (
 )
 from corrtracers.surveys import (
     CMBLensingSurvey,
+    CMBLensingNoiseData,
     GWSurvey,
     NumberCountsSurvey,
 )
@@ -524,18 +524,16 @@ def compute_covariances(
     # CMB lensing - compute noise for all available CMB surveys
     noise_k_dict: dict[str, npt.NDArray] = {}
     for noise_data in CMBLensingNoiseData:
-        survey_name = noise_data.name
         try:
-            from corrtracers.covariance import get_cmb_lensing_noise
-
-            noise_k = get_cmb_lensing_noise(
-                ells, survey=survey_name, input_dir=input_dir
+            cmb_survey = CMBLensingSurvey.from_noise_file(
+                noise_data.name, input_dir=input_dir
             )
-            noise_k_dict[survey_name] = noise_k
-            logger.info(f"  Computed noise for CMB survey: {survey_name}")
+            noise_k = cmb_survey.noise_spectrum(ells)
+            noise_k_dict[noise_data.name] = noise_k
+            logger.info(f"  Computed noise for CMB survey: {noise_data.name}")
         except Exception as e:
             logger.warning(
-                f"  Could not compute noise for CMB survey {survey_name}: {e}"
+                f"  Could not compute noise for CMB survey {noise_data.name}: {e}"
             )
     noise_map[(obs_k.tracer_type, None)] = noise_k_dict
 
