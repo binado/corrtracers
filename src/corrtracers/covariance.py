@@ -7,7 +7,6 @@ import numpy.typing as npt
 import pandas as pd
 from scipy.interpolate import make_smoothing_spline
 
-from .cosmology import BaseCosmology, SPEED_OF_LIGHT
 from .surveys import DATA_DIR
 
 
@@ -31,30 +30,6 @@ class CMBLensingNoiseData(Enum):
             raise FileNotFoundError(f"File {filepath} not found for survey {self.name}")
 
         return filepath
-
-
-def get_peculiar_velocity_tracer_noise(
-    cosmo: BaseCosmology,
-    survey_data: pd.DataFrame,
-    alpha: float = 0.2,
-) -> npt.NDArray:
-    z_arr = survey_data["z"].to_numpy()
-    nz_arr = survey_data["cz_hist"].to_numpy()
-    chi_arr = cosmo.comoving_radial_distance(z_arr)
-
-    # Compute cosmological quantities
-    H_arr = cosmo.hubble_parameter(z_arr, units="default")  # km/s/Mpc
-
-    # Convert dn/dz to dn/dchi
-    dz_dchi = H_arr / SPEED_OF_LIGHT
-    dn_dchi = nz_arr * dz_dchi
-
-    # Compute window function: W_u = H * f * a * dn/dchi
-    a_arr = 1.0 / (1.0 + z_arr)
-    integrand = a_arr * H_arr * dn_dchi
-    vstd = np.trapezoid(integrand, x=chi_arr)
-    nbar = nz_arr.sum() / (4.0 * np.pi)
-    return (alpha * vstd) ** 2 / nbar
 
 
 def get_galaxy_clustering_tracer_noise(survey_data: pd.DataFrame) -> npt.NDArray:
