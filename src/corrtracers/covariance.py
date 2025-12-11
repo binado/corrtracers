@@ -55,26 +55,26 @@ def get_galaxy_clustering_tracer_noise(survey_data: pd.DataFrame) -> npt.NDArray
 
 def _get_cmb_s4_ideal_noise(input_dir: Path) -> Tuple[npt.NDArray, npt.NDArray]:
     fullpath = CMBLensingNoiseData.CMB_S4_IDEAL.fullpath(input_dir)
-    data = pd.read_csv(fullpath, sep=r"\s+", escapechar="#")
-    return data[0, :].to_numpy(), data[-1, :].to_numpy()
+    data = pd.read_csv(fullpath, sep=r"\s+", comment="#", header=None)
+    return data.iloc[:, 0].to_numpy(), data.iloc[:, -1].to_numpy()
 
 
 def _get_cmb_s4_realistic_noise(input_dir: Path) -> Tuple[npt.NDArray, npt.NDArray]:
     fullpath = CMBLensingNoiseData.CMB_S4_REALISTIC.fullpath(input_dir)
-    data = pd.read_csv(fullpath, sep=r"\s+", escapechar="#")
-    return data[0, :].to_numpy(), data[-1, :].to_numpy()
+    data = pd.read_csv(fullpath, sep=r"\s+", comment="#", header=None)
+    return data.iloc[:, 0].to_numpy(), data.iloc[:, -1].to_numpy()
 
 
 def _get_planck_noise(input_dir: Path) -> Tuple[npt.NDArray, npt.NDArray]:
     fullpath = CMBLensingNoiseData.PLANCK.fullpath(input_dir)
-    data = pd.read_csv(fullpath, sep=r"\s+")
-    return data[0, :].to_numpy(), data[1, :].to_numpy()
+    data = pd.read_csv(fullpath, sep=r"\s+", header=None)
+    return data.iloc[:, 0].to_numpy(), data.iloc[:, 1].to_numpy()
 
 
 def _get_so_noise(input_dir: Path) -> Tuple[npt.NDArray, npt.NDArray]:
     fullpath = CMBLensingNoiseData.SO.fullpath(input_dir)
-    data = pd.read_csv(fullpath, sep=r"\s+")
-    return data[0, :].to_numpy(), data[7, :].to_numpy()
+    data = pd.read_csv(fullpath, sep=r"\s+", header=None)
+    return data.iloc[:, 0].to_numpy(), data.iloc[:, 7].to_numpy()
 
 
 def get_cmb_lensing_noise(
