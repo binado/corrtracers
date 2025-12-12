@@ -25,5 +25,6 @@ class Survey(ABC):
         elif self.sky_area > 4 * math.pi:
             raise ValueError("Sky area cannot exceed 4\\pi steradians.")
 
+    @property
     def sky_area_degrees_squared(self):
         return self.sky_area / STERADIANS_IN_DEGREES_SQUARED
