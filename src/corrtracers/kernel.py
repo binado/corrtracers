@@ -117,7 +117,7 @@ class KernelInterpolator:
         batch_k_target = np.broadcast_to(k_target, (n_rows, len(k_target)))
 
         # Perform parallel interpolation
-        return batch_interp(batch_k_grid, batch_kernel, batch_k_target)
+        return batch_interp(batch_k_grid, batch_kernel, batch_k_target)  # type: ignore
 
 
 class Kernel(ABC):
