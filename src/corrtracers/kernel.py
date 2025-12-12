@@ -220,10 +220,6 @@ class Kernel(ABC):
         """
         Compute k-dependent transfer function T(k).
 
-        Default implementation returns T(k) = 1.0 for all k. Override this
-        method in subclasses that need k-dependent factors (e.g., peculiar
-        velocity uses T(k) = 1/k).
-
         Parameters
         ----------
         k : np.ndarray
