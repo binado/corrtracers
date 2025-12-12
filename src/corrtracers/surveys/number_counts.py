@@ -128,7 +128,7 @@ class LSSSurveyDataMixin:
         return filepath
 
     def load_data(self, input_dir: Path = DATA_DIR) -> pd.DataFrame:
-        return self._loader(self.fullpath(input_dir), self.sky_area)
+        return self._loader(self.fullpath(input_dir), self.sky_area_in_steradians)
 
 
 class LSSSurveyData(LSSSurveyDataMixin, Enum):
