@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from corrtracers.cosmology import BaseCosmology
 
 from corrtracers.constants import SPEED_OF_LIGHT
-from corrtracers.surveys.base import DATA_DIR, Survey
+from corrtracers.surveys.base import DATA_DIR, STERADIANS_IN_DEGREES_SQUARED, Survey
 from corrtracers.utils import safe_interpolate
 
 
@@ -116,7 +116,7 @@ class LSSSurveyDataMixin:
 
     @property
     def sky_area_in_steradians(self) -> float:
-        return self.sky_area * np.pi / 180**2
+        return self.sky_area * STERADIANS_IN_DEGREES_SQUARED
 
     def fullpath(self, input_dir: Path = DATA_DIR) -> Path:
         filepath = input_dir / self.filepath

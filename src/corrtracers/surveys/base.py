@@ -1,10 +1,10 @@
+import math
 from abc import ABC
 from dataclasses import dataclass
-import math
 from pathlib import Path
 
-
 DATA_DIR = Path(__file__).resolve().parent.parent.parent.parent / "inputs"
+STERADIANS_IN_DEGREES_SQUARED = (math.pi / 180) ** 2
 
 
 @dataclass
@@ -24,3 +24,6 @@ class Survey(ABC):
             raise ValueError("Sky area must be positive.")
         elif self.sky_area > 4 * math.pi:
             raise ValueError("Sky area cannot exceed 4\\pi steradians.")
+
+    def sky_area_degrees_squared(self):
+        return self.sky_area / STERADIANS_IN_DEGREES_SQUARED
