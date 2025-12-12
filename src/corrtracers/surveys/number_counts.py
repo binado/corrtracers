@@ -277,8 +277,7 @@ class NumberCountsSurvey(Survey):
         float
             Shot noise variance of number counts.
         """
-        survey_volume = self.survey_volume(cosmology)
-        return survey_volume / self._total_number
+        return self.sky_area / self._total_number
 
     @classmethod
     def from_file(
