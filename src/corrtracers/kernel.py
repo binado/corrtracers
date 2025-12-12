@@ -272,6 +272,7 @@ class Kernel(ABC):
         bias: float = 0.1,
         lowring: bool = True,
         padding_nfolds: int = 2,
+        zmin: float = 1e-3,
     ) -> KernelInterpolator:
         """
         Compute kernel using FFTLog integration.
@@ -295,6 +296,8 @@ class Kernel(ABC):
             Whether to use low-ringing condition in FFTLog
         padding_nfolds : int, default=2
             Number of padding folds to reduce aliasing artifacts
+        zmin : float, default=1e-3
+            Minimum redshift for FFTLog integration
 
         Returns
         -------
@@ -308,8 +311,9 @@ class Kernel(ABC):
         """
 
         ells = np.asarray(ells)
-        chi = self.chi
-        z = self.z
+        # Clip redshift array to avoid numerical issues
+        z = np.clip(self.z, zmin, None)
+        chi = self.cosmology.comoving_radial_distance(z)
 
         # 1. Create FFTLog grid for all ells
         # This generates grid.k with shape (N_ell, N_fftlog)
