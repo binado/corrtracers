@@ -24,7 +24,7 @@ from corrtracers.camb import CAMBQuantities
 from corrtracers.config import Config
 from corrtracers.correlations import (
     AngularPowerSpectrum,
-    compute_angular_cl_from_observables,
+    compute_angular_cl,
     compute_angular_cl_limber,
 )
 from corrtracers.cosmology import CAMBCosmology
@@ -461,7 +461,7 @@ def compute_spectrum_for_pair(
         if method == "limber":
             cl = compute_angular_cl_limber(obs_i, obs_j, obs_i.cosmology, ells, z_arr)
         elif method == "fftlog":
-            cl = compute_angular_cl_from_observables(obs_i, obs_j, ells, k_arr)
+            cl = compute_angular_cl(obs_i, obs_j, ells, k_arr)
         else:
             logger.warning(f"Unknown method: {method}")
             continue

@@ -252,7 +252,7 @@ class AngularPowerSpectrum:
             return f"cls_{self.label}_{self.method}.npz"
 
 
-def compute_angular_cl_from_observables(
+def compute_angular_cl(
     obs_i: "Observable",
     obs_j: "Observable",
     ells: np.ndarray,
@@ -310,7 +310,7 @@ def compute_angular_cl_from_observables(
     >>> # Compute C_ell
     >>> ells = np.arange(2, 1001)
     >>> k_grid = np.logspace(-4, 1, 500)
-    >>> cls_gg = compute_angular_cl_from_observables(galaxy, galaxy, ells, k_grid)
+    >>> cls_gg = compute_angular_cl(galaxy, galaxy, ells, k_grid)
     """
     cosmology = obs_i.cosmology
 
