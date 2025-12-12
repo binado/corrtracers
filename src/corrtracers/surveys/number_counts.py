@@ -11,8 +11,8 @@ if TYPE_CHECKING:
     from corrtracers.cosmology import BaseCosmology
 
 from corrtracers.constants import SPEED_OF_LIGHT
+from corrtracers.surveys.base import DATA_DIR, Survey
 from corrtracers.utils import safe_interpolate
-from corrtracers.surveys.base import Survey, DATA_DIR
 
 
 def _load_sdss_data(filepath: Path) -> pd.DataFrame:
@@ -196,8 +196,13 @@ class NumberCountsSurvey(Survey):
         self._z = np.asarray(z)
         self._nz = np.asarray(nz)
 
+        if self._z.size == 0:
+            raise ValueError("Redshift array cannot be empty")
+
         # Compute total number of objects
-        self._total_number: float = float(np.trapezoid(self._nz, self._z))
+        # nz is the integrated number of objects per redshift bin
+        # Therefore we sum, not integrate
+        self._total_number: float = float(np.sum(self._nz))
 
         # Compute normalized distribution
         if self._total_number > 0:
