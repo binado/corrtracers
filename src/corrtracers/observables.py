@@ -100,11 +100,6 @@ class Observable(ABC, Generic[S]):
         #     if kernel.cosmology is not cosmology:
         #         raise ValueError("All kernels must use same cosmology instance")
 
-    @property
-    def chi(self) -> np.ndarray:
-        """Comoving distance array."""
-        return self.cosmology.comoving_radial_distance(self.z)
-
     def window_function(self, chi: np.ndarray) -> np.ndarray:
         """
         Compute total window function W(chi) by summing kernel contributions.
