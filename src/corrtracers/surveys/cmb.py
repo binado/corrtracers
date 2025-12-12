@@ -103,10 +103,11 @@ class CMBLensingSurvey(Survey):
     @classmethod
     def from_noise_file(
         cls,
-        survey_name: str,
+        survey: str | CMBLensingNoiseData,
         input_dir: Path = DATA_DIR,
     ) -> "CMBLensingSurvey":
         survey_data: CMBLensingNoiseData | None = None
+        survey_name = survey.name if isinstance(survey, CMBLensingNoiseData) else survey
         for survey in CMBLensingNoiseData:
             if survey.name == survey_name:
                 survey_data = survey
