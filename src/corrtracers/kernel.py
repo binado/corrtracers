@@ -710,8 +710,6 @@ class CMBLensingKernel(Kernel):
 
     where :math:`\\chi_*` is the comoving distance to the CMB last scattering surface.
 
-    Transfer function: T(k) = 1.0
-
     Derivative order: 0 (standard spherical Bessel functions)
 
     Transfer function type: WEYL_POTENTIAL
@@ -731,6 +729,14 @@ class CMBLensingKernel(Kernel):
     >>> cmb_lensing = CMBLensingKernel(cosmology, z, z_star=1100)
     >>> ells = np.arange(2, 1001)
     >>> kernel = cmb_lensing.compute_kernel(ells)
+
+    Notes
+    -----
+    See Eq.(31) of [1]_
+
+    References
+    ----------
+    .. [1] https://arxiv.org/pdf/1812.05995
     """
 
     derivative_order = 0  # Standard Bessel functions
@@ -740,6 +746,8 @@ class CMBLensingKernel(Kernel):
         self,
         cosmology: CAMBCosmology,
         z: npt.ArrayLike | None = None,
+        zmin: float = 1e-3,
+        npoints: int = 1024,
     ):
         """
         Initialize CMB lensing kernel.
@@ -750,8 +758,10 @@ class CMBLensingKernel(Kernel):
             Cosmology instance.
         z : array_like
             Redshift array (from z_min to z_star).
-        z_star : float, optional
-            Redshift of last scattering surface. If None, try to get from cosmology.
+        zmin : float, optional
+            Minimum redshift to consider. Default is 1e-3.
+        npoints : int, optional
+            Number of points to use for the redshift grid. Default is 1024.
         """
         # Get redshift of last scattering
         self.z_star = cosmology.quantities.z_star
@@ -761,12 +771,9 @@ class CMBLensingKernel(Kernel):
         if z is not None:
             z = np.asarray(z)
             zmin = z[0]
-            nz = z.shape[0]
-        else:
-            # TODO: store the hardcoded values elsewhere?
-            zmin = 1e-3
-            nz = 1024
-        z_cmb = np.geomspace(zmin, self.z_star, nz)
+            npoints = z.shape[0]
+
+        z_cmb = np.geomspace(zmin, self.z_star, npoints)
         params = cosmology.quantities.params.copy()
         z_resampled_cmb = np.geomspace(zmin, self.z_star, N_POINTS_DEFAULT_CAMB)
         params.Transfer.PK_redshifts = z_resampled_cmb[::-1]
