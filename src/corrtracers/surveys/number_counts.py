@@ -201,8 +201,7 @@ class NumberCountsSurvey(Survey):
 
         # Compute total number of objects
         # nz is the integrated number of objects per redshift bin
-        # Therefore we sum, not integrate
-        self._total_number: float = float(np.sum(self._nz))
+        self._total_number: float = float(np.trapezoid(self._nz, self._z))
 
         # Compute normalized distribution
         if self._total_number > 0:

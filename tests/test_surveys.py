@@ -43,11 +43,11 @@ def test_number_counts_survey_from_file(survey_name):
 
     # Check normalization
     # The normalized_nz should integrate to roughly 1
-    norm = np.sum(survey.normalized_nz)
+    norm = np.trapezoid(survey.normalized_nz, survey.z)
     assert np.isclose(norm, 1.0)
 
     # Check total number
-    total_number = np.sum(survey.nz)
+    total_number = np.trapezoid(survey.nz, survey.z)
     assert np.isclose(total_number, survey.total_number)
     assert survey.total_number > 0
 
