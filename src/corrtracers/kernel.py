@@ -624,9 +624,9 @@ class DensityPNGKernel(DensityKernel):
         cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         bias: npt.ArrayLike = 1.0,
+        z: Optional[npt.ArrayLike] = None,
         f_NL: float = 0.0,
         p: float = 1.0,
-        z: Optional[npt.ArrayLike] = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from a Survey instance.
@@ -639,12 +639,12 @@ class DensityPNGKernel(DensityKernel):
             Survey with redshift distribution
         bias : float or array_like, default=1.0
             Galaxy bias b(z)
+        z : array_like, optional
+            Redshift array to interpolate to. If None, uses survey's z grid.
         f_NL : float, default=0.0
             Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
-        z : array_like, optional
-            Redshift array to interpolate to. If None, uses survey's z grid.
 
         Returns
         -------
