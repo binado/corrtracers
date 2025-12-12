@@ -14,6 +14,7 @@ import logging
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import List
 
 import numpy as np
 import numpy.typing as npt
@@ -31,7 +32,12 @@ from corrtracers.covariance import (
     compute_auto_covariance,
     compute_cross_covariance,
 )
-from corrtracers.kernel import DensityKernel, DensityPNGKernel, PeculiarVelocityKernel
+from corrtracers.kernel import (
+    DensityKernel,
+    DensityPNGKernel,
+    Kernel,
+    PeculiarVelocityKernel,
+)
 from corrtracers.observables import (
     BinaryBlackHoleClustering,
     CMBLensing,
@@ -40,8 +46,8 @@ from corrtracers.observables import (
     PeculiarVelocity,
 )
 from corrtracers.surveys import (
-    CMBLensingSurvey,
     CMBLensingNoiseData,
+    CMBLensingSurvey,
     GWSurvey,
     NumberCountsSurvey,
 )
@@ -202,7 +208,7 @@ def create_survey_observables(
         obs_u = PeculiarVelocity(cosmology, survey, kernels=[kernel_u], alpha=alpha)
 
         # Galaxy Clustering
-        galaxy_kernels = [
+        galaxy_kernels: List[Kernel] = [
             DensityKernel.from_survey(cosmology, survey, bias=bias_g, z=z_arr)
         ]
         if galaxy_bias.f_NL != 0.0:
@@ -268,7 +274,7 @@ def create_bbh_observable(
         exponent=bias.exponent,
     )
 
-    bbh_kernels = [
+    bbh_kernels: List[Kernel] = [
         DensityKernel.from_survey(cosmology, gw_survey, bias=bias_b, z=z_arr)
     ]
     if bias.f_NL != 0.0:

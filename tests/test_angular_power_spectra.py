@@ -1,14 +1,16 @@
 import numpy as np
-from corrtracers.kernel import (
-    CMBLensingKernel,
-    DensityKernel,
-    DensityPNGKernel,
-)
-from corrtracers.observables import CMBLensing, GalaxyClustering
+
 from corrtracers.correlations import (
     compute_angular_cl_from_observables,
     compute_angular_cl_limber,
 )
+from corrtracers.kernel import (
+    CMBLensingKernel,
+    DensityKernel,
+    DensityPNGKernel,
+    Kernel,
+)
+from corrtracers.observables import CMBLensing, GalaxyClustering
 from corrtracers.scripts.angular_power_spectra import BiasParams
 
 
@@ -80,7 +82,7 @@ def test_png_galaxy_clustering(cosmology, survey):
         cosmology, survey, bias=galaxy_bias_params.const, z=z_arr
     )
 
-    kernels = [density_kernel]
+    kernels: list[Kernel] = [density_kernel]
 
     # Add DensityPNGKernel if f_NL is non-zero
     if galaxy_bias_params.f_NL != 0.0:
