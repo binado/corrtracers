@@ -1,7 +1,8 @@
 import numpy as np
+
+from corrtracers.kernel import CMBLensingKernel, DensityKernel, PeculiarVelocityKernel
+from corrtracers.observables import CMBLensing, GalaxyClustering, PeculiarVelocity
 from corrtracers.tracers import TracerType
-from corrtracers.kernel import DensityKernel, PeculiarVelocityKernel, CMBLensingKernel
-from corrtracers.observables import GalaxyClustering, PeculiarVelocity, CMBLensing
 
 
 def test_instantiation_galaxy(cosmology, survey):
@@ -16,8 +17,10 @@ def test_instantiation_galaxy(cosmology, survey):
 
 def test_instantiation_velocity(cosmology, survey):
     obs = PeculiarVelocity(cosmology, survey)
-
+    assert len(obs.kernels) == 0
     assert obs.tracer_type == TracerType.PECULIAR_VELOCITY
+
+    obs.add_peculiar_velocity_kernel()
     assert len(obs.kernels) == 1
     assert isinstance(obs.kernels[0], PeculiarVelocityKernel)
 
@@ -59,6 +62,7 @@ def test_noise_spectrum_galaxy(cosmology, survey):
 
 def test_compute_kernel_shapes_velocity(cosmology, survey):
     obs = PeculiarVelocity(cosmology, survey)
+    obs.add_peculiar_velocity_kernel()
 
     ells = np.arange(2, 50)
     k = np.geomspace(1e-3, 1.0, 20)
