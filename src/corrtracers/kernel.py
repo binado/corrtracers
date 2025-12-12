@@ -781,7 +781,7 @@ class CMBLensingKernel(Kernel):
 
         .. math::
 
-            W^{\\mathrm{CMB\\ lensing}}(\\chi) = \\frac{3 \\Omega_m H_0^2}{2 c^2} \\frac{\\chi}{a(\\chi)} \\frac{\\chi_* - \\chi}{\\chi_*}
+            W^{\\mathrm{CMB\\ lensing}}(\\chi) = \\frac{\\chi_* - \\chi}{\\chi_* \\chi}
 
         Parameters
         ----------
@@ -801,7 +801,7 @@ class CMBLensingKernel(Kernel):
         return 2 * (chi_star - chi) / (chi_star * chi) * heaviside
 
     def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
-        return ells * (ells + 1)
+        return -ells * (ells + 1)
 
 
 class PeculiarVelocityKernel(Kernel):
