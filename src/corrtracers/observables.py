@@ -633,5 +633,12 @@ class CMBLensing(Observable[CMBLensingSurvey]):
 
         super().__init__(_cosmology, survey, kernels)
 
+    @property
+    def cmb_lensing_kernel(self) -> CMBLensingKernel:
+        for kernel in self.kernels:
+            if isinstance(kernel, CMBLensingKernel):
+                return kernel
+        raise ValueError("No CMBLensingKernel found in kernels.")
+
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         return self.survey.noise_spectrum(ells)
