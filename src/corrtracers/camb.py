@@ -64,7 +64,9 @@ def get_camb_parameters(
     )
     nonlinear = matter_power_spectrum == "nonlinear"
     z_sparse_arr = create_array(zmin, zmax, nsparse, spacing=redshift_spacing)
-    pars.set_matter_power(redshifts=z_sparse_arr, kmax=kmax, nonlinear=nonlinear)
+    pars.set_matter_power(
+        redshifts=z_sparse_arr, kmax=kmax, nonlinear=nonlinear, silent=True
+    )
     pars.set_cosmology(neutrino_hierarchy=neutrino_hierarchy, **cosmology_params)
     pars.NonLinear = camb.model.NonLinear_both
     # pars.NonLinearModel.set_params(halofit_version='takahashi')
