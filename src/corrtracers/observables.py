@@ -527,12 +527,12 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         ValueError
             If kernels use different cosmology instances
         """
-        if kernels is None:
-            kernels = [PeculiarVelocityKernel.from_survey(cosmology, survey)]
-        super().__init__(cosmology, survey, kernels)
+        super().__init__(cosmology, survey, kernels or [])
         self.alpha = alpha
 
-    def add_peculiar_velocity_kernel(self) -> "PeculiarVelocity":
+    def add_peculiar_velocity_kernel(
+        self, z: npt.ArrayLike | None = None
+    ) -> "PeculiarVelocity":
         """
         Add default peculiar velocity kernel.
 
@@ -541,7 +541,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         PeculiarVelocity
             Updated peculiar velocity observable
         """
-        kernel = PeculiarVelocityKernel.from_survey(self.cosmology, self.survey)
+        kernel = PeculiarVelocityKernel.from_survey(self.cosmology, self.survey, z=z)
         self.kernels.append(kernel)
         return self
 
