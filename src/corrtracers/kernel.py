@@ -805,7 +805,7 @@ class CMBLensingKernel(Kernel):
 
         chi_star = self.cosmology.chi_star
         heaviside = (chi <= chi_star).astype(chi.dtype)
-        return 2 * (chi_star - chi) / (chi_star * chi) * heaviside
+        return (chi_star - chi) / (chi_star * chi) * heaviside
 
     def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
         return -ells * (ells + 1)
