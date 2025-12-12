@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from corrtracers.observables import Observable
 
 TWO_OVER_PI = 2 / np.pi
+FOUR_PI = 4 * np.pi
 
 
 @dataclass
@@ -348,10 +349,10 @@ def compute_angular_cl_from_observables(
 
     .. math::
 
-        C_\ell^{ij} = \frac{2}{\pi} \int dk\, k^2\, \Delta_\ell^i(k)\, \Delta_\ell^j(k)\, P(k, z)
+        C_\ell^{ij} = 4\pi \int d \log k \, \Delta_\ell^i(k)\, \Delta_\ell^j(k)\, \mathcal{P}(k)
 
     where the kernels are the total observable kernels (sum of all kernel
-    contributions) and P(k, z) is the matter power spectrum.
+    contributions) and :math:`\mathcal{P}(k)` is the dimensionless primordial power spectrum.
 
     Parameters
     ----------
@@ -397,17 +398,17 @@ def compute_angular_cl_from_observables(
     cosmology = obs_i.cosmology
 
     # Compute kernels for both observables (returns shape (n_ell, n_k))
-    kernel_i_grid = obs_i.compute_kernel(ells, k, **kwargs)
-    kernel_j_grid = obs_j.compute_kernel(ells, k, **kwargs)
+    kernel_i = obs_i.compute_kernel(ells, k, **kwargs)
+    kernel_j = obs_j.compute_kernel(ells, k, **kwargs)
 
-    # Compute matter power spectrum at redshift z = 0
-    pk = cosmology.primordial_power_spectrum(k) / (k**3 / (2 * np.pi**2))
+    # Compute dimensionless primordial power spectrum
+    pk = cosmology.primordial_power_spectrum(k)  # / (k**3) / (2 * np.pi**2))
 
-    # k**2 and pk[None, :] broadcast to (n_ell, n_k)
-    integrand = k**2 * kernel_i_grid * kernel_j_grid * pk[None, :]
+    integrand = kernel_i * kernel_j * pk[None, :]
+    logk = np.log(k)
 
-    # Integrate over k (axis 1) for each ell
-    c_ells = TWO_OVER_PI * np.trapezoid(integrand, x=k, axis=-1)
+    # Integrate over logk for each ell
+    c_ells = FOUR_PI * np.trapezoid(integrand, x=logk, axis=-1)
 
     return c_ells
 
