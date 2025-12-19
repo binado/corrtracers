@@ -638,17 +638,17 @@ class NumberCountsSurvey(Survey):
         >>> survey = NumberCountsSurvey.from_file("DESI")
         >>> print(survey.name, survey.total_number)
         """
-        survey_data: LSSSurveyData | None = None
+        survey_enum: LSSSurveyData | None = None
         for sd in LSSSurveyData:
             if sd.label.upper() == survey_name.upper():
-                survey_data = sd
+                survey_enum = sd
                 break
 
-        if survey_data is None:
+        if survey_enum is None:
             raise ValueError(f"Unknown survey name: {survey_name}")
 
-        z, nz = survey_data.load_data(cosmology, input_dir=input_dir)
-        sky_area = survey_data.sky_area_in_steradians
+        z, nz = survey_enum.load_data(cosmology, input_dir=input_dir)
+        sky_area = survey_enum.sky_area_in_steradians
         return cls(
             name=survey_name,
             z=z,
