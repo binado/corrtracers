@@ -55,12 +55,14 @@ class GWSurvey(NumberCountsSurvey):
         cosmology: "BaseCosmology",
         n_events: float = 1e6,
         input_dir: Path = DATA_DIR,
+        z_min: float = 0.0,
+        z_max: float = 2.0,
+        n_z: int = 200,
     ) -> "GWSurvey":
         dl_data, pdf_data = load_gravitational_wave_data(input_dir)
 
         # Create a redshift grid
-        # TODO: do not hardcode this
-        z_arr = np.linspace(0.0, 2.0, 200)  # Reasonable range for GWTC
+        z_arr = np.linspace(z_min, z_max, n_z)
 
         # Convert dL to z
         dl_of_z = cosmology.luminosity_distance(z_arr)
