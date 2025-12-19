@@ -210,7 +210,7 @@ def create_survey_observables(
         obs_u = PeculiarVelocity(cosmology, survey, kernels=[kernel_u], alpha=alpha)
 
         # Galaxy Clustering
-        galaxy_kernels: List[Kernel] = [
+        galaxy_kernels: list[Kernel] = [
             DensityKernel.from_survey(cosmology, survey, bias=bias_g, z=z_arr)
         ]
         if galaxy_bias.f_NL != 0.0:
