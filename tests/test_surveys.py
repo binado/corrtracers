@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 import numpy as np
 import pytest
 
@@ -8,6 +10,9 @@ from corrtracers.surveys import (
     Survey,
 )
 from corrtracers.surveys.cmb import CMBLensingNoiseData
+
+if TYPE_CHECKING:
+    from corrtracers.cosmology import BaseCosmology
 
 
 def test_survey_base_validation():
@@ -30,9 +35,9 @@ def test_survey_base_validation():
 
 
 @pytest.mark.parametrize("survey_name", ["DESI", "4HS", "LSST"])
-def test_number_counts_survey_from_file(survey_name):
+def test_number_counts_survey_from_file(survey_name, cosmology: "BaseCosmology"):
     """Test loading NumberCountsSurvey from file."""
-    survey = NumberCountsSurvey.from_file(survey_name)
+    survey = NumberCountsSurvey.from_file(survey_name, cosmology)
 
     assert isinstance(survey, NumberCountsSurvey)
     assert survey.name == survey_name
@@ -52,10 +57,10 @@ def test_number_counts_survey_from_file(survey_name):
     assert survey.total_number > 0
 
 
-def test_number_counts_survey_unknown():
+def test_number_counts_survey_unknown(cosmology: "BaseCosmology"):
     """Test error for unknown survey."""
     with pytest.raises(ValueError, match="Unknown survey name"):
-        NumberCountsSurvey.from_file("UNKNOWN_SURVEY")
+        NumberCountsSurvey.from_file("UNKNOWN_SURVEY", cosmology)
 
 
 @pytest.mark.parametrize("survey_enum", CMBLensingNoiseData)

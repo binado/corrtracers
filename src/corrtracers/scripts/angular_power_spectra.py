@@ -201,7 +201,9 @@ def create_survey_observables(
     for survey_name in survey_names:
         logger.info(f"Setting up observables for {survey_name}")
 
-        survey = NumberCountsSurvey.from_file(survey_name, input_dir=input_dir)
+        survey = NumberCountsSurvey.from_file(
+            survey_name, cosmology, input_dir=input_dir
+        )
 
         # Peculiar Velocity
         kernel_u = PeculiarVelocityKernel.from_survey(cosmology, survey, z=z_arr)
