@@ -14,6 +14,7 @@ import logging
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import List
 
 import numpy as np
 import numpy.typing as npt
@@ -23,16 +24,20 @@ from corrtracers.camb import CAMBQuantities
 from corrtracers.config import Config
 from corrtracers.correlations import (
     AngularPowerSpectrum,
-    compute_angular_cl_from_observables,
+    compute_angular_cl,
     compute_angular_cl_limber,
 )
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.covariance import (
-    CMBLensingNoiseData,
     compute_auto_covariance,
     compute_cross_covariance,
 )
-from corrtracers.kernel import DensityKernel, DensityPNGKernel, PeculiarVelocityKernel
+from corrtracers.kernel import (
+    DensityKernel,
+    DensityPNGKernel,
+    Kernel,
+    PeculiarVelocityKernel,
+)
 from corrtracers.observables import (
     BinaryBlackHoleClustering,
     CMBLensing,
@@ -41,6 +46,7 @@ from corrtracers.observables import (
     PeculiarVelocity,
 )
 from corrtracers.surveys import (
+    CMBLensingNoiseData,
     CMBLensingSurvey,
     GWSurvey,
     NumberCountsSurvey,
@@ -195,14 +201,16 @@ def create_survey_observables(
     for survey_name in survey_names:
         logger.info(f"Setting up observables for {survey_name}")
 
-        survey = NumberCountsSurvey.from_file(survey_name, input_dir=input_dir)
+        survey = NumberCountsSurvey.from_file(
+            survey_name, cosmology, input_dir=input_dir
+        )
 
         # Peculiar Velocity
         kernel_u = PeculiarVelocityKernel.from_survey(cosmology, survey, z=z_arr)
         obs_u = PeculiarVelocity(cosmology, survey, kernels=[kernel_u], alpha=alpha)
 
         # Galaxy Clustering
-        galaxy_kernels = [
+        galaxy_kernels: list[Kernel] = [
             DensityKernel.from_survey(cosmology, survey, bias=bias_g, z=z_arr)
         ]
         if galaxy_bias.f_NL != 0.0:
@@ -268,7 +276,7 @@ def create_bbh_observable(
         exponent=bias.exponent,
     )
 
-    bbh_kernels = [
+    bbh_kernels: List[Kernel] = [
         DensityKernel.from_survey(cosmology, gw_survey, bias=bias_b, z=z_arr)
     ]
     if bias.f_NL != 0.0:
@@ -455,7 +463,7 @@ def compute_spectrum_for_pair(
         if method == "limber":
             cl = compute_angular_cl_limber(obs_i, obs_j, obs_i.cosmology, ells, z_arr)
         elif method == "fftlog":
-            cl = compute_angular_cl_from_observables(obs_i, obs_j, ells, k_arr)
+            cl = compute_angular_cl(obs_i, obs_j, ells, k_arr)
         else:
             logger.warning(f"Unknown method: {method}")
             continue
@@ -524,18 +532,16 @@ def compute_covariances(
     # CMB lensing - compute noise for all available CMB surveys
     noise_k_dict: dict[str, npt.NDArray] = {}
     for noise_data in CMBLensingNoiseData:
-        survey_name = noise_data.name
         try:
-            from corrtracers.covariance import get_cmb_lensing_noise
-
-            noise_k = get_cmb_lensing_noise(
-                ells, survey=survey_name, input_dir=input_dir
+            cmb_survey = CMBLensingSurvey.from_noise_file(
+                noise_data.name, input_dir=input_dir
             )
-            noise_k_dict[survey_name] = noise_k
-            logger.info(f"  Computed noise for CMB survey: {survey_name}")
+            noise_k = cmb_survey.noise_spectrum(ells)
+            noise_k_dict[noise_data.name] = noise_k
+            logger.info(f"  Computed noise for CMB survey: {noise_data.name}")
         except Exception as e:
             logger.warning(
-                f"  Could not compute noise for CMB survey {survey_name}: {e}"
+                f"  Could not compute noise for CMB survey {noise_data.name}: {e}"
             )
     noise_map[(obs_k.tracer_type, None)] = noise_k_dict
 

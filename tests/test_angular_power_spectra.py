@@ -1,55 +1,79 @@
+from typing import TYPE_CHECKING
+
 import numpy as np
-from corrtracers.kernel import CMBLensingKernel, DensityKernel, DensityPNGKernel, SPHERICAL_COLLAPSE_THRESHOLD
-from corrtracers.observables import CMBLensing, GalaxyClustering
+from numpy.testing import assert_allclose
+
 from corrtracers.correlations import (
-    compute_angular_cl_from_observables,
+    compute_angular_cl,
     compute_angular_cl_limber,
 )
+from corrtracers.kernel import (
+    CMBLensingKernel,
+    DensityKernel,
+    DensityPNGKernel,
+    Kernel,
+)
+from corrtracers.observables import CMBLensing, GalaxyClustering
 from corrtracers.scripts.angular_power_spectra import BiasParams
-from corrtracers.surveys import NumberCountsSurvey
 
-def test_cmb_lensing_spectra_agreement(cosmology, cmb_survey):
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
+    from corrtracers.cosmology import CAMBCosmology
+    from corrtracers.surveys import CMBLensingSurvey
+
+
+def test_cmb_lensing_spectra_agreement(
+    cosmology: "CAMBCosmology",
+    cmb_survey: "CMBLensingSurvey",
+    ells: "NDArray",
+    z: "NDArray",
+    k: "NDArray",
+):
     # Setup CMB Lensing
-    z_kernel = np.linspace(0.01, 10, 50)
-    kernel = CMBLensingKernel(cosmology, z_kernel)
-    obs = CMBLensing(cosmology, cmb_survey, kernels=[kernel])
-    
-    # Use ells where Limber is expected to be reasonably accurate
-    # We avoid very low ells (<20) where Limber fails significantly.
-    ells = np.unique(np.geomspace(20, 2000, 20).astype(int))
-    
-    # Use a sufficient k grid for FFTLog
-    k_grid = np.geomspace(1e-4, 50.0, 1000)
-    
+    kernel = CMBLensingKernel(cosmology, z)
+    cmb_lensing_obs = CMBLensing(cosmology, cmb_survey, kernels=[kernel])
+
+    cmb_lensing_obs.compute_kernel(ells, k)
+
     # 1. Compute with FFTLog
-    cl_fftlog = compute_angular_cl_from_observables(obs, obs, ells, k_grid)
-    
+    cl_fftlog = compute_angular_cl(cmb_lensing_obs, cmb_lensing_obs, ells, k)
+
     # 2. Compute with Limber (1024 points)
     # Integrate up to z_star
-    z_star = obs.cosmology.z_star
-    z_limber = np.geomspace(1e-3, z_star, 1024) 
-    cl_limber = compute_angular_cl_limber(obs, obs, cosmology, ells, z_limber)
-    
-    # Check agreement
-    mask = cl_fftlog > 1e-20
-    
-    diff = np.abs(cl_fftlog[mask] - cl_limber[mask])
-    avg = 0.5 * (cl_fftlog[mask] + cl_limber[mask])
-    rel_diff_percent = (diff / avg) * 100
-    
-    # We accept a relative difference of around 3% 
-    # (previous runs showed ~2.5% constant offset which is acceptable for these approximations)
-    threshold_percent = 3.0
-    
-    failures = rel_diff_percent > threshold_percent
-    if np.any(failures):
-        print(f"\nElls: {ells[mask]}")
-        print(f"Rel Diff %: {rel_diff_percent}")
-        print(f"Failures at: {ells[mask][failures]}")
-    
-    assert np.all(rel_diff_percent < threshold_percent)
+    cl_limber = compute_angular_cl_limber(
+        cmb_lensing_obs,
+        cmb_lensing_obs,
+        cosmology,
+        ells,
+        cmb_lensing_obs.cmb_lensing_kernel.z,
+    )
 
-def test_png_galaxy_clustering(cosmology, survey):
+    # 3. Compute with CAMB directly
+    lmin = ells[0]
+    lmax = ells[-1]
+    cl_camb = 0.5 * np.pi * cosmology.results.get_lens_potential_cls(lmax)[lmin:, 0]
+
+    # Test Limber accuracy at high-ell
+    msg = "FFTLog x Limber mismatch at high-ell"
+    low_ell = 20
+    assert_allclose(
+        cl_fftlog[ells > low_ell], cl_limber[ells > low_ell], rtol=3e-2, err_msg=msg
+    )
+    # Test Limber accuracy at low-ell
+    msg = "FFTLog x Limber mismatch at low-ell"
+    assert_allclose(
+        cl_fftlog[ells <= low_ell], cl_limber[ells <= low_ell], rtol=0.3, err_msg=msg
+    )
+    # Test CAMB accuracy
+    assert_allclose(cl_fftlog, cl_camb, rtol=1e-2, err_msg="FFTLog x CAMB mismatch")
+    msg = "CAMB x Limber mismatch at high-ell"
+    assert_allclose(
+        cl_limber[ells > low_ell], cl_camb[ells > low_ell], rtol=1e-2, err_msg=msg
+    )
+
+
+def test_png_galaxy_clustering(cosmology, survey, ells: np.ndarray, k: np.ndarray):
     """
     Test that galaxy clustering with f_NL != 0 produces a non-zero power spectrum
     and that the PNG kernel is correctly added.
@@ -66,14 +90,16 @@ def test_png_galaxy_clustering(cosmology, survey):
 
     # Setup BiasParams with non-zero f_NL
     galaxy_bias_params = BiasParams(type="constant", const=5.0, f_NL=100.0, p=1.0)
-    
+
     # Redshift array for kernels
     z_arr = np.linspace(0.01, 2.0, 100)
 
     # Always include DensityKernel
-    density_kernel = DensityKernel.from_survey(cosmology, survey, bias=galaxy_bias_params.const, z=z_arr)
-    
-    kernels = [density_kernel]
+    density_kernel = DensityKernel.from_survey(
+        cosmology, survey, bias=galaxy_bias_params.const, z=z_arr
+    )
+
+    kernels: list[Kernel] = [density_kernel]
 
     # Add DensityPNGKernel if f_NL is non-zero
     if galaxy_bias_params.f_NL != 0.0:
@@ -90,12 +116,8 @@ def test_png_galaxy_clustering(cosmology, survey):
     # Create GalaxyClustering observable with both kernels
     obs_g = GalaxyClustering(cosmology, survey, kernels=kernels)
 
-    # Multipole and k grids
-    ells = np.arange(2, 201)
-    k_grid = np.geomspace(1e-4, 10.0, 500)
-
     # Compute power spectrum
-    cl_png = compute_angular_cl_from_observables(obs_g, obs_g, ells, k_grid)
+    cl_png = compute_angular_cl(obs_g, obs_g, ells, k)
 
     # Assert that the power spectrum is not all zeros
     assert not np.allclose(cl_png, 0.0)
@@ -104,8 +126,12 @@ def test_png_galaxy_clustering(cosmology, survey):
 
     # Test with f_NL = 0, should be different from PNG case
     galaxy_bias_params_no_png = BiasParams(type="constant", const=5.0, f_NL=0.0, p=1.0)
-    density_kernel_no_png = DensityKernel.from_survey(cosmology, survey, bias=galaxy_bias_params_no_png.const, z=z_arr)
+    density_kernel_no_png = DensityKernel.from_survey(
+        cosmology, survey, bias=galaxy_bias_params_no_png.const, z=z_arr
+    )
     obs_g_no_png = GalaxyClustering(cosmology, survey, kernels=[density_kernel_no_png])
-    cl_no_png = compute_angular_cl_from_observables(obs_g_no_png, obs_g_no_png, ells, k_grid)
+    cl_no_png = compute_angular_cl(obs_g_no_png, obs_g_no_png, ells, k)
 
-    assert not np.allclose(cl_png, cl_no_png, atol=1e-10) # Should be significantly different
+    assert not np.allclose(
+        cl_png, cl_no_png, atol=1e-10
+    )  # Should be significantly different

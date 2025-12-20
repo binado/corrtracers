@@ -35,7 +35,7 @@ def create_fftlog_and_grid(
         Whether to use low-ringing condition.
     derivative_order : int, optional
         Order of derivative of spherical Bessel function, by default 0.
-        Must be >= 0. Set to 0 for standard j_\ell(x), 1 for j'_\ell(x), etc.
+        Must be >= 0. Set to 0 for standard :math:`j_\\ell(x)`, 1 for :math:`j'_\\ell(x)`, etc.
     padding_nfolds : int, optional
         Number of folds for padding, by default 1.
 

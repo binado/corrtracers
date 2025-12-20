@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from corrtracers.observables import Observable
 
 TWO_OVER_PI = 2 / np.pi
+FOUR_PI = 4 * np.pi
 
 
 @dataclass
@@ -252,89 +253,6 @@ class AngularPowerSpectrum:
 
 
 def compute_angular_cl(
-    tracer_i: "Observable",
-    tracer_j: "Observable",
-    cosmology: BaseCosmology,
-    ells: np.ndarray,
-    k: np.ndarray,
-    nonlinear: bool = False,
-) -> np.ndarray:
-    r"""
-    Compute angular power spectrum C_ell between two tracers.
-
-    The angular power spectrum is computed using fftlog integration:
-
-    .. math::
-
-        C_\ell^{ij} = \frac{2}{\pi} \int dk  k^2  \Delta_\ell^i(k)  \Delta_\ell^j(k)  P(k, z)
-
-    where the kernels are the tracer kernels and P(k, z) is the matter power spectrum.
-
-    Parameters
-    ----------
-    tracer_i : Tracer
-        First tracer instance with computed kernel (call compute_kernel() first).
-    tracer_j : Tracer
-        Second tracer instance with computed kernel (call compute_kernel() first).
-    cosmology : BaseCosmology
-        Cosmology instance for computing matter power spectrum.
-    ells : np.ndarray
-        Array of multipole moments to compute.
-    k : np.ndarray
-        Common k grid for integration in 1/Mpc.
-    z : float, default=0.0
-        Redshift at which to evaluate the power spectrum.
-    nonlinear : bool, default=False
-        If True, use nonlinear matter power spectrum. If False, use linear.
-
-    Returns
-    -------
-    np.ndarray
-        Angular power spectrum C_ell values, shape (len(ells),).
-
-    Raises
-    ------
-    ValueError
-        If either tracer's kernel has not been computed.
-
-    Examples
-    --------
-    >>> from corrtracers.observables import GalaxyClustering, PeculiarVelocity
-    >>> from corrtracers.kernel import DensityKernel, PeculiarVelocityKernel
-    >>> from corrtracers.cosmology import CAMBCosmology
-    >>> from corrtracers.surveys import NumberCountsSurvey
-    >>> # Setup observables
-    >>> cosmology = CAMBCosmology(...)
-    >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias=1.5)])
-    >>> obs_u = PeculiarVelocity(cosmology, survey, kernels=[PeculiarVelocityKernel.from_survey(cosmology, survey, alpha=0.2)])
-    >>> # Compute C_ell
-    >>> ells = np.arange(2, 1001)
-    >>> k_grid = np.logspace(-4, 1, 500)
-    >>> cls_gu = compute_angular_cl(obs_g, obs_u, cosmology, ells, k_grid)
-    """
-    # Get kernels from tracers (will raise ValueError if not computed)
-    kernel_i = tracer_i.kernel
-    kernel_j = tracer_j.kernel
-
-    # Compute matter power spectrum at redshift z = 0
-    pk = cosmology.matter_power_spectrum(k, z=0, nonlinear=nonlinear)
-
-    # Evaluate kernels on the grid (both return shape (n_ell, n_k))
-    kernel_i_grid = kernel_i(k, ells)
-    kernel_j_grid = kernel_j(k, ells)
-
-    # Compute integrand: k² Δ_i(k,ell) Δ_j(k,ell) P(k, z)
-    # k**2 and pk[None, :] broadcast to (n_ell, n_k)
-    integrand = k**2 * kernel_i_grid * kernel_j_grid * pk[None, :]
-
-    # Integrate over k (axis 1) for each ell
-    c_ells = TWO_OVER_PI * np.trapezoid(integrand, x=k, axis=-1)
-
-    return c_ells
-
-
-def compute_angular_cl_from_observables(
     obs_i: "Observable",
     obs_j: "Observable",
     ells: np.ndarray,
@@ -348,10 +266,10 @@ def compute_angular_cl_from_observables(
 
     .. math::
 
-        C_\ell^{ij} = \frac{2}{\pi} \int dk\, k^2\, \Delta_\ell^i(k)\, \Delta_\ell^j(k)\, P(k, z)
+        C_\ell^{ij} = 4\pi \int d \log k \, \Delta_\ell^i(k)\, \Delta_\ell^j(k)\, \mathcal{P}(k)
 
     where the kernels are the total observable kernels (sum of all kernel
-    contributions) and P(k, z) is the matter power spectrum.
+    contributions) and :math:`\mathcal{P}(k)` is the dimensionless primordial power spectrum.
 
     Parameters
     ----------
@@ -392,22 +310,22 @@ def compute_angular_cl_from_observables(
     >>> # Compute C_ell
     >>> ells = np.arange(2, 1001)
     >>> k_grid = np.logspace(-4, 1, 500)
-    >>> cls_gg = compute_angular_cl_from_observables(galaxy, galaxy, ells, k_grid)
+    >>> cls_gg = compute_angular_cl(galaxy, galaxy, ells, k_grid)
     """
     cosmology = obs_i.cosmology
 
     # Compute kernels for both observables (returns shape (n_ell, n_k))
-    kernel_i_grid = obs_i.compute_kernel(ells, k, **kwargs)
-    kernel_j_grid = obs_j.compute_kernel(ells, k, **kwargs)
+    kernel_i = obs_i.compute_kernel(ells, k, **kwargs)
+    kernel_j = obs_j.compute_kernel(ells, k, **kwargs)
 
-    # Compute matter power spectrum at redshift z = 0
-    pk = cosmology.primordial_power_spectrum(k) / (k**3 / (2 * np.pi**2))
+    # Compute dimensionless primordial power spectrum
+    pk = cosmology.primordial_power_spectrum(k)  # / (k**3) / (2 * np.pi**2))
 
-    # k**2 and pk[None, :] broadcast to (n_ell, n_k)
-    integrand = k**2 * kernel_i_grid * kernel_j_grid * pk[None, :]
+    integrand = kernel_i * kernel_j * pk[None, :]
+    logk = np.log(k)
 
-    # Integrate over k (axis 1) for each ell
-    c_ells = TWO_OVER_PI * np.trapezoid(integrand, x=k, axis=-1)
+    # Integrate over logk for each ell
+    c_ells = FOUR_PI * np.trapezoid(integrand, x=logk, axis=-1)
 
     return c_ells
 

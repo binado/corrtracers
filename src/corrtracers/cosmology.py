@@ -14,8 +14,6 @@ from .utils import decompose_separable_projection
 
 logger = logging.getLogger(__name__)
 
-SPEED_OF_LIGHT = 299792.458  # km/s (speed of light)
-
 
 class TransferFunction(Enum):
     """
@@ -292,11 +290,7 @@ class CAMBCosmology(BaseCosmology):
             t_kz = matter_transfer_data.transfer_data[
                 transfer_function.camb_model - 1, :, ::-1
             ]
-            if transfer_function is TransferFunction.WEYL_POTENTIAL:
-                # For some reason, the sign of the Weyl potential transfer function is negative in CAMB
-                # See cell 50 in https://camb.readthedocs.io/en/latest/CAMBdemo.html
-                t_kz *= -1
-            else:
+            if transfer_function is not TransferFunction.WEYL_POTENTIAL:
                 t_kz *= k_camb[:, np.newaxis] ** 2
 
             # Decompose into T(k) * T(z)
@@ -352,7 +346,7 @@ class CAMBCosmology(BaseCosmology):
         T : np.ndarray
             Transfer function values at the given wavenumbers and redshifts.
             The shape is determined by broadcasting ``k`` and ``z`` against each other.
-            
+
             - If both are scalars: returns scalar
             - If one is scalar and other array: returns array
             - If both are arrays: must be broadcastable. For example, use
@@ -395,11 +389,7 @@ class CAMBCosmology(BaseCosmology):
             t_kz = matter_transfer_data.transfer_data[
                 transfer_function.camb_model - 1, :, ::-1
             ]
-            if transfer_function is TransferFunction.WEYL_POTENTIAL:
-                # For some reason, the sign of the Weyl potential transfer function is negative in CAMB
-                # See cell 50 in https://camb.readthedocs.io/en/latest/CAMBdemo.html
-                t_kz *= -1
-            else:
+            if transfer_function is not TransferFunction.WEYL_POTENTIAL:
                 t_kz *= k_camb[:, np.newaxis] ** 2
 
             # Create 2D interpolator using RectBivariateSpline for better broadcasting

@@ -6,7 +6,7 @@ from typing import Dict, Generic, List, Optional, TypeVar
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.cosmology import BaseCosmology
+from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.kernel import (
     CMBLensingKernel,
     DensityKernel,
@@ -99,11 +99,6 @@ class Observable(ABC, Generic[S]):
         # for kernel in kernels:
         #     if kernel.cosmology is not cosmology:
         #         raise ValueError("All kernels must use same cosmology instance")
-
-    @property
-    def chi(self) -> np.ndarray:
-        """Comoving distance array."""
-        return self.cosmology.comoving_radial_distance(self.z)
 
     def window_function(self, chi: np.ndarray) -> np.ndarray:
         """
@@ -432,7 +427,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         float
             Shot noise value
         """
-        return self.survey.shot_noise
+        return self.survey.shot_noise(self.cosmology)
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         """
@@ -532,12 +527,12 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         ValueError
             If kernels use different cosmology instances
         """
-        if kernels is None:
-            kernels = [PeculiarVelocityKernel.from_survey(cosmology, survey)]
-        super().__init__(cosmology, survey, kernels)
+        super().__init__(cosmology, survey, kernels or [])
         self.alpha = alpha
 
-    def add_peculiar_velocity_kernel(self) -> "PeculiarVelocity":
+    def add_peculiar_velocity_kernel(
+        self, z: npt.ArrayLike | None = None
+    ) -> "PeculiarVelocity":
         """
         Add default peculiar velocity kernel.
 
@@ -546,7 +541,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         PeculiarVelocity
             Updated peculiar velocity observable
         """
-        kernel = PeculiarVelocityKernel.from_survey(self.cosmology, self.survey)
+        kernel = PeculiarVelocityKernel.from_survey(self.cosmology, self.survey, z=z)
         self.kernels.append(kernel)
         return self
 
@@ -621,10 +616,13 @@ class CMBLensing(Observable[CMBLensingSurvey]):
         survey: CMBLensingSurvey,
         kernels: Optional[List[Kernel]] = None,
     ):
+        if not isinstance(cosmology, CAMBCosmology):
+            raise ValueError("CMBLensing observable requires CAMBCosmology instance.")
+
         if kernels is None:
             # Create default kernel
             # CMBLensingKernel needs z array. We can use survey.z
-            kernel = CMBLensingKernel(cosmology, survey.z)
+            kernel = CMBLensingKernel(cosmology)
             kernels = [kernel]
 
         _cosmology = cosmology
@@ -634,6 +632,13 @@ class CMBLensing(Observable[CMBLensingSurvey]):
                 break
 
         super().__init__(_cosmology, survey, kernels)
+
+    @property
+    def cmb_lensing_kernel(self) -> CMBLensingKernel:
+        for kernel in self.kernels:
+            if isinstance(kernel, CMBLensingKernel):
+                return kernel
+        raise ValueError("No CMBLensingKernel found in kernels.")
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         return self.survey.noise_spectrum(ells)

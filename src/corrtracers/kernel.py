@@ -117,7 +117,7 @@ class KernelInterpolator:
         batch_k_target = np.broadcast_to(k_target, (n_rows, len(k_target)))
 
         # Perform parallel interpolation
-        return batch_interp(batch_k_grid, batch_kernel, batch_k_target)
+        return batch_interp(batch_k_grid, batch_kernel, batch_k_target)  # type: ignore
 
 
 class Kernel(ABC):
@@ -220,10 +220,6 @@ class Kernel(ABC):
         """
         Compute k-dependent transfer function T(k).
 
-        Default implementation returns T(k) = 1.0 for all k. Override this
-        method in subclasses that need k-dependent factors (e.g., peculiar
-        velocity uses T(k) = 1/k).
-
         Parameters
         ----------
         k : np.ndarray
@@ -276,6 +272,7 @@ class Kernel(ABC):
         bias: float = 0.1,
         lowring: bool = True,
         padding_nfolds: int = 2,
+        zmin: float = 1e-3,
     ) -> KernelInterpolator:
         """
         Compute kernel using FFTLog integration.
@@ -299,6 +296,8 @@ class Kernel(ABC):
             Whether to use low-ringing condition in FFTLog
         padding_nfolds : int, default=2
             Number of padding folds to reduce aliasing artifacts
+        zmin : float, default=1e-3
+            Minimum redshift for FFTLog integration
 
         Returns
         -------
@@ -312,8 +311,9 @@ class Kernel(ABC):
         """
 
         ells = np.asarray(ells)
-        chi = self.chi
-        z = self.z
+        # Clip redshift array to avoid numerical issues
+        z = np.clip(self.z, zmin, None)
+        chi = self.cosmology.comoving_radial_distance(z)
 
         # 1. Create FFTLog grid for all ells
         # This generates grid.k with shape (N_ell, N_fftlog)
@@ -624,9 +624,9 @@ class DensityPNGKernel(DensityKernel):
         cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         bias: npt.ArrayLike = 1.0,
+        z: Optional[npt.ArrayLike] = None,
         f_NL: float = 0.0,
         p: float = 1.0,
-        z: Optional[npt.ArrayLike] = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from a Survey instance.
@@ -639,12 +639,12 @@ class DensityPNGKernel(DensityKernel):
             Survey with redshift distribution
         bias : float or array_like, default=1.0
             Galaxy bias b(z)
+        z : array_like, optional
+            Redshift array to interpolate to. If None, uses survey's z grid.
         f_NL : float, default=0.0
             Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
-        z : array_like, optional
-            Redshift array to interpolate to. If None, uses survey's z grid.
 
         Returns
         -------
@@ -710,8 +710,6 @@ class CMBLensingKernel(Kernel):
 
     where :math:`\\chi_*` is the comoving distance to the CMB last scattering surface.
 
-    Transfer function: T(k) = 1.0
-
     Derivative order: 0 (standard spherical Bessel functions)
 
     Transfer function type: WEYL_POTENTIAL
@@ -731,6 +729,14 @@ class CMBLensingKernel(Kernel):
     >>> cmb_lensing = CMBLensingKernel(cosmology, z, z_star=1100)
     >>> ells = np.arange(2, 1001)
     >>> kernel = cmb_lensing.compute_kernel(ells)
+
+    Notes
+    -----
+    See Eq.(31) of [1]_
+
+    References
+    ----------
+    .. [1] https://arxiv.org/pdf/1812.05995
     """
 
     derivative_order = 0  # Standard Bessel functions
@@ -739,8 +745,9 @@ class CMBLensingKernel(Kernel):
     def __init__(
         self,
         cosmology: CAMBCosmology,
-        z: npt.ArrayLike,
-        z_star: Optional[float] = None,
+        z: npt.ArrayLike | None = None,
+        zmin: float = 1e-3,
+        npoints: int = 1024,
     ):
         """
         Initialize CMB lensing kernel.
@@ -751,21 +758,24 @@ class CMBLensingKernel(Kernel):
             Cosmology instance.
         z : array_like
             Redshift array (from z_min to z_star).
-        z_star : float, optional
-            Redshift of last scattering surface. If None, try to get from cosmology.
+        zmin : float, optional
+            Minimum redshift to consider. Default is 1e-3.
+        npoints : int, optional
+            Number of points to use for the redshift grid. Default is 1024.
         """
         # Get redshift of last scattering
-        if z_star is None:
-            z_star = cosmology.quantities.z_star
-
-        self.z_star = z_star
-        self.chi_star = cosmology.comoving_radial_distance(z_star)
+        self.z_star = cosmology.quantities.z_star
+        self.chi_star = cosmology.comoving_radial_distance(self.z_star)
 
         # Resample redshift arrays to geometric grid up to z_star
-        z = np.asarray(z)
-        z_cmb = np.geomspace(z[0], self.z_star, z.shape[0])
+        if z is not None:
+            z = np.asarray(z)
+            zmin = z[0]
+            npoints = z.shape[0]
+
+        z_cmb = np.geomspace(zmin, self.z_star, npoints)
         params = cosmology.quantities.params.copy()
-        z_resampled_cmb = np.geomspace(z[0], self.z_star, N_POINTS_DEFAULT_CAMB)
+        z_resampled_cmb = np.geomspace(zmin, self.z_star, N_POINTS_DEFAULT_CAMB)
         params.Transfer.PK_redshifts = z_resampled_cmb[::-1]
         cosmology_cmb_quantities = CAMBQuantities(params, z_cmb)
         cosmology_cmb = CAMBCosmology(cosmology_cmb_quantities)
@@ -778,7 +788,7 @@ class CMBLensingKernel(Kernel):
 
         .. math::
 
-            W^{\\mathrm{CMB\\ lensing}}(\\chi) = \\frac{3 \\Omega_m H_0^2}{2 c^2} \\frac{\\chi}{a(\\chi)} \\frac{\\chi_* - \\chi}{\\chi_*}
+            W^{\\mathrm{CMB\\ lensing}}(\\chi) = \\frac{\\chi_* - \\chi}{\\chi_* \\chi}
 
         Parameters
         ----------
@@ -795,10 +805,10 @@ class CMBLensingKernel(Kernel):
 
         chi_star = self.cosmology.chi_star
         heaviside = (chi <= chi_star).astype(chi.dtype)
-        return 2 * (chi_star - chi) / (chi_star * chi) * heaviside
+        return (chi_star - chi) / (chi_star * chi) * heaviside
 
     def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
-        return ells * (ells + 1)
+        return -ells * (ells + 1)
 
 
 class PeculiarVelocityKernel(Kernel):
