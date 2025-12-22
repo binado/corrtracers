@@ -475,7 +475,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
 
     Shot noise:
     .. math::
-        N_u = (H_0 \\times \\alpha)^2 \\times \\Omega_{\\mathrm{survey}} \\times \\int \\frac{dn}{d\\chi} \\chi^2 d\\chi
+        N_u = \\left( H_0 \\times \\alpha \\times \\int \\frac{dn}{d\\chi} \\chi d\\chi \\right)^2 / \\bar{n}_{\\mathrm{angular}}
 
     Parameters
     ----------
@@ -551,7 +551,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         Compute shot noise for peculiar velocity following PeculiarVelocityTracer logic.
 
         .. math::
-            N_u = (H_0 \\times \\alpha)^2 \\times \\Omega_{\\mathrm{survey}} \\times \\int \\frac{dn}{d\\chi} \\chi^2 d\\chi
+            N_u = \\left( H_0 \\times \\alpha \\times \\int \\frac{dn}{d\\chi} \\chi d\\chi \\right)^2 / \\bar{n}_{\\mathrm{angular}}
 
         Returns
         -------

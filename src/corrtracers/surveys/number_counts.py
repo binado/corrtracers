@@ -619,18 +619,18 @@ class NumberCountsSurvey(Survey):
         Returns
         -------
         float
-            Average angular number density in (deg)^-2
+            Average angular number density in steradians^-1
         """
         return self._total_number / self.sky_area
 
     def shot_noise(self) -> float:
         """
-        Return shot noise of number counts (in units of solid angle).
+        Return shot noise of number counts.
 
         Returns
         -------
         float
-            Shot noise variance of number counts.
+            Shot noise variance in steradians (inverse of angular number density).
         """
         return 1 / self.average_angular_number_density()
 
