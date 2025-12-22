@@ -616,11 +616,6 @@ class NumberCountsSurvey(Survey):
         """
         Compute average angular number density.
 
-        Parameters
-        ----------
-        cosmology : BaseCosmology
-            Cosmology instance for distance calculations
-
         Returns
         -------
         float
