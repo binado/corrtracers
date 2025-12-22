@@ -102,7 +102,7 @@ def test_gw_survey_from_file(cosmology):
     assert survey.nz.size > 0
 
 
-def test_shot_noise_calculation(cosmology):
+def test_shot_noise_calculation():
     """Test shot noise calculation."""
     # Create a simple survey
     z = np.linspace(0.1, 1.0, 100)
@@ -111,10 +111,9 @@ def test_shot_noise_calculation(cosmology):
 
     survey = NumberCountsSurvey("Test", z, nz, sky_area)
 
-    sn = survey.shot_noise(cosmology)
+    sn = survey.shot_noise()
     assert sn > 0
 
     # Shot noise should be Volume / N_tot
-    vol = survey.survey_volume(cosmology)
     n_tot = survey.total_number
-    assert np.isclose(sn, vol / n_tot)
+    assert np.isclose(sn, survey.sky_area / n_tot)
