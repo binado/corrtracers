@@ -105,6 +105,7 @@ class CMBLensingSurvey(Survey):
         cls,
         survey: str | CMBLensingNoiseData,
         input_dir: Path = DATA_DIR,
+        sky_area: float = TWO_THIRDS,
     ) -> "CMBLensingSurvey":
         survey_data: CMBLensingNoiseData | None = None
         survey_name = survey.name if isinstance(survey, CMBLensingNoiseData) else survey
@@ -117,4 +118,4 @@ class CMBLensingSurvey(Survey):
             raise ValueError(f"Unrecognized survey {survey_name}")
 
         ell_data, noise_data = survey_data.get_noise_data(input_dir=input_dir)
-        return cls(name=survey_name, ells=ell_data, noise=noise_data)
+        return cls(name=survey_name, ells=ell_data, noise=noise_data, sky_area=sky_area)
