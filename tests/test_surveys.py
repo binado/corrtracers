@@ -114,6 +114,6 @@ def test_shot_noise_calculation():
     sn = survey.shot_noise()
     assert sn > 0
 
-    # Shot noise should be Volume / N_tot
+    # Shot noise should be sky_area / N_tot (inverse angular number density)
     n_tot = survey.total_number
     assert np.isclose(sn, survey.sky_area / n_tot)
