@@ -558,7 +558,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         float
             Shot noise value
         """
-        H0_inverse_MPC = self.cosmology.H0 / SPEED_OF_LIGHT
+        H0_inverse_Mpc = self.cosmology.H0 / SPEED_OF_LIGHT
         # Get Hubble parameter for dn/dz -> dn/dchi conversion
         hubble_parameter = self.cosmology.hubble_parameter(
             self.survey.z, units="inverse_Mpc"
@@ -571,7 +571,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         integral_value = np.trapezoid(integrand, x=chi)
         angular_number_density = self.survey.total_number / self.survey.sky_area
         return float(
-            (H0_inverse_MPC * self.alpha * integral_value) ** 2 / angular_number_density
+            (H0_inverse_Mpc * self.alpha * integral_value) ** 2 / angular_number_density
         )
 
     @property
