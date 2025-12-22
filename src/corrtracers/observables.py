@@ -427,7 +427,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         float
             Shot noise value
         """
-        return self.survey.shot_noise(self.cosmology)
+        return self.survey.shot_noise()
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         """
