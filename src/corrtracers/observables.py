@@ -6,6 +6,7 @@ from typing import Dict, Generic, List, Optional, TypeVar
 import numpy as np
 import numpy.typing as npt
 
+from corrtracers.camb import SPEED_OF_LIGHT
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.kernel import (
     CMBLensingKernel,
@@ -427,7 +428,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         float
             Shot noise value
         """
-        return self.survey.shot_noise(self.cosmology)
+        return self.survey.shot_noise()
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         """
@@ -474,7 +475,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
 
     Shot noise:
     .. math::
-        N_u = (H_0 \\times \\alpha)^2 \\times \\Omega_{\\mathrm{survey}} \\times \\int \\frac{dn}{d\\chi} \\chi^2 d\\chi
+        N_u = \\left( H_0 \\times \\alpha \\times \\int \\frac{dn}{d\\chi} \\chi d\\chi \\right)^2 / \\bar{n}_{\\mathrm{angular}}
 
     Parameters
     ----------
@@ -550,14 +551,14 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         Compute shot noise for peculiar velocity following PeculiarVelocityTracer logic.
 
         .. math::
-            N_u = (H_0 \\times \\alpha)^2 \\times \\Omega_{\\mathrm{survey}} \\times \\int \\frac{dn}{d\\chi} \\chi^2 d\\chi
+            N_u = \\left( H_0 \\times \\alpha \\times \\int \\frac{dn}{d\\chi} \\chi d\\chi \\right)^2 / \\bar{n}_{\\mathrm{angular}}
 
         Returns
         -------
         float
             Shot noise value
         """
-        H0 = self.cosmology.H0
+        H0_inverse_Mpc = self.cosmology.H0 / SPEED_OF_LIGHT
         # Get Hubble parameter for dn/dz -> dn/dchi conversion
         hubble_parameter = self.cosmology.hubble_parameter(
             self.survey.z, units="inverse_Mpc"
@@ -566,9 +567,12 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         # Convert dn/dz to dn/dchi
         dn_dchi = self.survey.normalized_nz * hubble_parameter
         # Compute integral
-        integrand = dn_dchi * chi**2
+        integrand = dn_dchi * chi
         integral_value = np.trapezoid(integrand, x=chi)
-        return float((H0 * self.alpha) ** 2 * self.survey.sky_area * integral_value)
+        angular_number_density = self.survey.total_number / self.survey.sky_area
+        return float(
+            (H0_inverse_Mpc * self.alpha * integral_value) ** 2 / angular_number_density
+        )
 
     @property
     def shot_noise(self) -> float:

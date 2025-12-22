@@ -595,17 +595,44 @@ class NumberCountsSurvey(Survey):
         volume = (self.sky_area / 3.0) * chi_max**3
         return volume.item()
 
-    def shot_noise(self, cosmology: "BaseCosmology") -> float:
+    def average_number_density(self, cosmology: "BaseCosmology") -> float:
         """
-        Return shot noise variance of number counts.
+        Compute average number density.
+
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance for distance calculations
 
         Returns
         -------
         float
-            Shot noise variance of number counts.
+            Average number density in (Mpc)^-3
         """
         vol = self.survey_volume(cosmology)
-        return vol / self._total_number
+        return self._total_number / vol
+
+    def average_angular_number_density(self) -> float:
+        """
+        Compute average angular number density.
+
+        Returns
+        -------
+        float
+            Average angular number density in steradians^-1
+        """
+        return self._total_number / self.sky_area
+
+    def shot_noise(self) -> float:
+        """
+        Return shot noise of number counts.
+
+        Returns
+        -------
+        float
+            Shot noise variance in steradians (inverse of angular number density).
+        """
+        return 1 / self.average_angular_number_density()
 
     @classmethod
     def from_file(
