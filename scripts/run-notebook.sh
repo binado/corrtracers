@@ -39,7 +39,7 @@ run_notebook() {
     if ! validate_notebook "$notebook"; then
         return 1
     fi
-    if [ $DRY_RUN -eq 1 ]; then
+    if [ $dry_run -eq 1 ]; then
         echo "[DRY RUN] Would execute notebook: $notebook"
         return 0
     fi
@@ -55,7 +55,7 @@ clear_notebook() {
     if ! validate_notebook "$notebook"; then
         return 1
     fi
-    if [ $DRY_RUN -eq 1 ]; then
+    if [ $dry_run -eq 1 ]; then
         echo "[DRY RUN] Would clear outputs from: $notebook"
         return 0
     fi
@@ -64,22 +64,23 @@ clear_notebook() {
 }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CLEAR=0
-DRY_RUN=0
-NOTEBOOK_PATH=""
+clear=0
+dry_run=0
+notebook_path=""
+notebook_dir="notebooks/"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --notebook-dir)
-            NOTEBOOK_DIR=${2:-"notebooks/"}
+            notebook_dir="${2:-notebooks/}"
             shift 2
             ;;
         --clear)
-            CLEAR=1
+            clear=1
             shift
             ;;
         --dry-run)
-            DRY_RUN=1
+            dry_run=1
             shift
             ;;
         -h|--help)
@@ -90,8 +91,8 @@ while [ $# -gt 0 ]; do
             exit 1
             ;;
         *)
-            if [ -z "$NOTEBOOK_PATH" ]; then
-                NOTEBOOK_PATH="$1"
+            if [ -z "$notebook_path" ]; then
+                notebook_path="$1"
                 shift
             else
                 echo "Error: Multiple notebook paths provided"
@@ -101,47 +102,32 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-DIR="$(cd "$SCRIPT_DIR/../${NOTEBOOK_DIR:-notebooks/}" && pwd)"
+dir="$(cd "$SCRIPT_DIR/../${notebook_dir:-notebooks/}" && pwd)"
 
-if [ -n "$NOTEBOOK_PATH" ]; then
-    if [ ! -f "$NOTEBOOK_PATH" ]; then
-        echo "Error: Notebook file not found: $NOTEBOOK_PATH"
-        exit 1
-    fi
-    if [[ "$NOTEBOOK_PATH" != *.ipynb ]]; then
-        echo "Error: File does not have .ipynb extension: $NOTEBOOK_PATH"
-        exit 1
-    fi
-    if ! validate_notebook "$NOTEBOOK_PATH"; then
-        exit 1
-    fi
-    SELECTED_NOTEBOOK="$NOTEBOOK_PATH"
-    if [ $CLEAR -eq 1 ]; then
-        clear_notebook "$SELECTED_NOTEBOOK" || exit 1
+if [ -n "$notebook_path" ]; then
+    if [ $clear -eq 1 ]; then
+        clear_notebook "$notebook_path" || exit 1
     else
-        echo "Running notebook: $SELECTED_NOTEBOOK"
-        run_notebook "$SELECTED_NOTEBOOK" || exit 1
+        echo "Running notebook: $notebook_path"
+        run_notebook "$notebook_path" || exit 1
     fi
 else
-    HAS_FZF=1
+    has_fzf=1
     if ! command -v fzf &> /dev/null; then
-        HAS_FZF=0
+        has_fzf=0
     fi
 
-    if [ $HAS_FZF -eq 1 ]; then
-        SELECTED_NOTEBOOK=$(find "$DIR" -name "*.ipynb" | fzf --prompt="Select notebook:")
-        if [ ! -f "$SELECTED_NOTEBOOK" ]; then
+    if [ $has_fzf -eq 1 ]; then
+        selected_notebook=$(find "$dir" -name "*.ipynb" | fzf --height 40% --prompt="Select notebook:")
+        if [ ! -f "$selected_notebook" ]; then
             echo "No notebook selected. Exiting."
             exit 1
         fi
-        if ! validate_notebook "$SELECTED_NOTEBOOK"; then
-            exit 1
-        fi
-        if [ $CLEAR -eq 1 ]; then
-            clear_notebook "$SELECTED_NOTEBOOK" || exit 1
+        if [ $clear -eq 1 ]; then
+            clear_notebook "$selected_notebook" || exit 1
         else
-            echo "Running notebook: $SELECTED_NOTEBOOK"
-            run_notebook "$SELECTED_NOTEBOOK" || exit 1
+            echo "Running notebook: $selected_notebook"
+            run_notebook "$selected_notebook" || exit 1
         fi
     else
         echo "Error: fzf not found. Please install fzf or specify a notebook path as a positional argument."
