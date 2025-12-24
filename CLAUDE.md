@@ -139,14 +139,6 @@ The analysis is driven by a TOML configuration file (`config.toml`). The main co
 - `Config.from_cli()` parses command-line arguments and loads TOML file
 - `Config.to_json()` serializes config for output metadata
 
-**`params.py`** - Cosmological parameter dataclass:
-- Single-source-of-truth `CosmologyParams` class for type-safe parameter handling
-- Supports both fractional densities (Omega_X) and physical densities (Omega_X_h2)
-- Factory methods: `from_dict()`, `from_config()`
-- Serialization: `to_dict()`
-- Backend conversion: `to_camb_params()`, `to_class_params()`
-- Fisher matrix support: `perturb()` method for parameter variations
-
 **`io.py`** - I/O utilities:
 - NPY format output with metadata
 - Configuration embedding for reproducibility
