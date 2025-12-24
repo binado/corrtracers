@@ -20,7 +20,6 @@ import numpy as np
 import numpy.typing as npt
 
 from corrtracers.bias import get_bias
-from corrtracers.camb import CAMBQuantities
 from corrtracers.config import Config
 from corrtracers.correlations import (
     AngularPowerSpectrum,
@@ -45,6 +44,7 @@ from corrtracers.observables import (
     Observable,
     PeculiarVelocity,
 )
+from corrtracers.params import CosmologyParams
 from corrtracers.surveys import (
     CMBLensingNoiseData,
     CMBLensingSurvey,
@@ -63,19 +63,7 @@ logger = logging.getLogger(__name__)
 
 
 # --- Parameter Dataclasses ---
-
-
-@dataclass
-class CosmologyParams:
-    """Cosmological parameters for CAMB."""
-
-    h: float
-    Omega_b_h2: float
-    Omega_c_h2: float
-    A_s: float
-    n_s: float
-    Neff: float = 3.046
-    m_nu: float = 0.0
+# Note: CosmologyParams is imported from corrtracers.params
 
 
 @dataclass
@@ -128,7 +116,7 @@ def create_cosmology(
     Parameters
     ----------
     cosmology_params : CosmologyParams
-        Cosmological parameters (h, Omega_b_h2, etc.)
+        Cosmological parameters (h, Omega_b, Omega_c, etc.)
     integration_params : IntegrationParams
         Integration grid parameters
 
@@ -139,24 +127,17 @@ def create_cosmology(
     """
     logger.info("Setting up Cosmology")
 
-    quantities = CAMBQuantities.from_arguments(
+    return CAMBCosmology.from_params(
+        cosmology_params,
         zmin=integration_params.zmin,
         zmax=integration_params.zmax_bbh,
         kmax=integration_params.kmax,
         lmax=integration_params.lmax,
         npoints=integration_params.npoints,
         nsparse=integration_params.nsparse,
-        h=cosmology_params.h,
-        Omega_b_h2=cosmology_params.Omega_b_h2,
-        Omega_c_h2=cosmology_params.Omega_c_h2,
-        A_s=cosmology_params.A_s,
-        n_s=cosmology_params.n_s,
-        Neff=cosmology_params.Neff,
-        m_nu=cosmology_params.m_nu,
         accuracy_boost=integration_params.accuracy_boost,
         matter_power_spectrum="linear",
     )
-    return CAMBCosmology(quantities)
 
 
 def create_survey_observables(
@@ -1025,16 +1006,8 @@ def main():
     """CLI entry point."""
     config = Config.from_cli(description=__doc__)
 
-    # Extract all parameters from config
-    cosmology_params = CosmologyParams(
-        h=config["cosmology.h"],
-        Omega_b_h2=config["cosmology.Omega_b_h2"],
-        Omega_c_h2=config["cosmology.Omega_c_h2"],
-        A_s=config["cosmology.A_s"],
-        n_s=config["cosmology.n_s"],
-        Neff=config.get("cosmology.Neff", 3.046),
-        m_nu=config.get("cosmology.m_nu", 0.0),
-    )
+    # Extract cosmology parameters using the new from_config factory method
+    cosmology_params = CosmologyParams.from_config(config)
 
     methods = config.get("angular_power_spectra.methods", ["fftlog", "limber"])
     if isinstance(methods, str):

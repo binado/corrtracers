@@ -7,7 +7,7 @@ import pandas as pd
 
 
 if TYPE_CHECKING:
-    from corrtracers.cosmology import BaseCosmology
+    from corrtracers.cosmology.base import BaseCosmology
 
 from corrtracers.surveys.base import DATA_DIR
 from corrtracers.surveys.number_counts import NumberCountsSurvey

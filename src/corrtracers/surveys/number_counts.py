@@ -62,7 +62,7 @@ import numpy.typing as npt
 import pandas as pd
 
 if TYPE_CHECKING:
-    from corrtracers.cosmology import BaseCosmology
+    from corrtracers.cosmology.base import BaseCosmology
 
 from corrtracers.constants import SPEED_OF_LIGHT
 from corrtracers.surveys.base import DATA_DIR, STERADIANS_IN_DEGREES_SQUARED, Survey

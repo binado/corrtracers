@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 from numba import njit, prange
 
-from corrtracers.camb import N_POINTS_DEFAULT_CAMB, CAMBQuantities
+from corrtracers.cosmology.camb import N_POINTS_DEFAULT_CAMB, CAMBQuantities
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.surveys import NumberCountsSurvey

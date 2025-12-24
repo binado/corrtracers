@@ -1,0 +1,390 @@
+"""Tests for the CosmologyParams dataclass."""
+
+import pytest
+
+from corrtracers.params import CosmologyParams
+
+
+class TestCosmologyParamsCreation:
+    """Tests for CosmologyParams instantiation."""
+
+    def test_basic_creation(self):
+        """Test basic instantiation with required parameters."""
+        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+        assert params.h == 0.7
+        assert params.Omega_b == 0.05
+        assert params.Omega_c == 0.25
+        assert params.A_s == 2e-9
+        assert params.n_s == 0.96
+
+    def test_default_values(self):
+        """Test that optional parameters have correct defaults."""
+        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+        assert params.N_eff == 3.046
+        assert params.m_nu == 0.0
+        assert params.Omega_k == 0.0
+        assert params.w0 == -1.0
+        assert params.wa == 0.0
+
+    def test_custom_optional_values(self):
+        """Test instantiation with custom optional parameters."""
+        params = CosmologyParams(
+            h=0.7,
+            Omega_b=0.05,
+            Omega_c=0.25,
+            A_s=2e-9,
+            n_s=0.96,
+            N_eff=3.0,
+            m_nu=0.06,
+            Omega_k=0.01,
+            w0=-0.9,
+            wa=0.1,
+        )
+        assert params.N_eff == 3.0
+        assert params.m_nu == 0.06
+        assert params.Omega_k == 0.01
+        assert params.w0 == -0.9
+        assert params.wa == 0.1
+
+
+class TestCosmologyParamsProperties:
+    """Tests for computed properties."""
+
+    @pytest.fixture
+    def params(self):
+        """Standard cosmology parameters fixture."""
+        return CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+
+    def test_H0(self, params):
+        """Test H0 property."""
+        assert params.H0 == 70.0
+
+    def test_Omega_b_h2(self, params):
+        """Test physical baryon density property."""
+        expected = 0.05 * 0.7**2
+        assert pytest.approx(params.Omega_b_h2, rel=1e-10) == expected
+
+    def test_Omega_c_h2(self, params):
+        """Test physical CDM density property."""
+        expected = 0.25 * 0.7**2
+        assert pytest.approx(params.Omega_c_h2, rel=1e-10) == expected
+
+    def test_Omega_m(self, params):
+        """Test total matter density property."""
+        assert pytest.approx(params.Omega_m, rel=1e-10) == 0.30
+
+    def test_Omega_m_h2(self, params):
+        """Test physical total matter density property."""
+        expected = 0.30 * 0.7**2
+        assert pytest.approx(params.Omega_m_h2, rel=1e-10) == expected
+
+
+class TestCosmologyParamsFromDict:
+    """Tests for from_dict factory method."""
+
+    def test_from_dict_with_omega(self):
+        """Test from_dict with fractional densities."""
+        d = {
+            "h": 0.7,
+            "Omega_b": 0.05,
+            "Omega_c": 0.25,
+            "A_s": 2e-9,
+            "n_s": 0.96,
+        }
+        params = CosmologyParams.from_dict(d)
+        assert params.Omega_b == 0.05
+        assert params.Omega_c == 0.25
+
+    def test_from_dict_with_omega_h2(self):
+        """Test from_dict with physical densities."""
+        d = {
+            "h": 0.7,
+            "Omega_b_h2": 0.02352,
+            "Omega_c_h2": 0.11662,
+            "A_s": 2.145e-9,
+            "n_s": 0.96,
+        }
+        params = CosmologyParams.from_dict(d)
+        h = 0.7
+        assert pytest.approx(params.Omega_b, rel=1e-6) == 0.02352 / h**2
+        assert pytest.approx(params.Omega_c, rel=1e-6) == 0.11662 / h**2
+
+    def test_from_dict_with_neff_spelling(self):
+        """Test from_dict handles both N_eff and Neff spellings."""
+        d1 = {
+            "h": 0.7,
+            "Omega_b": 0.05,
+            "Omega_c": 0.25,
+            "A_s": 2e-9,
+            "n_s": 0.96,
+            "N_eff": 3.0,
+        }
+        d2 = {
+            "h": 0.7,
+            "Omega_b": 0.05,
+            "Omega_c": 0.25,
+            "A_s": 2e-9,
+            "n_s": 0.96,
+            "Neff": 3.0,
+        }
+        params1 = CosmologyParams.from_dict(d1)
+        params2 = CosmologyParams.from_dict(d2)
+        assert params1.N_eff == 3.0
+        assert params2.N_eff == 3.0
+
+    def test_from_dict_missing_h(self):
+        """Test that missing h raises error."""
+        d = {"Omega_b": 0.05, "Omega_c": 0.25, "A_s": 2e-9, "n_s": 0.96}
+        with pytest.raises(ValueError, match="Missing required parameter: h"):
+            CosmologyParams.from_dict(d)
+
+    def test_from_dict_missing_omega_b(self):
+        """Test that missing baryon density raises error."""
+        d = {"h": 0.7, "Omega_c": 0.25, "A_s": 2e-9, "n_s": 0.96}
+        with pytest.raises(ValueError, match="Omega_b or Omega_b_h2"):
+            CosmologyParams.from_dict(d)
+
+    def test_from_dict_missing_omega_c(self):
+        """Test that missing CDM density raises error."""
+        d = {"h": 0.7, "Omega_b": 0.05, "A_s": 2e-9, "n_s": 0.96}
+        with pytest.raises(ValueError, match="Omega_c or Omega_c_h2"):
+            CosmologyParams.from_dict(d)
+
+    def test_from_dict_missing_As(self):
+        """Test that missing A_s raises error."""
+        d = {"h": 0.7, "Omega_b": 0.05, "Omega_c": 0.25, "n_s": 0.96}
+        with pytest.raises(ValueError, match="Missing required parameter: A_s"):
+            CosmologyParams.from_dict(d)
+
+    def test_from_dict_missing_ns(self):
+        """Test that missing n_s raises error."""
+        d = {"h": 0.7, "Omega_b": 0.05, "Omega_c": 0.25, "A_s": 2e-9}
+        with pytest.raises(ValueError, match="Missing required parameter: n_s"):
+            CosmologyParams.from_dict(d)
+
+    def test_from_dict_with_optional_params(self):
+        """Test from_dict with optional parameters."""
+        d = {
+            "h": 0.7,
+            "Omega_b": 0.05,
+            "Omega_c": 0.25,
+            "A_s": 2e-9,
+            "n_s": 0.96,
+            "m_nu": 0.06,
+            "Omega_k": 0.01,
+            "w0": -0.9,
+            "wa": 0.1,
+        }
+        params = CosmologyParams.from_dict(d)
+        assert params.m_nu == 0.06
+        assert params.Omega_k == 0.01
+        assert params.w0 == -0.9
+        assert params.wa == 0.1
+
+
+class TestCosmologyParamsSerialization:
+    """Tests for serialization methods."""
+
+    @pytest.fixture
+    def params(self):
+        """Standard cosmology parameters fixture."""
+        return CosmologyParams(
+            h=0.7,
+            Omega_b=0.05,
+            Omega_c=0.25,
+            A_s=2e-9,
+            n_s=0.96,
+            w0=-0.9,
+            wa=0.1,
+        )
+
+    def test_to_dict(self, params):
+        """Test to_dict returns all primary parameters."""
+        d = params.to_dict()
+        assert d["h"] == 0.7
+        assert d["Omega_b"] == 0.05
+        assert d["Omega_c"] == 0.25
+        assert d["A_s"] == 2e-9
+        assert d["n_s"] == 0.96
+        assert d["w0"] == -0.9
+        assert d["wa"] == 0.1
+
+    def test_to_dict_roundtrip(self, params):
+        """Test to_dict followed by from_dict preserves values."""
+        d = params.to_dict()
+        params2 = CosmologyParams.from_dict(d)
+        assert params.h == params2.h
+        assert params.Omega_b == params2.Omega_b
+        assert params.Omega_c == params2.Omega_c
+        assert params.A_s == params2.A_s
+        assert params.n_s == params2.n_s
+        assert params.N_eff == params2.N_eff
+        assert params.m_nu == params2.m_nu
+        assert params.Omega_k == params2.Omega_k
+        assert params.w0 == params2.w0
+        assert params.wa == params2.wa
+
+
+class TestCosmologyParamsCAMBConversion:
+    """Tests for CAMB parameter conversion."""
+
+    @pytest.fixture
+    def params(self):
+        """Standard cosmology parameters fixture."""
+        return CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+
+    def test_to_camb_params_basic(self, params):
+        """Test basic CAMB parameter conversion."""
+        camb = params.to_camb_params()
+        assert camb["H0"] == 70.0
+        assert pytest.approx(camb["ombh2"], rel=1e-10) == params.Omega_b_h2
+        assert pytest.approx(camb["omch2"], rel=1e-10) == params.Omega_c_h2
+        assert camb["ns"] == 0.96
+        assert camb["As"] == 2e-9
+        assert camb["nnu"] == 3.046
+        assert camb["mnu"] == 0.0
+        assert camb["omk"] == 0.0
+
+    def test_to_camb_params_dark_energy(self):
+        """Test CAMB conversion includes dark energy for non-standard values."""
+        params = CosmologyParams(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96, w0=-0.9, wa=0.1
+        )
+        camb = params.to_camb_params()
+        assert "w" in camb
+        assert camb["w"] == -0.9
+        assert camb["wa"] == 0.1
+
+    def test_to_camb_params_no_dark_energy_for_standard(self):
+        """Test CAMB conversion excludes dark energy for standard values."""
+        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+        camb = params.to_camb_params()
+        assert "w" not in camb
+
+
+class TestCosmologyParamsCLASSConversion:
+    """Tests for CLASS parameter conversion."""
+
+    @pytest.fixture
+    def params(self):
+        """Standard cosmology parameters fixture."""
+        return CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+
+    def test_to_class_params_basic(self, params):
+        """Test basic CLASS parameter conversion."""
+        class_p = params.to_class_params()
+        assert class_p["h"] == 0.7
+        assert pytest.approx(class_p["omega_b"], rel=1e-10) == params.Omega_b_h2
+        assert pytest.approx(class_p["omega_cdm"], rel=1e-10) == params.Omega_c_h2
+        assert class_p["n_s"] == 0.96
+        assert class_p["A_s"] == 2e-9
+        assert class_p["N_eff"] == 3.046
+        assert class_p["Omega_k"] == 0.0
+
+    def test_to_class_params_neutrino(self):
+        """Test CLASS conversion includes neutrino mass when non-zero."""
+        params = CosmologyParams(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96, m_nu=0.06
+        )
+        class_p = params.to_class_params()
+        assert "m_ncdm" in class_p
+        assert class_p["m_ncdm"] == 0.06
+
+    def test_to_class_params_no_neutrino_for_zero(self):
+        """Test CLASS conversion excludes neutrino mass when zero."""
+        params = CosmologyParams(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96, m_nu=0.0
+        )
+        class_p = params.to_class_params()
+        assert "m_ncdm" not in class_p
+
+    def test_to_class_params_dark_energy(self):
+        """Test CLASS conversion includes dark energy for non-standard values."""
+        params = CosmologyParams(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96, w0=-0.9, wa=0.1
+        )
+        class_p = params.to_class_params()
+        assert "w0_fld" in class_p
+        assert class_p["w0_fld"] == -0.9
+        assert class_p["wa_fld"] == 0.1
+        assert class_p["Omega_Lambda"] == 0
+
+
+class TestCosmologyParamsPerturbation:
+    """Tests for parameter perturbation (Fisher matrix support)."""
+
+    @pytest.fixture
+    def params(self):
+        """Standard cosmology parameters fixture."""
+        return CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+
+    def test_perturb_absolute(self, params):
+        """Test absolute perturbation."""
+        perturbed = params.perturb("h", 0.01, relative=False)
+        assert perturbed.h == 0.71
+        # Original should be unchanged
+        assert params.h == 0.7
+
+    def test_perturb_relative(self, params):
+        """Test relative perturbation."""
+        perturbed = params.perturb("h", 0.01, relative=True)
+        assert pytest.approx(perturbed.h, rel=1e-10) == 0.7 * 1.01
+
+    def test_perturb_negative(self, params):
+        """Test negative perturbation."""
+        perturbed = params.perturb("h", -0.01, relative=False)
+        assert perturbed.h == 0.69
+
+    def test_perturb_various_params(self, params):
+        """Test perturbation of various parameters."""
+        p1 = params.perturb("Omega_b", 0.001)
+        assert pytest.approx(p1.Omega_b, rel=1e-10) == 0.051
+
+        p2 = params.perturb("Omega_c", 0.01)
+        assert pytest.approx(p2.Omega_c, rel=1e-10) == 0.26
+
+        p3 = params.perturb("A_s", 1e-10)
+        assert pytest.approx(p3.A_s, rel=1e-10) == 2.1e-9
+
+        p4 = params.perturb("n_s", 0.01)
+        assert pytest.approx(p4.n_s, rel=1e-10) == 0.97
+
+    def test_perturb_invalid_param(self, params):
+        """Test perturbation of invalid parameter raises error."""
+        with pytest.raises(ValueError, match="Unknown parameter"):
+            params.perturb("invalid_param", 0.01)
+
+    def test_perturb_immutable(self, params):
+        """Test that perturbation doesn't modify original."""
+        original_h = params.h
+        _ = params.perturb("h", 0.01)
+        assert params.h == original_h
+
+
+class TestCosmologyParamsParameterNames:
+    """Tests for parameter_names method."""
+
+    def test_parameter_names(self):
+        """Test parameter_names returns expected list."""
+        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+        names = params.parameter_names()
+        # Check all expected parameters are present
+        expected = [
+            "h",
+            "Omega_b",
+            "Omega_c",
+            "A_s",
+            "n_s",
+            "N_eff",
+            "m_nu",
+            "Omega_k",
+            "w0",
+            "wa",
+        ]
+        assert set(names) == set(expected)
+
+    def test_parameter_names_length(self):
+        """Test parameter_names returns correct number of parameters."""
+        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+        names = params.parameter_names()
+        assert len(names) == 10

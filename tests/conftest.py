@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from corrtracers.camb import CAMBQuantities
 from corrtracers.cosmology import CAMBCosmology
+from corrtracers.params import CosmologyParams
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
 
 
@@ -52,26 +52,38 @@ def z(zmin: float, zmax: float, npoints: int):
 
 
 @pytest.fixture(scope="session")
-def cosmology(ells: np.ndarray, z: np.ndarray, k: np.ndarray):
+def cosmology_params() -> CosmologyParams:
+    """Default cosmology parameters for testing."""
+    return CosmologyParams(
+        h=0.7,
+        Omega_b=0.05,
+        Omega_c=0.25,
+        A_s=2e-9,
+        n_s=0.96,
+    )
+
+
+@pytest.fixture(scope="session")
+def cosmology(
+    cosmology_params: CosmologyParams,
+    ells: np.ndarray,
+    z: np.ndarray,
+    k: np.ndarray,
+):
+    """CAMB cosmology instance for testing, using CosmologyParams."""
     zmin, zmax = z[0], z[-1]
     npoints = z.shape[0]
     lmax = ells[-1]
     kmax = k[-1]
 
-    quantities = CAMBQuantities.from_arguments(
+    return CAMBCosmology.from_params(
+        cosmology_params,
         zmin=zmin,
         zmax=zmax,
         kmax=kmax,
         lmax=lmax,
         npoints=npoints,
-        h=0.7,
-        Omega_c=0.25,
-        Omega_b=0.05,
-        n_s=0.96,
-        A_s=2e-9,
-        Neff=3.046,
     )
-    return CAMBCosmology(quantities)
 
 
 @pytest.fixture(scope="session")
