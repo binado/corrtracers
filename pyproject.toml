@@ -48,6 +48,8 @@ nbconvert = ">=7.16.6,<8"
 
 [tool.pixi.feature.dev.tasks]
 test = "pytest"
+format = "ruff format"
+lint = "ruff check"
 run-notebook = "bash scripts/run-notebook.sh"
 clear-notebook = "bash scripts/run-notebook.sh --clear"
 
