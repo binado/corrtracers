@@ -10,13 +10,13 @@ import scipy.interpolate
 from camb.sources import SplinedSourceWindow
 
 from corrtracers.config import Config
+from corrtracers.constants import SPEED_OF_LIGHT
 from corrtracers.cosmology.base import BaseCosmology, TransferFunction
 from corrtracers.utils import create_array, get_either, get_required
 
 if TYPE_CHECKING:
     from corrtracers.params import CosmologyParams
 
-SPEED_OF_LIGHT = 299792458.0 / 1_000  # km /s
 N_POINTS_DEFAULT_CAMB = 256
 
 
