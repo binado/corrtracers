@@ -5,8 +5,8 @@ from typing import Callable
 
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
-from scipy.interpolate import make_smoothing_spline
+
+from scipy.interpolate import make_smoothing_spline, BSpline
 
 from corrtracers.surveys.base import Survey, DATA_DIR
 
@@ -15,23 +15,23 @@ TWO_THIRDS = 0.67 * 4 * np.pi
 
 
 def _get_cmb_s4_ideal_noise(filepath: Path) -> tuple[npt.NDArray, npt.NDArray]:
-    data = pd.read_csv(filepath, sep=r"\s+", comment="#", header=None)
-    return data.iloc[:, 0].to_numpy(), data.iloc[:, -1].to_numpy()
+    data = np.loadtxt(filepath, comments="#")
+    return data[:, 0], data[:, -1]
 
 
 def _get_cmb_s4_realistic_noise(filepath: Path) -> tuple[npt.NDArray, npt.NDArray]:
-    data = pd.read_csv(filepath, sep=r"\s+", comment="#", header=None)
-    return data.iloc[:, 0].to_numpy(), data.iloc[:, -1].to_numpy()
+    data = np.loadtxt(filepath, comments="#")
+    return data[:, 0], data[:, -1]
 
 
 def _get_planck_noise(filepath: Path) -> tuple[npt.NDArray, npt.NDArray]:
-    data = pd.read_csv(filepath, sep=r"\s+", header=None)
-    return data.iloc[:, 0].to_numpy(), data.iloc[:, 1].to_numpy()
+    data = np.loadtxt(filepath)
+    return data[:, 0], data[:, 1]
 
 
 def _get_so_noise(filepath: Path) -> tuple[npt.NDArray, npt.NDArray]:
-    data = pd.read_csv(filepath, sep=r"\s+", header=None)
-    return data.iloc[:, 0].to_numpy(), data.iloc[:, 7].to_numpy()
+    data = np.loadtxt(filepath)
+    return data[:, 0], data[:, 7]
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ class CMBLensingSurvey(Survey):
         super().__init__(name=name, sky_area=sky_area)
         self._ells = np.atleast_1d(ells)
         self._noise = np.atleast_1d(noise)
-        self._spline = make_smoothing_spline(self._ells, self._noise)
+        self._spline: BSpline = make_smoothing_spline(self._ells, self._noise)
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         return self._spline(ells)

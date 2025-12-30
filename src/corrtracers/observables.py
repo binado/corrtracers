@@ -6,7 +6,7 @@ from typing import Dict, Generic, List, Optional, TypeVar
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.camb import SPEED_OF_LIGHT
+from corrtracers.constants import SPEED_OF_LIGHT
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.kernel import (
     CMBLensingKernel,

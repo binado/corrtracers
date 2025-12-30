@@ -1,0 +1,353 @@
+"""
+Cosmological parameter dataclasses for type-safe parameter handling.
+
+This module provides a single-source-of-truth for cosmological parameters,
+with methods for serialization and backend-specific conversion.
+"""
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from corrtracers.config import Config
+
+
+def unbounded_tuple() -> tuple[float, float]:
+    """Return a tuple representing unbounded parameter limits."""
+    return (-np.inf, np.inf)
+
+
+@dataclass
+class Parameter:
+    name: str
+    value: float
+    latex_label: str
+    bounds: tuple[float, float] = field(default_factory=unbounded_tuple)
+    is_active: bool = field(default=False)
+
+    def shift(self, delta: float = 1e-3, relative: bool = False) -> "Parameter":
+        """
+        Return a new Parameter with the value shifted.
+
+        Parameters
+        ----------
+        delta : float
+            Amount to shift the parameter.
+        relative : bool, optional
+            If True, delta is interpreted as a fractional change
+            (value *= 1 + delta). If False, delta is added directly
+            (value += delta). Default is False.
+
+        Returns
+        -------
+        Parameter
+            New Parameter instance with shifted value.
+        """
+        if relative:
+            new_value = self.value * (1 + delta)
+        else:
+            new_value = self.value + delta
+        new_value = np.clip(new_value, self.bounds[0], self.bounds[1]).item()
+        return Parameter(
+            name=self.name,
+            value=new_value,
+            latex_label=self.latex_label,
+            bounds=self.bounds,
+            is_active=self.is_active,
+        )
+
+    def to_dict(self) -> dict[str, str | float | tuple[float, float] | bool]:
+        """
+        Convert Parameter to dictionary representation.
+
+        Returns
+        -------
+        dict
+            Dictionary with parameter attributes.
+        """
+        return {
+            "name": self.name,
+            "value": self.value,
+            "latex_label": self.latex_label,
+            "bounds": self.bounds,
+            "is_active": self.is_active,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Parameter":
+        """
+        Create Parameter from a dictionary.
+
+        Parameters
+        ----------
+        d : dict
+            Dictionary with parameter attributes.
+
+        Returns
+        -------
+        Parameter
+            New Parameter instance.
+        """
+        return cls(
+            name=d["name"],
+            value=d["value"],
+            latex_label=d["latex_label"],
+            bounds=d.get("bounds", unbounded_tuple()),
+            is_active=d.get("is_active", False),
+        )
+
+
+@dataclass
+class CosmologyParams:
+    h: Parameter
+    Omega_b: Parameter
+    Omega_c: Parameter
+    A_s: Parameter
+    n_s: Parameter
+    N_eff: Parameter
+    m_nu: Parameter
+    Omega_k: Parameter
+    w0: Parameter
+    wa: Parameter
+
+    @property
+    def H0(self) -> float:
+        return 100.0 * self.h.value
+
+    @property
+    def Omega_b_h2(self) -> float:
+        return self.Omega_b.value * self.h.value**2
+
+    @property
+    def Omega_c_h2(self) -> float:
+        return self.Omega_c.value * self.h.value**2
+
+    @property
+    def Omega_m(self) -> float:
+        return self.Omega_b.value + self.Omega_c.value
+
+    @property
+    def Omega_m_h2(self) -> float:
+        return self.Omega_m * self.h.value**2
+
+    @classmethod
+    def from_values(
+        cls,
+        h: float,
+        Omega_b: float,
+        Omega_c: float,
+        A_s: float,
+        n_s: float,
+        N_eff: float = 3.046,
+        m_nu: float = 0.0,
+        Omega_k: float = 0.0,
+        w0: float = -1.0,
+        wa: float = 0.0,
+    ) -> "CosmologyParams":
+        return cls(
+            h=Parameter(name="h", value=h, latex_label=r"$h$", bounds=(0.4, 1.0)),
+            Omega_b=Parameter(
+                name="Omega_b",
+                value=Omega_b,
+                latex_label=r"$\Omega_b$",
+                bounds=(0.0, 1.0),
+            ),
+            Omega_c=Parameter(
+                name="Omega_c",
+                value=Omega_c,
+                latex_label=r"$\Omega_c$",
+                bounds=(0.0, 1.0),
+            ),
+            A_s=Parameter(
+                name="A_s",
+                value=A_s,
+                latex_label=r"$A_s$",
+                bounds=(1e-10, 1e-8),
+            ),
+            n_s=Parameter(
+                name="n_s", value=n_s, latex_label=r"$n_s$", bounds=(0.8, 1.2)
+            ),
+            N_eff=Parameter(name="N_eff", value=N_eff, latex_label=r"$N_\mathrm{eff}$"),
+            m_nu=Parameter(
+                name="m_nu",
+                value=m_nu,
+                latex_label=r"$\sum m_\nu$",
+                bounds=(0.0, np.inf),
+            ),
+            Omega_k=Parameter(name="Omega_k", value=Omega_k, latex_label=r"$\Omega_k$"),
+            w0=Parameter(name="w0", value=w0, latex_label=r"$w_0$"),
+            wa=Parameter(name="wa", value=wa, latex_label=r"$w_a$"),
+        )
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "CosmologyParams":
+        if "h" not in d:
+            raise ValueError("Missing required parameter: h")
+
+        h = d["h"]
+
+        if "Omega_b" in d:
+            Omega_b = d["Omega_b"]
+        elif "Omega_b_h2" in d:
+            Omega_b = d["Omega_b_h2"] / h**2
+        else:
+            raise ValueError("Must provide either Omega_b or Omega_b_h2")
+
+        if "Omega_c" in d:
+            Omega_c = d["Omega_c"]
+        elif "Omega_c_h2" in d:
+            Omega_c = d["Omega_c_h2"] / h**2
+        else:
+            raise ValueError("Must provide either Omega_c or Omega_c_h2")
+
+        if "A_s" not in d:
+            raise ValueError("Missing required parameter: A_s")
+        if "n_s" not in d:
+            raise ValueError("Missing required parameter: n_s")
+
+        # Handle both N_eff and Neff spellings with explicit type handling
+        n_eff_raw = d.get("N_eff")
+        if n_eff_raw is None:
+            n_eff_raw = d.get("Neff", 3.046)
+
+        return cls.from_values(
+            h=h,
+            Omega_b=Omega_b,
+            Omega_c=Omega_c,
+            A_s=d["A_s"],
+            n_s=d["n_s"],
+            N_eff=float(n_eff_raw),
+            m_nu=d.get("m_nu", 0.0),
+            Omega_k=d.get("Omega_k", 0.0),
+            w0=d.get("w0", -1.0),
+            wa=d.get("wa", 0.0),
+        )
+
+    @classmethod
+    def from_config(cls, config: "Config") -> "CosmologyParams":
+        cosmology_dict = config.get("cosmology", {})
+        params = {
+            k: v for k, v in cosmology_dict.items() if isinstance(v, (int, float))
+        }
+        return cls.from_dict(params)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "h": self.h.value,
+            "Omega_b": self.Omega_b.value,
+            "Omega_c": self.Omega_c.value,
+            "A_s": self.A_s.value,
+            "n_s": self.n_s.value,
+            "N_eff": self.N_eff.value,
+            "m_nu": self.m_nu.value,
+            "Omega_k": self.Omega_k.value,
+            "w0": self.w0.value,
+            "wa": self.wa.value,
+        }
+
+    def to_camb_params(self) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "H0": self.H0,
+            "ombh2": self.Omega_b_h2,
+            "omch2": self.Omega_c_h2,
+            "omk": self.Omega_k.value,
+            "ns": self.n_s.value,
+            "As": self.A_s.value,
+            "nnu": self.N_eff.value,
+            "mnu": self.m_nu.value,
+        }
+        if self.w0.value != -1.0 or self.wa.value != 0.0:
+            params["w"] = self.w0.value
+            params["wa"] = self.wa.value
+        return params
+
+    def to_class_params(self) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "h": self.h.value,
+            "omega_b": self.Omega_b_h2,
+            "omega_cdm": self.Omega_c_h2,
+            "Omega_k": self.Omega_k.value,
+            "n_s": self.n_s.value,
+            "A_s": self.A_s.value,
+            "N_eff": self.N_eff.value,
+        }
+        if self.m_nu.value > 0:
+            params["m_ncdm"] = self.m_nu.value
+        if self.w0.value != -1.0 or self.wa.value != 0.0:
+            params["Omega_Lambda"] = 0
+            params["w0_fld"] = self.w0.value
+            params["wa_fld"] = self.wa.value
+        return params
+
+
+@dataclass
+class ParameterList:
+    cosmology_params: CosmologyParams
+    tracer_params: list[Parameter] = field(default_factory=list)
+
+    def active_params(self) -> list[Parameter]:
+        active = [
+            getattr(self.cosmology_params, name)
+            for name in [
+                "h",
+                "Omega_b",
+                "Omega_c",
+                "A_s",
+                "n_s",
+                "N_eff",
+                "m_nu",
+                "Omega_k",
+                "w0",
+                "wa",
+            ]
+            if getattr(self.cosmology_params, name).is_active
+        ]
+        active.extend([p for p in self.tracer_params if p.is_active])
+        return active
+
+    def all_params(self) -> list[Parameter]:
+        params = [
+            getattr(self.cosmology_params, name)
+            for name in [
+                "h",
+                "Omega_b",
+                "Omega_c",
+                "A_s",
+                "n_s",
+                "N_eff",
+                "m_nu",
+                "Omega_k",
+                "w0",
+                "wa",
+            ]
+        ]
+        params.extend(self.tracer_params)
+        return params
+
+    def get_parameter(self, name: str) -> Parameter:
+        cosmo_names = [
+            "h",
+            "Omega_b",
+            "Omega_c",
+            "A_s",
+            "n_s",
+            "N_eff",
+            "m_nu",
+            "Omega_k",
+            "w0",
+            "wa",
+        ]
+        if name in cosmo_names:
+            return getattr(self.cosmology_params, name)
+        for param in self.tracer_params:
+            if param.name == name:
+                return param
+        raise ValueError(f"Unknown parameter: {name}")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cosmology": self.cosmology_params.to_dict(),
+            "tracers": [p.to_dict() for p in self.tracer_params],
+        }

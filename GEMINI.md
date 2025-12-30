@@ -48,9 +48,11 @@ src/corrtracers/
 ├── __init__.py              # Package initialization
 ├── tracers.py               # Core tracer classes (PeculiarVelocity, GalaxyClustering, BBH, CMBLensing)
 ├── observables.py           # Observable classes for modular computations (GalaxyClustering, CMBLensing, etc.)
-├── cosmology.py             # Cosmology backend abstraction (CAMB/CLASS)
-├── classy.py                # CLASS cosmology backend implementation
-├── camb.py                  # CAMB-specific utilities
+├── cosmology/               # Cosmology backend abstraction (CAMB/CLASS)
+│   ├── __init__.py          # Re-exports all cosmology classes
+│   ├── base.py              # BaseCosmology ABC and TransferFunction enum
+│   ├── camb.py              # CAMB backend (CAMBQuantities, CAMBCosmology)
+│   └── classy.py            # CLASS backend (CLASSQuantities, CLASSCosmology)
 ├── constants.py             # Physical constants
 ├── correlations.py          # Angular power spectrum computation utilities
 ├── covariance.py            # Covariance computation functions (auto and cross)
@@ -59,6 +61,7 @@ src/corrtracers/
 ├── kernel.py                # Kernel computation utilities
 ├── bias.py                  # Bias model implementations
 ├── io.py                    # Input/output utilities
+├── params.py                # Cosmological parameter dataclass (single source of truth)
 ├── utils.py                 # General utility functions
 ├── surveys/
 │   ├── __init__.py          # Survey package initialization
@@ -127,6 +130,15 @@ The package uses an object-oriented tracer system with base `Tracer` class and s
 ### Integration Methods
 - **Limber Approximation**: Fast, accurate for high-ℓ, implemented in `correlations.py`
 - **FFTLog Integration**: Exact non-Limber using fast Hankel transforms, implemented in `fftlog.py`
+
+### Cosmological Parameters
+- **`CosmologyParams`** (`params.py`): Single-source-of-truth dataclass for cosmological parameters
+- Supports both fractional densities (Omega_X) and physical densities (Omega_X_h2)
+- Factory methods: `from_dict()`, `from_config()` for easy creation from various sources
+- Serialization: `to_dict()` for saving/serializing
+- Backend conversion: `to_camb_params()`, `to_class_params()` for backend-specific formats
+- Fisher matrix support: `perturb()` method for parameter variations
+- Usage: `CAMBCosmology.from_params(cosmology_params, ...)` or `CLASSCosmology.from_params(cosmology_params, ...)`
 
 ## Development Commands
 

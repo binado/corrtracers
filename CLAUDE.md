@@ -87,12 +87,20 @@ The analysis is driven by a TOML configuration file (`config.toml`). The main co
 - Modern API for flexible observable definitions and combinations
 - Enables modular computations independent of survey/backend choice
 
-**`cosmology.py`** - Unified cosmology backend abstraction:
-- **`BaseCosmology`** ABC: Common interface for all backends with methods like `comoving_radial_distance()`, `luminosity_distance()`, `hubble_parameter()`
-- **`CCLCosmology`**: Wraps `pyccl.Cosmology` from CCL
-- **`CAMBCosmology`**: Wraps CAMB results with full feature support
-- **`CLASSCosmology`**: Wraps CLASS via `classy.py`
-- Parses ΛCDM parameters (h, Ω_c h², Ω_b h², A_s, n_s, N_eff, m_nu, w0, wa)
+**`cosmology/`** - Unified cosmology backend abstraction (package):
+- **`base.py`**: **`BaseCosmology`** ABC with common interface (`comoving_radial_distance()`, `luminosity_distance()`, `hubble_parameter()`), **`TransferFunction`** enum
+- **`camb.py`**: **`CAMBCosmology`** wraps CAMB results, **`CAMBQuantities`** for CAMB-specific computations
+- **`classy.py`**: **`CLASSCosmology`** wraps CLASS results, **`CLASSQuantities`** for CLASS-specific computations
+- All backends have `params` property returning `CosmologyParams` dataclass (single source of truth)
+- Factory methods: `from_params()` accepts `CosmologyParams` for backend-independent setup
+
+**`params.py`** - Cosmological parameter dataclass:
+- Single-source-of-truth `CosmologyParams` class for type-safe parameter handling
+- Supports both fractional densities (Omega_X) and physical densities (Omega_X_h2)
+- Factory methods: `from_dict()`, `from_config()`
+- Serialization: `to_dict()`
+- Backend conversion: `to_camb_params()`, `to_class_params()`
+- Fisher matrix support: `perturb()` method for parameter variations
 
 **`surveys/`** - Modular survey package:
 - **`base.py`**: Abstract `Survey` base class

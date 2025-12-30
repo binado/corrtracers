@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 from numba import njit, prange
 
-from corrtracers.camb import N_POINTS_DEFAULT_CAMB, CAMBQuantities
+from corrtracers.cosmology.camb import N_POINTS_DEFAULT_CAMB
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.surveys import NumberCountsSurvey
@@ -764,7 +764,7 @@ class CMBLensingKernel(Kernel):
             Number of points to use for the redshift grid. Default is 1024.
         """
         # Get redshift of last scattering
-        self.z_star = cosmology.quantities.z_star
+        self.z_star = cosmology.z_star
         self.chi_star = cosmology.comoving_radial_distance(self.z_star)
 
         # Resample redshift arrays to geometric grid up to z_star
@@ -774,11 +774,12 @@ class CMBLensingKernel(Kernel):
             npoints = z.shape[0]
 
         z_cmb = np.geomspace(zmin, self.z_star, npoints)
-        params = cosmology.quantities.params.copy()
+        params = cosmology.camb_params.copy()
         z_resampled_cmb = np.geomspace(zmin, self.z_star, N_POINTS_DEFAULT_CAMB)
         params.Transfer.PK_redshifts = z_resampled_cmb[::-1]
-        cosmology_cmb_quantities = CAMBQuantities(params, z_cmb)
-        cosmology_cmb = CAMBCosmology(cosmology_cmb_quantities)
+
+        # Use new factory method
+        cosmology_cmb = CAMBCosmology.from_camb_params(params, z_cmb)
 
         super().__init__(cosmology_cmb, z_cmb)
 
