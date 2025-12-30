@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from corrtracers.cosmology import CAMBCosmology
-    from corrtracers.surveys import CMBLensingSurvey
+    from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
 
 
 def test_cmb_lensing_spectra_agreement(
@@ -29,7 +29,7 @@ def test_cmb_lensing_spectra_agreement(
     ells: "NDArray",
     z: "NDArray",
     k: "NDArray",
-):
+) -> None:
     # Setup CMB Lensing
     kernel = CMBLensingKernel(cosmology, z)
     cmb_lensing_obs = CMBLensing(cosmology, cmb_survey, kernels=[kernel])
@@ -73,7 +73,12 @@ def test_cmb_lensing_spectra_agreement(
     )
 
 
-def test_png_galaxy_clustering(cosmology, survey, ells: np.ndarray, k: np.ndarray):
+def test_png_galaxy_clustering(
+    cosmology: "CAMBCosmology",
+    survey: "NumberCountsSurvey",
+    ells: np.ndarray,
+    k: np.ndarray,
+) -> None:
     """
     Test that galaxy clustering with f_NL != 0 produces a non-zero power spectrum
     and that the PNG kernel is correctly added.

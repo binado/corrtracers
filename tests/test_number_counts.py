@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 class TestZ3Approximation:
     """Tests for z³ approximation method."""
 
-    def test_basic_calculation(self):
+    def test_basic_calculation(self) -> None:
         """Test basic z³ approximation calculation."""
         z = np.linspace(0.01, 0.15, 100)
         nbar = np.ones_like(z) * 1e-3
@@ -31,7 +31,7 @@ class TestZ3Approximation:
         assert np.all(counts > 0)
         assert np.all(np.isfinite(counts))
 
-    def test_shape_validation(self):
+    def test_shape_validation(self) -> None:
         """Test that shape mismatch raises ValueError."""
         z = np.linspace(0.01, 0.15, 100)
         nbar = np.ones(50) * 1e-3  # Wrong shape
@@ -40,7 +40,7 @@ class TestZ3Approximation:
         with pytest.raises(ValueError, match="Shape mismatch"):
             compute_number_counts_z3_approximation(z, nbar, sky_area)
 
-    def test_uniform_grid_assumption(self):
+    def test_uniform_grid_assumption(self) -> None:
         """Test that function works with uniform grid."""
         z = np.linspace(0.01, 0.15, 100)  # Uniform grid
         nbar = np.ones_like(z) * 1e-3
@@ -51,7 +51,7 @@ class TestZ3Approximation:
         # Should complete without errors
         assert counts.shape == z.shape
 
-    def test_volume_scaling(self):
+    def test_volume_scaling(self) -> None:
         """Test that counts scale correctly with sky area."""
         z = np.linspace(0.01, 0.15, 100)
         nbar = np.ones_like(z) * 1e-3
@@ -66,7 +66,7 @@ class TestZ3Approximation:
 class TestProperComovingVolume:
     """Tests for proper comoving volume method."""
 
-    def test_basic_calculation(self, cosmology):
+    def test_basic_calculation(self, cosmology: "BaseCosmology") -> None:
         """Test basic proper comoving volume calculation."""
         z = np.linspace(0.01, 0.15, 100)
         nbar = np.ones_like(z) * 1e-3
@@ -78,7 +78,7 @@ class TestProperComovingVolume:
         assert np.all(counts > 0)
         assert np.all(np.isfinite(counts))
 
-    def test_shape_validation(self, cosmology):
+    def test_shape_validation(self, cosmology: "BaseCosmology") -> None:
         """Test that shape mismatch raises ValueError."""
         z = np.linspace(0.01, 0.15, 100)
         nbar = np.ones(50) * 1e-3  # Wrong shape
@@ -91,7 +91,7 @@ class TestProperComovingVolume:
 class TestZ3VsProperComparison:
     """Tests comparing z³ approximation against proper method."""
 
-    def test_low_z_constant_ratio(self, cosmology):
+    def test_low_z_constant_ratio(self, cosmology: "BaseCosmology") -> None:
         """Test that z³ approximation has constant ratio to proper method at low-z."""
         z = np.linspace(0.01, 0.15, 100)
         nbar = np.ones_like(z) * 1e-3
@@ -108,7 +108,7 @@ class TestZ3VsProperComparison:
         rel_std = np.std(ratio) / np.mean(ratio)
         assert rel_std < 0.05, f"Relative std deviation: {rel_std:.3%}"
 
-    def test_high_z_increasing_error(self, cosmology):
+    def test_high_z_increasing_error(self, cosmology: "BaseCosmology") -> None:
         """Test that z³ approximation error increases with redshift."""
         z_low = np.linspace(0.01, 0.15, 50)
         z_high = np.linspace(0.3, 0.8, 50)
@@ -135,7 +135,7 @@ class TestZ3VsProperComparison:
         # High-z should have more variation
         assert rel_std_high > rel_std_low
 
-    def test_ratio_matches_expected_scaling(self, cosmology):
+    def test_ratio_matches_expected_scaling(self, cosmology: "BaseCosmology") -> None:
         """Test that ratio matches expected (c/H0)³ scaling factor."""
         z = np.linspace(0.01, 0.15, 100)
         nbar = np.ones_like(z) * 1e-3
@@ -159,7 +159,7 @@ class TestZ3VsProperComparison:
 class TestComputeNumberCounts:
     """Tests for the convenience wrapper function."""
 
-    def test_auto_selection_low_z(self):
+    def test_auto_selection_low_z(self) -> None:
         """Test that auto mode selects z³ for low-z."""
         z_low = np.linspace(0.01, 0.15, 50)
         nbar = np.ones_like(z_low) * 1e-3
@@ -171,7 +171,7 @@ class TestComputeNumberCounts:
 
         np.testing.assert_allclose(counts_auto, counts_z3, rtol=1e-10)
 
-    def test_auto_selection_high_z_requires_cosmology(self):
+    def test_auto_selection_high_z_requires_cosmology(self) -> None:
         """Test that auto mode requires cosmology for high-z."""
         z_high = np.linspace(0.3, 0.8, 50)
         nbar = np.ones_like(z_high) * 1e-3
@@ -181,7 +181,9 @@ class TestComputeNumberCounts:
         with pytest.raises(ValueError, match="Cosmology required"):
             compute_number_counts(z_high, nbar, sky_area, method="auto")
 
-    def test_auto_selection_high_z_with_cosmology(self, cosmology):
+    def test_auto_selection_high_z_with_cosmology(
+        self, cosmology: "BaseCosmology"
+    ) -> None:
         """Test that auto mode uses proper method for high-z with cosmology."""
         z_high = np.linspace(0.3, 0.8, 50)
         nbar = np.ones_like(z_high) * 1e-3
@@ -195,7 +197,7 @@ class TestComputeNumberCounts:
 
         np.testing.assert_allclose(counts_auto, counts_proper, rtol=1e-10)
 
-    def test_explicit_method_selection(self):
+    def test_explicit_method_selection(self) -> None:
         """Test explicit method selection."""
         z = np.linspace(0.01, 0.15, 50)
         nbar = np.ones_like(z) * 1e-3
@@ -207,21 +209,21 @@ class TestComputeNumberCounts:
 
         np.testing.assert_allclose(counts_z3, counts_expected, rtol=1e-10)
 
-    def test_invalid_method_raises_error(self):
+    def test_invalid_method_raises_error(self) -> None:
         """Test that invalid method raises ValueError."""
         z = np.linspace(0.01, 0.15, 50)
         nbar = np.ones_like(z) * 1e-3
         sky_area = 1.0
 
         with pytest.raises(ValueError, match="Invalid method"):
-            compute_number_counts(z, nbar, sky_area, method="invalid_method")
+            compute_number_counts(z, nbar, sky_area, method="invalid_method")  # type: ignore
 
 
 class TestSurveyLoaders:
     """Tests for survey data loaders using new functions."""
 
     @pytest.mark.parametrize("survey_name", ["DESI", "4HS", "LSST"])
-    def test_survey_loading(self, survey_name, cosmology: "BaseCosmology"):
+    def test_survey_loading(self, survey_name: str, cosmology: "BaseCosmology") -> None:
         """Test that survey loaders work correctly with refactored functions."""
         try:
             survey = NumberCountsSurvey.from_file(survey_name, cosmology)
@@ -241,7 +243,7 @@ class TestSurveyLoaders:
             # Skip if data files not available
             pytest.skip(f"Survey data for {survey_name} not found")
 
-    def test_backward_compatibility(self, cosmology: "BaseCosmology"):
+    def test_backward_compatibility(self, cosmology: "BaseCosmology") -> None:
         """Test that refactored loaders produce same results as before."""
         # This is a regression test - if data files exist, verify results are unchanged
         try:
@@ -260,7 +262,7 @@ class TestSurveyLoaders:
 class TestEdgeCases:
     """Tests for edge cases and error handling."""
 
-    def test_empty_arrays(self):
+    def test_empty_arrays(self) -> None:
         """Test handling of empty arrays."""
         z = np.array([])
         nbar = np.array([])
@@ -270,7 +272,7 @@ class TestEdgeCases:
         counts = compute_number_counts_z3_approximation(z, nbar, sky_area)
         assert counts.size == 0
 
-    def test_single_bin(self):
+    def test_single_bin(self) -> None:
         """Test handling of single redshift bin."""
         z = np.array([0.1])
         nbar = np.array([1e-3])
@@ -280,7 +282,7 @@ class TestEdgeCases:
         counts = compute_number_counts_z3_approximation(z, nbar, sky_area)
         assert counts.size == 1
 
-    def test_zero_nbar(self):
+    def test_zero_nbar(self) -> None:
         """Test handling of zero number density."""
         z = np.linspace(0.01, 0.15, 100)
         nbar = np.zeros_like(z)
@@ -291,7 +293,7 @@ class TestEdgeCases:
         # Should be all zeros
         assert np.all(counts == 0)
 
-    def test_nan_values(self):
+    def test_nan_values(self) -> None:
         """Test that NaN values propagate correctly."""
         z = np.linspace(0.01, 0.15, 100)
         nbar = np.ones_like(z) * 1e-3

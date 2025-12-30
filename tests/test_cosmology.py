@@ -1,10 +1,14 @@
 import numpy as np
 import pytest
+from typing import TYPE_CHECKING
 
 from corrtracers.cosmology import TransferFunction
 
+if TYPE_CHECKING:
+    from corrtracers.cosmology import CAMBCosmology
 
-def test_transfer_function_shape(cosmology):
+
+def test_transfer_function_shape(cosmology: "CAMBCosmology") -> None:
     k = np.geomspace(1e-4, 1.0, 10)
     z = np.linspace(0.0, 1.0, 5)
 
@@ -23,7 +27,7 @@ def test_transfer_function_shape(cosmology):
     assert tf.shape == (len(k), len(z))
 
 
-def test_transfer_function_broadcasting_error(cosmology):
+def test_transfer_function_broadcasting_error(cosmology: "CAMBCosmology") -> None:
     k = np.geomspace(1e-4, 1.0, 10)
     z = np.linspace(0.0, 1.0, 5)
 
@@ -32,7 +36,7 @@ def test_transfer_function_broadcasting_error(cosmology):
         cosmology.transfer_function(k, z, TransferFunction.DENSITY_CONTRAST)
 
 
-def test_growth_functions(cosmology):
+def test_growth_functions(cosmology: "CAMBCosmology") -> None:
     # Use z within the valid range of the fixture (zmin=0.01)
     z = np.linspace(0.01, 2.0, 10)
 
@@ -47,7 +51,7 @@ def test_growth_functions(cosmology):
     assert np.all(np.isfinite(f))
 
 
-def test_distances(cosmology):
+def test_distances(cosmology: "CAMBCosmology") -> None:
     z = np.linspace(0.0, 2.0, 10)
 
     chi = cosmology.comoving_radial_distance(z)
@@ -58,7 +62,7 @@ def test_distances(cosmology):
     assert dl.shape == z.shape
 
 
-def test_matter_power_spectrum(cosmology):
+def test_matter_power_spectrum(cosmology: "CAMBCosmology") -> None:
     k = np.geomspace(1e-4, 1.0, 10)
 
     pk_lin = cosmology.matter_power_spectrum(k, z=0.0, nonlinear=False)
@@ -69,7 +73,7 @@ def test_matter_power_spectrum(cosmology):
     assert pk_nonlin.shape == k.shape
 
 
-def test_hubble_parameter_matches_camb(cosmology):
+def test_hubble_parameter_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify hubble_parameter wrapper matches pure CAMB (default units)."""
     z = np.array([0.0, 0.1, 0.5, 1.0, 1.5, 2.0])
     wrapper = cosmology.hubble_parameter(z)
@@ -77,7 +81,7 @@ def test_hubble_parameter_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_hubble_parameter_inverse_mpc_matches_camb(cosmology):
+def test_hubble_parameter_inverse_mpc_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify hubble_parameter wrapper matches pure CAMB (inverse_Mpc units)."""
     z = np.array([0.0, 0.1, 0.5, 1.0, 1.5, 2.0])
     wrapper = cosmology.hubble_parameter(z, units="inverse_Mpc")
@@ -85,7 +89,7 @@ def test_hubble_parameter_inverse_mpc_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_comoving_radial_distance_matches_camb(cosmology):
+def test_comoving_radial_distance_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify comoving_radial_distance wrapper matches pure CAMB."""
     z = np.array([0.0, 0.1, 0.5, 1.0, 1.5, 2.0])
     wrapper = cosmology.comoving_radial_distance(z)
@@ -93,7 +97,9 @@ def test_comoving_radial_distance_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_comoving_radial_distance_scalar_matches_camb(cosmology):
+def test_comoving_radial_distance_scalar_matches_camb(
+    cosmology: "CAMBCosmology",
+) -> None:
     """Verify comoving_radial_distance wrapper handles scalar input correctly."""
     z_scalar = 0.5
     wrapper = cosmology.comoving_radial_distance(z_scalar)
@@ -103,7 +109,7 @@ def test_comoving_radial_distance_scalar_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb.item())
 
 
-def test_luminosity_distance_matches_camb(cosmology):
+def test_luminosity_distance_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify luminosity_distance wrapper matches pure CAMB."""
     z = np.array([0.0, 0.1, 0.5, 1.0, 1.5, 2.0])
     wrapper = cosmology.luminosity_distance(z)
@@ -111,14 +117,14 @@ def test_luminosity_distance_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_chi_star_matches_camb(cosmology):
+def test_chi_star_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify chi_star property matches pure CAMB calculation."""
     wrapper = cosmology.chi_star
     pure_camb = cosmology.results.conformal_time(0) - cosmology.results.tau_maxvis
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_z_star_matches_camb(cosmology):
+def test_z_star_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify z_star property matches pure CAMB calculation."""
     wrapper = cosmology.z_star
     pure_camb = cosmology.results.redshift_at_conformal_time(
@@ -127,21 +133,21 @@ def test_z_star_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_h_matches_camb(cosmology):
+def test_h_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify h property matches CAMB params."""
     wrapper = cosmology.h
     pure_camb = cosmology.results.Params.h
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_H0_matches_camb(cosmology):
+def test_H0_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify H0 property matches CAMB params."""
     wrapper = cosmology.H0
     pure_camb = cosmology.results.Params.H0
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_omega_m_matches_camb(cosmology):
+def test_omega_m_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify omega_m property matches CAMB params."""
     wrapper = cosmology.omega_m
     params = cosmology.results.Params
@@ -150,7 +156,7 @@ def test_omega_m_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_normalized_growth_factor_matches_camb(cosmology):
+def test_normalized_growth_factor_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify normalized_growth_factor matches sigma8-based calculation."""
     z_camb = cosmology.camb_params.Transfer.PK_redshifts[::-1]
     wrapper = cosmology.normalized_growth_factor(z_camb)
@@ -164,7 +170,7 @@ def test_normalized_growth_factor_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_growth_rate_matches_camb(cosmology):
+def test_growth_rate_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify growth_rate matches f*sigma8/sigma8 calculation."""
     # Use redshifts from the CAMB transfer grid
     z_camb = cosmology.camb_params.Transfer.PK_redshifts[::-1]
@@ -181,7 +187,7 @@ def test_growth_rate_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_linear_power_spectrum_matches_camb(cosmology):
+def test_linear_power_spectrum_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify linear matter power spectrum matches CAMB interpolator."""
     k = np.geomspace(1e-3, 1.0, 20)
     z_single = 0.5
@@ -202,7 +208,7 @@ def test_linear_power_spectrum_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_nonlinear_power_spectrum_matches_camb(cosmology):
+def test_nonlinear_power_spectrum_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify nonlinear matter power spectrum matches CAMB interpolator."""
     k = np.geomspace(1e-3, 1.0, 20)
     z_single = 0.5
@@ -223,7 +229,7 @@ def test_nonlinear_power_spectrum_matches_camb(cosmology):
     np.testing.assert_allclose(wrapper, pure_camb)
 
 
-def test_primordial_power_spectrum_matches_camb(cosmology):
+def test_primordial_power_spectrum_matches_camb(cosmology: "CAMBCosmology") -> None:
     """Verify primordial power spectrum matches CAMB params."""
     k = np.geomspace(1e-4, 1.0, 20)
 
@@ -234,7 +240,12 @@ def test_primordial_power_spectrum_matches_camb(cosmology):
 
 
 @pytest.mark.parametrize("transfer_type", TransferFunction)
-def test_separable_transfer_functions(cosmology, k, z, transfer_type):
+def test_separable_transfer_functions(
+    cosmology: "CAMBCosmology",
+    k: np.ndarray,
+    z: np.ndarray,
+    transfer_type: TransferFunction,
+) -> None:
     """
     Test that separable transfer function approximation is accurate.
 

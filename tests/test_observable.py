@@ -1,11 +1,18 @@
 import numpy as np
+from typing import TYPE_CHECKING
 
 from corrtracers.kernel import CMBLensingKernel, DensityKernel, PeculiarVelocityKernel
 from corrtracers.observables import CMBLensing, GalaxyClustering, PeculiarVelocity
 from corrtracers.tracers import TracerType
 
+if TYPE_CHECKING:
+    from corrtracers.cosmology import BaseCosmology
+    from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
 
-def test_instantiation_galaxy(cosmology, survey):
+
+def test_instantiation_galaxy(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
     bias = 1.5
     density_kernel = DensityKernel.from_survey(cosmology, survey, bias=bias)
     obs = GalaxyClustering(cosmology, survey, kernels=[density_kernel])
@@ -15,7 +22,9 @@ def test_instantiation_galaxy(cosmology, survey):
     assert isinstance(obs.kernels[0], DensityKernel)
 
 
-def test_instantiation_velocity(cosmology, survey):
+def test_instantiation_velocity(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
     obs = PeculiarVelocity(cosmology, survey)
     assert len(obs.kernels) == 0
     assert obs.tracer_type == TracerType.PECULIAR_VELOCITY
@@ -25,7 +34,9 @@ def test_instantiation_velocity(cosmology, survey):
     assert isinstance(obs.kernels[0], PeculiarVelocityKernel)
 
 
-def test_instantiation_cmb(cosmology, cmb_survey):
+def test_instantiation_cmb(
+    cosmology: "BaseCosmology", cmb_survey: "CMBLensingSurvey"
+) -> None:
     z_kernel = np.linspace(0.01, 10, 50)
     kernel = CMBLensingKernel(cosmology, z_kernel)
     obs = CMBLensing(cosmology, cmb_survey, kernels=[kernel])
@@ -35,7 +46,9 @@ def test_instantiation_cmb(cosmology, cmb_survey):
     assert isinstance(obs.kernels[0], CMBLensingKernel)
 
 
-def test_compute_kernel_shapes_galaxy(cosmology, survey):
+def test_compute_kernel_shapes_galaxy(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
     bias = 1.5
     density_kernel = DensityKernel.from_survey(cosmology, survey, bias=bias)
     obs = GalaxyClustering(cosmology, survey, kernels=[density_kernel])
@@ -47,7 +60,9 @@ def test_compute_kernel_shapes_galaxy(cosmology, survey):
     assert kernel_vals.shape == (len(ells), len(k))
 
 
-def test_noise_spectrum_galaxy(cosmology, survey):
+def test_noise_spectrum_galaxy(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
     bias = 1.5
     obs = GalaxyClustering(
         cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias)]
@@ -60,7 +75,9 @@ def test_noise_spectrum_galaxy(cosmology, survey):
     assert np.allclose(noise, obs.shot_noise)
 
 
-def test_compute_kernel_shapes_velocity(cosmology, survey):
+def test_compute_kernel_shapes_velocity(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
     obs = PeculiarVelocity(cosmology, survey)
     obs.add_peculiar_velocity_kernel()
 
@@ -71,7 +88,9 @@ def test_compute_kernel_shapes_velocity(cosmology, survey):
     assert kernel_vals.shape == (len(ells), len(k))
 
 
-def test_noise_spectrum_velocity(cosmology, survey):
+def test_noise_spectrum_velocity(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
     obs = PeculiarVelocity(cosmology, survey)
 
     ells = np.arange(2, 50)

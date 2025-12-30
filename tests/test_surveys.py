@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from corrtracers.cosmology import BaseCosmology
 
 
-def test_survey_base_validation():
+def test_survey_base_validation() -> None:
     """Test validation in Survey base class."""
 
     # Valid sky area
@@ -35,7 +35,9 @@ def test_survey_base_validation():
 
 
 @pytest.mark.parametrize("survey_name", ["DESI", "4HS", "LSST"])
-def test_number_counts_survey_from_file(survey_name, cosmology: "BaseCosmology"):
+def test_number_counts_survey_from_file(
+    survey_name: str, cosmology: "BaseCosmology"
+) -> None:
     """Test loading NumberCountsSurvey from file."""
     survey = NumberCountsSurvey.from_file(survey_name, cosmology)
 
@@ -57,14 +59,14 @@ def test_number_counts_survey_from_file(survey_name, cosmology: "BaseCosmology")
     assert survey.total_number > 0
 
 
-def test_number_counts_survey_unknown(cosmology: "BaseCosmology"):
+def test_number_counts_survey_unknown(cosmology: "BaseCosmology") -> None:
     """Test error for unknown survey."""
     with pytest.raises(ValueError, match="Unknown survey name"):
         NumberCountsSurvey.from_file("UNKNOWN_SURVEY", cosmology)
 
 
 @pytest.mark.parametrize("survey_enum", CMBLensingNoiseData)
-def test_cmb_lensing_survey_from_file(survey_enum):
+def test_cmb_lensing_survey_from_file(survey_enum: CMBLensingNoiseData) -> None:
     """Test loading CMBLensingSurvey from file."""
     survey_name = survey_enum.name
     survey = CMBLensingSurvey.from_noise_file(survey_name)
@@ -79,13 +81,13 @@ def test_cmb_lensing_survey_from_file(survey_enum):
     assert np.all(noise > 0)
 
 
-def test_cmb_lensing_survey_unknown():
+def test_cmb_lensing_survey_unknown() -> None:
     """Test error for unknown CMB survey."""
     with pytest.raises(ValueError, match="Unrecognized survey"):
         CMBLensingSurvey.from_noise_file("UNKNOWN_CMB")
 
 
-def test_gw_survey_from_file(cosmology):
+def test_gw_survey_from_file(cosmology: "BaseCosmology") -> None:
     """Test loading GWSurvey from file."""
     # GWSurvey requires a cosmology instance for distance calculations
     n_events = 1000
@@ -102,7 +104,7 @@ def test_gw_survey_from_file(cosmology):
     assert survey.nz.size > 0
 
 
-def test_shot_noise_calculation():
+def test_shot_noise_calculation() -> None:
     """Test shot noise calculation."""
     # Create a simple survey
     z = np.linspace(0.1, 1.0, 100)
