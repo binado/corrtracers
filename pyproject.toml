@@ -32,7 +32,6 @@ compare-lensing-cls = "python scripts/compare_lensing_cls.py"
 
 [tool.pixi.dependencies]
 numpy = ">=2.3.2,<3"
-pandas = ">=2.3.1,<3"
 matplotlib = "*"
 h5py = ">=3.14.0,<4"
 numba = ">=0.62.1,<0.63"

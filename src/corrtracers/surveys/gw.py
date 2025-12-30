@@ -3,7 +3,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
 
 
 if TYPE_CHECKING:
@@ -24,11 +23,8 @@ def load_gravitational_wave_data(
     if not filepath.exists():
         raise FileNotFoundError(f"File {filepath} not found for GW data")
 
-    dn_ddl = pd.read_csv(
-        filepath, sep=r",", names=["luminosity_distance", "pdf"], header=0
-    )
-
-    return dn_ddl["luminosity_distance"].to_numpy(), dn_ddl["pdf"].to_numpy()
+    data = np.loadtxt(filepath, delimiter=",", skiprows=1)
+    return data[:, 0], data[:, 1]
 
 
 class GWSurvey(NumberCountsSurvey):

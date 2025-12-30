@@ -59,7 +59,7 @@ from typing import TYPE_CHECKING, Callable, Literal, Optional
 
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
+
 
 if TYPE_CHECKING:
     from corrtracers.cosmology.base import BaseCosmology
@@ -358,74 +358,75 @@ def nbar_to_dndz(
     return nbar * dvolume_dz
 
 
-def _load_sdss_data(filepath: Path) -> pd.DataFrame:
+def _load_sdss_data(filepath: Path, sky_area: float) -> tuple[npt.NDArray, npt.NDArray]:
     """Load SDSS survey data."""
-    dndz = pd.read_csv(
-        filepath,
-        sep=r"\s+",
-        names=["cz", "cz_hist", "nbar"],
-        header=None,
-        skiprows=1,
-    )
-
-    dndz["z"] = dndz["cz"] / SPEED_OF_LIGHT
-
-    return dndz
+    data = np.loadtxt(filepath, skiprows=1)
+    cz = data[:, 0]
+    nbar = data[:, 2]
+    z = cz / SPEED_OF_LIGHT
+    return z, nbar
 
 
-def _load_DESI_data(filepath: Path, sky_area: float) -> pd.DataFrame:
+def _load_DESI_data(filepath: Path, sky_area: float) -> tuple[npt.NDArray, npt.NDArray]:
     """Load DESI survey data."""
-    dndz = pd.read_csv(
-        filepath, sep=r"\s+", names=["z", "nbar"], header=None, skiprows=1
-    )
+    data = np.loadtxt(filepath, skiprows=1)
+    z = data[:, 0]
+    nbar = data[:, 1]
 
     # Apply redshift cut
-    dndz = dndz[dndz["z"] <= 0.15].copy()
+    mask = z <= 0.15
+    z = z[mask]
+    nbar = nbar[mask]
 
     # Unit conversion
-    dndz["nbar"] *= 0.7**3 / 1.0e6
+    nbar = nbar * (0.7**3 / 1.0e6)
 
-    return dndz
+    return z, nbar
 
 
-def _load_4HS_data(filepath: Path, sky_area: float) -> pd.DataFrame:
+def _load_4HS_data(filepath: Path, sky_area: float) -> tuple[npt.NDArray, npt.NDArray]:
     """Load 4HS survey data."""
-    dndz = pd.read_csv(
-        filepath, sep=r"\s+", names=["z", "nbar"], header=None, skiprows=1
-    )
+    data = np.loadtxt(filepath, skiprows=1)
+    z = data[:, 0]
+    nbar = data[:, 1]
 
     # Apply redshift cut
-    dndz = dndz[dndz["z"] <= 0.15]
-    dndz.iloc[-1] = 0.15
+    mask = z <= 0.15
+    z = z[mask]
+    nbar = nbar[mask]
+
+    # Ensure last z value is exactly 0.15
+    if z.size > 0:
+        z[-1] = 0.15
 
     # Unit conversion
-    dndz["nbar"] *= 0.7**3 / 1.0e6
+    nbar = nbar * (0.7**3 / 1.0e6)
 
-    return dndz
+    return z, nbar
 
 
-def _load_LSST_data(filepath: Path, sky_area: float) -> pd.DataFrame:
+def _load_LSST_data(filepath: Path, sky_area: float) -> tuple[npt.NDArray, npt.NDArray]:
     """Load LSST survey data."""
-    dndz: pd.DataFrame = pd.read_csv(
-        filepath, sep=r"\s+", names=["z", "nbar"], header=None, skiprows=1
-    )
+    data = np.loadtxt(filepath, skiprows=1)
+    z = data[:, 0]
+    nbar = data[:, 1]
 
     # Apply redshift cut
-    dndz = dndz[dndz["z"] <= 0.5].copy()
+    mask = z <= 0.5
+    z = z[mask]
+    nbar = nbar[mask]
 
     # Unit conversion
-    dndz["nbar"] *= 0.7**3 / 1.0e6
+    nbar = nbar * (0.7**3 / 1.0e6)
 
-    return dndz
+    return z, nbar
 
 
 def interpolate_survey_data(
-    dndz: pd.DataFrame, z_arr: npt.NDArray, **kwargs
+    z_data: npt.NDArray, nz_data: npt.NDArray, z_arr: npt.NDArray, **kwargs
 ) -> npt.NDArray:
-    z_interp = dndz["z"].to_numpy()
-    nz_interp = dndz["cz_hist"].to_numpy()
     z_arr = np.atleast_1d(z_arr)
-    return safe_interpolate(z_interp, nz_interp, z_arr, **kwargs)
+    return safe_interpolate(z_data, nz_data, z_arr, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -433,7 +434,7 @@ class LSSSurveyDataMixin:
     label: str
     sky_area: float
     filepath: str
-    _loader: Callable[[Path, float], pd.DataFrame]
+    _loader: Callable[[Path, float], tuple[npt.NDArray, npt.NDArray]]
 
     @property
     def sky_area_in_steradians(self) -> float:
@@ -451,9 +452,7 @@ class LSSSurveyDataMixin:
     def load_data(
         self, cosmology: "BaseCosmology", input_dir: Path = DATA_DIR
     ) -> tuple[npt.NDArray, npt.NDArray]:
-        df = self._loader(self.fullpath(input_dir), self.sky_area_in_steradians)
-        z = df["z"].to_numpy()
-        nbar = df["nbar"].to_numpy()
+        z, nbar = self._loader(self.fullpath(input_dir), self.sky_area_in_steradians)
         sky_area = self.sky_area_in_steradians
         nz = nbar_to_dndz(z, nbar, sky_area, cosmology)
         return z, nz
