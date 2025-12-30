@@ -50,6 +50,7 @@ nbconvert = ">=7.16.6,<8"
 test = "pytest"
 format = "ruff format"
 lint = "ruff check"
+check = "pyrefly check"
 run-notebook = "bash scripts/run-notebook.sh"
 clear-notebook = "bash scripts/run-notebook.sh --clear"
 
