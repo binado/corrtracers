@@ -206,13 +206,18 @@ class CosmologyParams:
         if "n_s" not in d:
             raise ValueError("Missing required parameter: n_s")
 
+        # Handle both N_eff and Neff spellings with explicit type handling
+        n_eff_raw = d.get("N_eff")
+        if n_eff_raw is None:
+            n_eff_raw = d.get("Neff", 3.046)
+
         return cls.from_values(
             h=h,
             Omega_b=Omega_b,
             Omega_c=Omega_c,
             A_s=d["A_s"],
             n_s=d["n_s"],
-            N_eff=float(d.get("N_eff", 3.046)),
+            N_eff=float(n_eff_raw),
             m_nu=d.get("m_nu", 0.0),
             Omega_k=d.get("Omega_k", 0.0),
             w0=d.get("w0", -1.0),
