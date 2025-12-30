@@ -624,8 +624,10 @@ class CLASSCosmology(BaseCosmology):
         if units == "inverse_Mpc":
             return h_z
         else:
-            c_km_s = 299792.458
-            return h_z * c_km_s
+            if units == "inverse_Mpc":
+                return h_z
+            else:
+                return h_z * SPEED_OF_LIGHT
 
     def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute linear growth factor D(z) normalized to D(z=0)=1."""
