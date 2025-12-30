@@ -188,7 +188,7 @@ class CAMBCosmology(BaseCosmology):
         neutrino_hierarchy : str, optional
             Neutrino mass hierarchy (default: 'degenerate').
         matter_power_spectrum : {'linear', 'nonlinear'}, optional
-            Power spectrum type (default: 'nonlinear').
+            Power spectrum type (default: 'linear').
         redshift_spacing : {'linear', 'geometric'}, optional
             Redshift grid spacing (default: 'geometric').
         windows : sequence of SplinedSourceWindow, optional
