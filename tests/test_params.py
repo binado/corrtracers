@@ -10,25 +10,29 @@ class TestCosmologyParamsCreation:
 
     def test_basic_creation(self):
         """Test basic instantiation with required parameters."""
-        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
-        assert params.h == 0.7
-        assert params.Omega_b == 0.05
-        assert params.Omega_c == 0.25
-        assert params.A_s == 2e-9
-        assert params.n_s == 0.96
+        params = CosmologyParams.from_values(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96
+        )
+        assert params.h.value == 0.7
+        assert params.Omega_b.value == 0.05
+        assert params.Omega_c.value == 0.25
+        assert params.A_s.value == 2e-9
+        assert params.n_s.value == 0.96
 
     def test_default_values(self):
         """Test that optional parameters have correct defaults."""
-        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
-        assert params.N_eff == 3.046
-        assert params.m_nu == 0.0
-        assert params.Omega_k == 0.0
-        assert params.w0 == -1.0
-        assert params.wa == 0.0
+        params = CosmologyParams.from_values(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96
+        )
+        assert params.N_eff.value == 3.046
+        assert params.m_nu.value == 0.0
+        assert params.Omega_k.value == 0.0
+        assert params.w0.value == -1.0
+        assert params.wa.value == 0.0
 
     def test_custom_optional_values(self):
         """Test instantiation with custom optional parameters."""
-        params = CosmologyParams(
+        params = CosmologyParams.from_values(
             h=0.7,
             Omega_b=0.05,
             Omega_c=0.25,
@@ -40,11 +44,11 @@ class TestCosmologyParamsCreation:
             w0=-0.9,
             wa=0.1,
         )
-        assert params.N_eff == 3.0
-        assert params.m_nu == 0.06
-        assert params.Omega_k == 0.01
-        assert params.w0 == -0.9
-        assert params.wa == 0.1
+        assert params.N_eff.value == 3.0
+        assert params.m_nu.value == 0.06
+        assert params.Omega_k.value == 0.01
+        assert params.w0.value == -0.9
+        assert params.wa.value == 0.1
 
 
 class TestCosmologyParamsProperties:
@@ -53,7 +57,9 @@ class TestCosmologyParamsProperties:
     @pytest.fixture
     def params(self):
         """Standard cosmology parameters fixture."""
-        return CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+        return CosmologyParams.from_values(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96
+        )
 
     def test_H0(self, params):
         """Test H0 property."""
@@ -92,8 +98,8 @@ class TestCosmologyParamsFromDict:
             "n_s": 0.96,
         }
         params = CosmologyParams.from_dict(d)
-        assert params.Omega_b == 0.05
-        assert params.Omega_c == 0.25
+        assert params.Omega_b.value == 0.05
+        assert params.Omega_c.value == 0.25
 
     def test_from_dict_with_omega_h2(self):
         """Test from_dict with physical densities."""
@@ -106,8 +112,8 @@ class TestCosmologyParamsFromDict:
         }
         params = CosmologyParams.from_dict(d)
         h = 0.7
-        assert pytest.approx(params.Omega_b, rel=1e-6) == 0.02352 / h**2
-        assert pytest.approx(params.Omega_c, rel=1e-6) == 0.11662 / h**2
+        assert pytest.approx(params.Omega_b.value, rel=1e-6) == 0.02352 / h**2
+        assert pytest.approx(params.Omega_c.value, rel=1e-6) == 0.11662 / h**2
 
     def test_from_dict_with_neff_spelling(self):
         """Test from_dict handles both N_eff and Neff spellings."""
@@ -129,8 +135,8 @@ class TestCosmologyParamsFromDict:
         }
         params1 = CosmologyParams.from_dict(d1)
         params2 = CosmologyParams.from_dict(d2)
-        assert params1.N_eff == 3.0
-        assert params2.N_eff == 3.0
+        assert params1.N_eff.value == 3.0
+        assert params2.N_eff.value == 3.0
 
     def test_from_dict_missing_h(self):
         """Test that missing h raises error."""
@@ -176,10 +182,10 @@ class TestCosmologyParamsFromDict:
             "wa": 0.1,
         }
         params = CosmologyParams.from_dict(d)
-        assert params.m_nu == 0.06
-        assert params.Omega_k == 0.01
-        assert params.w0 == -0.9
-        assert params.wa == 0.1
+        assert params.m_nu.value == 0.06
+        assert params.Omega_k.value == 0.01
+        assert params.w0.value == -0.9
+        assert params.wa.value == 0.1
 
 
 class TestCosmologyParamsSerialization:
@@ -188,7 +194,7 @@ class TestCosmologyParamsSerialization:
     @pytest.fixture
     def params(self):
         """Standard cosmology parameters fixture."""
-        return CosmologyParams(
+        return CosmologyParams.from_values(
             h=0.7,
             Omega_b=0.05,
             Omega_c=0.25,
@@ -213,16 +219,16 @@ class TestCosmologyParamsSerialization:
         """Test to_dict followed by from_dict preserves values."""
         d = params.to_dict()
         params2 = CosmologyParams.from_dict(d)
-        assert params.h == params2.h
-        assert params.Omega_b == params2.Omega_b
-        assert params.Omega_c == params2.Omega_c
-        assert params.A_s == params2.A_s
-        assert params.n_s == params2.n_s
-        assert params.N_eff == params2.N_eff
-        assert params.m_nu == params2.m_nu
-        assert params.Omega_k == params2.Omega_k
-        assert params.w0 == params2.w0
-        assert params.wa == params2.wa
+        assert params.h.value == params2.h.value
+        assert params.Omega_b.value == params2.Omega_b.value
+        assert params.Omega_c.value == params2.Omega_c.value
+        assert params.A_s.value == params2.A_s.value
+        assert params.n_s.value == params2.n_s.value
+        assert params.N_eff.value == params2.N_eff.value
+        assert params.m_nu.value == params2.m_nu.value
+        assert params.Omega_k.value == params2.Omega_k.value
+        assert params.w0.value == params2.w0.value
+        assert params.wa.value == params2.wa.value
 
 
 class TestCosmologyParamsCAMBConversion:
@@ -231,7 +237,9 @@ class TestCosmologyParamsCAMBConversion:
     @pytest.fixture
     def params(self):
         """Standard cosmology parameters fixture."""
-        return CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+        return CosmologyParams.from_values(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96
+        )
 
     def test_to_camb_params_basic(self, params):
         """Test basic CAMB parameter conversion."""
@@ -247,7 +255,7 @@ class TestCosmologyParamsCAMBConversion:
 
     def test_to_camb_params_dark_energy(self):
         """Test CAMB conversion includes dark energy for non-standard values."""
-        params = CosmologyParams(
+        params = CosmologyParams.from_values(
             h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96, w0=-0.9, wa=0.1
         )
         camb = params.to_camb_params()
@@ -257,7 +265,9 @@ class TestCosmologyParamsCAMBConversion:
 
     def test_to_camb_params_no_dark_energy_for_standard(self):
         """Test CAMB conversion excludes dark energy for standard values."""
-        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+        params = CosmologyParams.from_values(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96
+        )
         camb = params.to_camb_params()
         assert "w" not in camb
 
@@ -268,7 +278,9 @@ class TestCosmologyParamsCLASSConversion:
     @pytest.fixture
     def params(self):
         """Standard cosmology parameters fixture."""
-        return CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
+        return CosmologyParams.from_values(
+            h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96
+        )
 
     def test_to_class_params_basic(self, params):
         """Test basic CLASS parameter conversion."""
@@ -283,7 +295,7 @@ class TestCosmologyParamsCLASSConversion:
 
     def test_to_class_params_neutrino(self):
         """Test CLASS conversion includes neutrino mass when non-zero."""
-        params = CosmologyParams(
+        params = CosmologyParams.from_values(
             h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96, m_nu=0.06
         )
         class_p = params.to_class_params()
@@ -292,7 +304,7 @@ class TestCosmologyParamsCLASSConversion:
 
     def test_to_class_params_no_neutrino_for_zero(self):
         """Test CLASS conversion excludes neutrino mass when zero."""
-        params = CosmologyParams(
+        params = CosmologyParams.from_values(
             h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96, m_nu=0.0
         )
         class_p = params.to_class_params()
@@ -300,7 +312,7 @@ class TestCosmologyParamsCLASSConversion:
 
     def test_to_class_params_dark_energy(self):
         """Test CLASS conversion includes dark energy for non-standard values."""
-        params = CosmologyParams(
+        params = CosmologyParams.from_values(
             h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96, w0=-0.9, wa=0.1
         )
         class_p = params.to_class_params()
@@ -308,83 +320,3 @@ class TestCosmologyParamsCLASSConversion:
         assert class_p["w0_fld"] == -0.9
         assert class_p["wa_fld"] == 0.1
         assert class_p["Omega_Lambda"] == 0
-
-
-class TestCosmologyParamsPerturbation:
-    """Tests for parameter perturbation (Fisher matrix support)."""
-
-    @pytest.fixture
-    def params(self):
-        """Standard cosmology parameters fixture."""
-        return CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
-
-    def test_perturb_absolute(self, params):
-        """Test absolute perturbation."""
-        perturbed = params.perturb("h", 0.01, relative=False)
-        assert perturbed.h == 0.71
-        # Original should be unchanged
-        assert params.h == 0.7
-
-    def test_perturb_relative(self, params):
-        """Test relative perturbation."""
-        perturbed = params.perturb("h", 0.01, relative=True)
-        assert pytest.approx(perturbed.h, rel=1e-10) == 0.7 * 1.01
-
-    def test_perturb_negative(self, params):
-        """Test negative perturbation."""
-        perturbed = params.perturb("h", -0.01, relative=False)
-        assert perturbed.h == 0.69
-
-    def test_perturb_various_params(self, params):
-        """Test perturbation of various parameters."""
-        p1 = params.perturb("Omega_b", 0.001)
-        assert pytest.approx(p1.Omega_b, rel=1e-10) == 0.051
-
-        p2 = params.perturb("Omega_c", 0.01)
-        assert pytest.approx(p2.Omega_c, rel=1e-10) == 0.26
-
-        p3 = params.perturb("A_s", 1e-10)
-        assert pytest.approx(p3.A_s, rel=1e-10) == 2.1e-9
-
-        p4 = params.perturb("n_s", 0.01)
-        assert pytest.approx(p4.n_s, rel=1e-10) == 0.97
-
-    def test_perturb_invalid_param(self, params):
-        """Test perturbation of invalid parameter raises error."""
-        with pytest.raises(ValueError, match="Unknown parameter"):
-            params.perturb("invalid_param", 0.01)
-
-    def test_perturb_immutable(self, params):
-        """Test that perturbation doesn't modify original."""
-        original_h = params.h
-        _ = params.perturb("h", 0.01)
-        assert params.h == original_h
-
-
-class TestCosmologyParamsParameterNames:
-    """Tests for parameter_names method."""
-
-    def test_parameter_names(self):
-        """Test parameter_names returns expected list."""
-        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
-        names = params.parameter_names()
-        # Check all expected parameters are present
-        expected = [
-            "h",
-            "Omega_b",
-            "Omega_c",
-            "A_s",
-            "n_s",
-            "N_eff",
-            "m_nu",
-            "Omega_k",
-            "w0",
-            "wa",
-        ]
-        assert set(names) == set(expected)
-
-    def test_parameter_names_length(self):
-        """Test parameter_names returns correct number of parameters."""
-        params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
-        names = params.parameter_names()
-        assert len(names) == 10

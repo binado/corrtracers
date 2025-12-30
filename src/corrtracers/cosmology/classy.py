@@ -1,6 +1,6 @@
 import numbers
 import warnings
-from typing import TYPE_CHECKING, Literal, Optional
+from typing import Literal, Optional
 
 import numpy as np
 import numpy.typing as npt
@@ -10,10 +10,8 @@ from classy import Class
 from corrtracers.config import Config
 from corrtracers.constants import SPEED_OF_LIGHT
 from corrtracers.cosmology.base import BaseCosmology
+from corrtracers.params import CosmologyParams
 from corrtracers.utils import create_array, get_either, get_required
-
-if TYPE_CHECKING:
-    from corrtracers.params import CosmologyParams
 
 
 def get_class_cosmology_params(**kwargs):
@@ -564,13 +562,12 @@ class CLASSCosmology(BaseCosmology):
 
     @property
     def params(self) -> CosmologyParams:
-        """Return the cosmological parameters as a CosmologyParams dataclass."""
         if self._cosmology_params is not None:
             return self._cosmology_params
         from corrtracers.params import CosmologyParams
 
         h = self.quantities.cosmo.h()
-        return CosmologyParams(
+        return CosmologyParams.from_values(
             h=h,
             Omega_b=self.quantities.cosmo.Omega_b(),
             Omega_c=self.quantities.cosmo.Omega_m() - self.quantities.cosmo.Omega_b(),
@@ -685,13 +682,8 @@ class CLASSCosmology(BaseCosmology):
         )
 
     def primordial_power_spectrum(self, k: npt.ArrayLike) -> npt.NDArray:
-        """
-        Compute primordial power spectrum P_primordial(k).
-
-        Note: This is a simplified implementation using the standard formula.
-        """
         k = np.asarray(k)
         k_pivot = 0.05
-        A_s = self.params.A_s
-        n_s = self.params.n_s
+        A_s = self.params.A_s.value
+        n_s = self.params.n_s.value
         return A_s * (k / k_pivot) ** (n_s - 1)

@@ -13,6 +13,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Import CAMB transfer function indices at module level
+try:
+    import camb.model
+
+    _CAMB_TRANSFER_TOT = camb.model.Transfer_tot
+    _CAMB_TRANSFER_WEYL = camb.model.Transfer_Weyl
+except ImportError:
+    # Fallback values if CAMB is not installed (for non-CAMB backends)
+    _CAMB_TRANSFER_TOT = 7
+    _CAMB_TRANSFER_WEYL = 10
+
 
 class TransferFunction(Enum):
     """
@@ -34,8 +45,8 @@ class TransferFunction(Enum):
         Weyl gravitational potential contribution
     """
 
-    DENSITY_CONTRAST = ("density_contrast", 1)  # camb.model.Transfer_tot
-    WEYL_POTENTIAL = ("Weyl_potential", 5)  # camb.model.Transfer_Weyl
+    DENSITY_CONTRAST = ("density_contrast", _CAMB_TRANSFER_TOT)
+    WEYL_POTENTIAL = ("Weyl_potential", _CAMB_TRANSFER_WEYL)
 
     @property
     def label(self) -> str:

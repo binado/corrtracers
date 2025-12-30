@@ -28,6 +28,7 @@ platforms = ["osx-arm64", "linux-64"]
 corrtracers = { path = ".", editable = true }
 
 [tool.pixi.tasks]
+compare-lensing-cls = "python scripts/compare_lensing_cls.py"
 
 [tool.pixi.dependencies]
 numpy = ">=2.3.2,<3"

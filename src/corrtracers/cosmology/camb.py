@@ -1,6 +1,4 @@
-import numbers
-import warnings
-from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence
+from typing import Any, Literal, Optional, Sequence
 
 import camb
 import camb.model
@@ -9,88 +7,11 @@ import numpy.typing as npt
 import scipy.interpolate
 from camb.sources import SplinedSourceWindow
 
-from corrtracers.config import Config
-from corrtracers.constants import SPEED_OF_LIGHT
 from corrtracers.cosmology.base import BaseCosmology, TransferFunction
-from corrtracers.utils import create_array, get_either, get_required
-
-if TYPE_CHECKING:
-    from corrtracers.params import CosmologyParams
+from corrtracers.params import CosmologyParams
+from corrtracers.utils import create_array
 
 N_POINTS_DEFAULT_CAMB = 256
-
-
-def get_camb_cosmology_params(**kwargs):
-    """
-    Convert config cosmology parameters to CAMB format.
-
-    .. deprecated::
-        Use :meth:`CosmologyParams.to_camb_params()` instead for type-safe
-        parameter handling.
-
-    Parameters
-    ----------
-    **kwargs : dict
-        Cosmology parameters. Required: h, n_s, A_s, Neff, and either
-        Omega_c/Omega_c_h2 and Omega_b/Omega_b_h2.
-
-    Returns
-    -------
-    dict
-        Dictionary with CAMB-formatted parameters.
-    """
-    warnings.warn(
-        "get_camb_cosmology_params is deprecated. "
-        "Use CosmologyParams.to_camb_params() instead.",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    h = get_required(kwargs, "h")
-    key, value = get_either(kwargs, "Omega_c", "Omega_c_h2")
-    Omega_c_h2 = value if key == "Omega_c_h2" else value * h**2
-    key, value = get_either(kwargs, "Omega_b", "Omega_b_h2")
-    Omega_b_h2 = value if key == "Omega_b_h2" else value * h**2
-    n_s = get_required(kwargs, "n_s")
-    Neff = get_required(kwargs, "Neff")
-    A_s = get_required(kwargs, "A_s")
-    Omega_k = kwargs.get("Omega_k", 0)
-    m_nu = kwargs.get("m_nu", 0)
-    attrs = {
-        "H0": 100 * h,
-        "ombh2": Omega_b_h2,
-        "omch2": Omega_c_h2,
-        "omk": Omega_k,
-        "ns": n_s,
-        "As": A_s,
-        "nnu": Neff,
-        "mnu": m_nu,
-    }
-    return attrs
-
-
-def _get_camb_cosmology_params_internal(**kwargs):
-    """Internal version without deprecation warning for backward compatibility."""
-    h = get_required(kwargs, "h")
-    key, value = get_either(kwargs, "Omega_c", "Omega_c_h2")
-    Omega_c_h2 = value if key == "Omega_c_h2" else value * h**2
-    key, value = get_either(kwargs, "Omega_b", "Omega_b_h2")
-    Omega_b_h2 = value if key == "Omega_b_h2" else value * h**2
-    n_s = get_required(kwargs, "n_s")
-    Neff = get_required(kwargs, "Neff")
-    A_s = get_required(kwargs, "A_s")
-    Omega_k = kwargs.get("Omega_k", 0)
-    m_nu = kwargs.get("m_nu", 0)
-    attrs = {
-        "H0": 100 * h,
-        "ombh2": Omega_b_h2,
-        "omch2": Omega_c_h2,
-        "omk": Omega_k,
-        "ns": n_s,
-        "As": A_s,
-        "nnu": Neff,
-        "mnu": m_nu,
-    }
-    return attrs
 
 
 def get_camb_parameters(
@@ -100,7 +21,7 @@ def get_camb_parameters(
     lmax: int,
     nsparse: int = N_POINTS_DEFAULT_CAMB,
     neutrino_hierarchy: str = "degenerate",
-    matter_power_spectrum: Literal["linear", "nonlinear"] = "nonlinear",
+    matter_power_spectrum: Literal["linear", "nonlinear"] = "linear",
     redshift_spacing: Literal["linear", "geometric"] = "geometric",
     windows: Optional[Sequence[SplinedSourceWindow]] = None,
     accuracy_boost: int = 4,
@@ -113,16 +34,14 @@ def get_camb_parameters(
         want_zstar=True,
         max_l=lmax,
     )
-    cosmology_params = _get_camb_cosmology_params_internal(**kwargs)
-    pars.InitPower.set_params(
-        As=cosmology_params.pop("As"), ns=cosmology_params.pop("ns")
-    )
+    # cosmology_params = _get_camb_cosmology_params_internal(**kwargs)
+    pars.InitPower.set_params(As=kwargs.pop("As"), ns=kwargs.pop("ns"))
     nonlinear = matter_power_spectrum == "nonlinear"
     z_sparse_arr = create_array(zmin, zmax, nsparse, spacing=redshift_spacing)
     pars.set_matter_power(
         redshifts=z_sparse_arr, kmax=kmax, nonlinear=nonlinear, silent=True
     )
-    pars.set_cosmology(neutrino_hierarchy=neutrino_hierarchy, **cosmology_params)
+    pars.set_cosmology(neutrino_hierarchy=neutrino_hierarchy, **kwargs)
     pars.NonLinear = camb.model.NonLinear_both
     if windows is not None:
         pars.SourceWindows = list(windows)
@@ -148,72 +67,90 @@ def get_camb_parameters(
     return pars
 
 
-class CAMBQuantities:
-    def __init__(self, params: camb.CAMBparams, z: np.ndarray) -> None:
-        self.params: camb.CAMBparams = params
-        self.redshift_array = z
-        self.results = self.get_results()
+class CAMBCosmology(BaseCosmology):
+    """
+    Cosmology backend using CAMB Boltzmann solver.
+
+    This class provides the BaseCosmology interface for computing
+    cosmological quantities using CAMB.
+
+    Parameters
+    ----------
+    camb_params : camb.CAMBparams
+        CAMB parameter object (already configured).
+    z : np.ndarray
+        Redshift array for computations.
+    cosmology_params : CosmologyParams, optional
+        Cosmological parameters. If not provided, parameters will be
+        reconstructed from CAMB results when accessed.
+    """
+
+    def __init__(
+        self,
+        camb_params: camb.CAMBparams,
+        z: np.ndarray,
+        cosmology_params: Optional[CosmologyParams] = None,
+    ):
+        self._camb_params = camb_params
+        self._redshift_array = z
+        self._cosmology_params = cosmology_params
+
+        # Lazy-initialized attributes from CAMBQuantities
+        self._results: Optional[camb.CAMBdata] = None
+        self._derived_params: Optional[dict] = None
+        self._interpolators: dict[str, Any] = {}
+        self._growth_function_interpolator = None
+        self._growth_rate_interpolator = None
+        self._chi_array: Optional[np.ndarray] = None
+        self._hubble_parameter_array: Optional[np.ndarray] = None
+        self._hubble_parameter_inverse_Mpc_array: Optional[np.ndarray] = None
+
+        # Transfer function caches
+        self._transfer_interpolators: dict[TransferFunction, Any] = {}
+        self._transfer_k_interpolators: dict[TransferFunction, Any] = {}
+        self._transfer_z_interpolators: dict[TransferFunction, Any] = {}
+
+        # Trigger computation
+        self._compute_results()
+
+    @property
+    def camb_params(self) -> camb.CAMBparams:
+        """The CAMB parameter object (for advanced CAMB usage)."""
+        return self._camb_params
 
     @classmethod
-    def from_arguments(
+    def from_camb_params(
         cls,
-        zmin: float,
-        zmax: float,
-        kmax: float,
-        lmax: int,
-        npoints: int,
-        nsparse: int = N_POINTS_DEFAULT_CAMB,
-        *,
-        params: Optional[camb.CAMBparams] = None,
-        neutrino_hierarchy: str = "degenerate",
-        matter_power_spectrum: Literal["linear", "nonlinear"] = "nonlinear",
-        redshift_spacing: Literal["linear", "geometric"] = "geometric",
-        windows: Optional[Sequence[SplinedSourceWindow]] = None,
-        accuracy_boost: int = 4,
-        **kwargs,
-    ) -> "CAMBQuantities":
-        if params is None:
-            params = get_camb_parameters(
-                zmin,
-                zmax,
-                kmax,
-                lmax,
-                nsparse=nsparse,
-                neutrino_hierarchy=neutrino_hierarchy,
-                matter_power_spectrum=matter_power_spectrum,
-                windows=windows,
-                accuracy_boost=accuracy_boost,
-                **kwargs,
-            )
-        z = create_array(zmin, zmax, npoints, spacing=redshift_spacing)
-        return cls(params, z)
+        camb_params: camb.CAMBparams,
+        z: np.ndarray,
+        cosmology_params: Optional[CosmologyParams] = None,
+    ) -> "CAMBCosmology":
+        """
+        Create CAMBCosmology from pre-configured CAMB parameters.
 
-    @classmethod
-    def from_config(cls, config: Config, **kwargs) -> "CAMBQuantities":
-        cosmology_config = config["cosmology"]
-        cosmology_kwargs = {
-            k: v for k, v in cosmology_config.items() if isinstance(v, numbers.Number)
-        }
-        defaults = {
-            "zmin": config["angular_power_spectra.zmin"],
-            "zmax": config["angular_power_spectra.zmax"],
-            "kmax": config["kernels.kmax"],
-            "lmax": config["angular_power_spectra.lmax"],
-            "npoints": config["angular_power_spectra.npoints"],
-            "nsparse": config["angular_power_spectra.nsparse"],
-            "neutrino_hierarchy": config["cosmology.camb.neutrino_hierarchy"],
-            "matter_power_spectrum": config["cosmology.camb.matter_power_spectrum"],
-            "redshift_spacing": config["angular_power_spectra.z_spacing"],
-            "accuracy_boost": config["cosmology.camb.accuracy_boost"],
-            **cosmology_kwargs,
-        }
-        merged = {**defaults, **kwargs}
-        return cls.from_arguments(**merged)
+        This factory is useful when you need to modify CAMB parameters
+        directly (e.g., extending redshift range for CMB lensing).
+
+        Parameters
+        ----------
+        camb_params : camb.CAMBparams
+            Pre-configured CAMB parameter object.
+        z : np.ndarray
+            Redshift array for computations.
+        cosmology_params : CosmologyParams, optional
+            Original cosmology parameters (for reference).
+
+        Returns
+        -------
+        CAMBCosmology
+            New instance with the provided CAMB parameters.
+        """
+        return cls(camb_params, z, cosmology_params=cosmology_params)
 
     @classmethod
     def from_params(
         cls,
-        params: CosmologyParams,
+        cosmology_params: CosmologyParams,
         zmin: float,
         zmax: float,
         kmax: float,
@@ -222,18 +159,18 @@ class CAMBQuantities:
         nsparse: int = N_POINTS_DEFAULT_CAMB,
         *,
         neutrino_hierarchy: str = "degenerate",
-        matter_power_spectrum: Literal["linear", "nonlinear"] = "nonlinear",
+        matter_power_spectrum: Literal["linear", "nonlinear"] = "linear",
         redshift_spacing: Literal["linear", "geometric"] = "geometric",
         windows: Optional[Sequence[SplinedSourceWindow]] = None,
         accuracy_boost: int = 4,
-    ) -> "CAMBQuantities":
+    ) -> "CAMBCosmology":
         """
-        Create CAMBQuantities from a CosmologyParams dataclass.
+        Create CAMBCosmology from a CosmologyParams dataclass.
 
         Parameters
         ----------
-        params : CosmologyParams
-            Cosmological parameters dataclass.
+        cosmology_params : CosmologyParams
+            Cosmological parameters.
         zmin : float
             Minimum redshift.
         zmax : float
@@ -259,19 +196,11 @@ class CAMBQuantities:
 
         Returns
         -------
-        CAMBQuantities
+        CAMBCosmology
             New instance with computed CAMB results.
         """
-        camb_cosmo = params.to_camb_params()
-        camb_cosmo["Neff"] = camb_cosmo.pop("nnu")
-        camb_cosmo["h"] = camb_cosmo.pop("H0") / 100.0
-        camb_cosmo["Omega_c_h2"] = camb_cosmo.pop("omch2")
-        camb_cosmo["Omega_b_h2"] = camb_cosmo.pop("ombh2")
-        camb_cosmo["Omega_k"] = camb_cosmo.pop("omk")
-        camb_cosmo["n_s"] = camb_cosmo.pop("ns")
-        camb_cosmo["A_s"] = camb_cosmo.pop("As")
-        camb_cosmo["m_nu"] = camb_cosmo.pop("mnu")
 
+        camb_cosmo = cosmology_params.to_camb_params()
         camb_params = get_camb_parameters(
             zmin,
             zmax,
@@ -286,40 +215,38 @@ class CAMBQuantities:
             **camb_cosmo,
         )
         z = create_array(zmin, zmax, npoints, spacing=redshift_spacing)
-        return cls(camb_params, z)
+        return cls(camb_params, z, cosmology_params=cosmology_params)
 
     @property
-    def pk_linear_interpolator(self):
-        return self._interpolators["linear"]
+    def params(self) -> CosmologyParams:
+        if self._cosmology_params is not None:
+            return self._cosmology_params
+        from corrtracers.params import CosmologyParams
 
-    @property
-    def pk_nonlinear_interpolator(self):
-        return self._interpolators["nonlinear"]
+        camb_params = self.results.Params
+        h = camb_params.H0 / 100
+        return CosmologyParams.from_values(
+            h=h,
+            Omega_b=camb_params.ombh2 / h**2,
+            Omega_c=camb_params.omch2 / h**2,
+            A_s=camb_params.InitPower.As,
+            n_s=camb_params.InitPower.ns,
+            N_eff=camb_params.N_eff,
+            m_nu=camb_params.omnuh2 / h**2 if camb_params.omnuh2 > 0 else 0.0,
+            Omega_k=camb_params.omk,
+        )
 
-    @property
-    def results(self):
-        if self._results is None:
-            self._results = self.get_results()
-        return self._results
-
-    @property
-    def derived_params(self):
-        if self._derived_params is None:
-            self._derived_params = self._results.get_derived_params()
-        return self._derived_params
-
-    @property
-    def z_star(self) -> float:
-        return self.derived_params["zstar"]
-
-    @results.setter
-    def results(self, value: camb.CAMBdata):
-        self._results = value
-        self._derived_params = self._results.get_derived_params()
+    def _compute_results(self) -> camb.CAMBdata:
+        """Compute CAMB results and set up interpolators."""
+        results = camb.get_results(self._camb_params)
+        self._derived_params = results.get_derived_params()
+        self._results = results
         self._set_background()
         self._set_interpolators()
+        return results
 
     def _set_interpolators(self):
+        """Set up power spectrum interpolators."""
         self._interpolators = {}
         for key, nonlinear in [("linear", False), ("nonlinear", True)]:
             res = self.results.get_matter_power_interpolator(
@@ -334,194 +261,41 @@ class CAMBQuantities:
             pk_interp, _, _ = res
             self._interpolators[key] = pk_interp
 
-    def get_background_arrays(
-        self, redshift_array: Optional[np.ndarray] = None
-    ) -> dict[str, np.ndarray]:
-        if redshift_array is None:
-            redshift_array = self.redshift_array
-        chi_array = self.results.comoving_radial_distance(redshift_array)
-        hubble_parameter_array = self.results.hubble_parameter(redshift_array)
-        hubble_parameter_inverse_Mpc_array = self.results.h_of_z(redshift_array)
-        return {
-            "chi": chi_array,
-            "hubble_parameter": hubble_parameter_array,
-            "hubble_parameter_inverse_Mpc": hubble_parameter_inverse_Mpc_array,
-        }
-
     def _set_background(self):
-        background_arrays = self.get_background_arrays()
-        self.chi_array = background_arrays["chi"]
-        self.hubble_parameter_array = background_arrays["hubble_parameter"]
-        self.hubble_parameter_inverse_Mpc_array = background_arrays[
-            "hubble_parameter_inverse_Mpc"
-        ]
+        """Set up background cosmology arrays and growth interpolators."""
+        self._chi_array = self.results.comoving_radial_distance(self._redshift_array)
+        self._hubble_parameter_array = self.results.hubble_parameter(
+            self._redshift_array
+        )
+        self._hubble_parameter_inverse_Mpc_array = self.results.h_of_z(
+            self._redshift_array
+        )
 
         f_sigma_8 = self.results.get_fsigma8()[::-1]
         sigma_8 = self.results.get_sigmaR(
             8.0, var1="delta_nonu", var2="delta_nonu", hubble_units=False
         )[::-1]
         growth_function = sigma_8 / sigma_8[0]
-        z_arr_internal = self.params.Transfer.PK_redshifts[::-1]
+        z_arr_internal = self._camb_params.Transfer.PK_redshifts[::-1]
         growth_rate = f_sigma_8 / sigma_8
-        self.growth_function_interpolator = scipy.interpolate.CubicSpline(
+
+        self._growth_function_interpolator = scipy.interpolate.CubicSpline(
             z_arr_internal, growth_function, extrapolate=False
         )
-        self.growth_rate_interpolator = scipy.interpolate.CubicSpline(
+        self._growth_rate_interpolator = scipy.interpolate.CubicSpline(
             z_arr_internal, growth_rate, extrapolate=False
         )
 
-    def get_results(self, params: Optional[camb.CAMBparams] = None):
-        if params is None:
-            params = self.params
-        return camb.get_results(params)
-
     def get_source_cls(self) -> dict[str, np.ndarray]:
-        return self.results.get_source_cls_dict(self.params, raw_cl=True)
-
-    def get_cmb_lensing_window_function(self) -> dict[str, np.ndarray]:
-        z_star = self.derived_params["zstar"]
-        chi_star = self.results.comoving_radial_distance(z_star)
-        hubble_parameter_array = self.results.hubble_parameter(self.redshift_array)
-        chi_min = self.chi_array[0]
-        npoints = self.redshift_array.shape[0]
-        z_arr_cmb_lensing = np.geomspace(self.redshift_array[0], z_star, npoints)
-        chi_arr_cmb_lensing = np.geomspace(chi_min, chi_star, npoints)
-        h = self.params.H0 / 100
-        omega_m = (self.params.ombh2 + self.params.omch2) / h**2
-        const = 1.5 * omega_m * self.params.H0**2 / SPEED_OF_LIGHT
-        w_k = (
-            const
-            * (1 + z_arr_cmb_lensing)
-            / hubble_parameter_array
-            * chi_arr_cmb_lensing
-            * (chi_star - chi_arr_cmb_lensing)
-            / chi_star
-        )
-        return {
-            "chi": chi_arr_cmb_lensing,
-            "window_function": w_k,
-        }
-
-
-def get_camb_quantities_from_config(config: Config, **kwargs) -> CAMBQuantities:
-    cosmology_config = config["cosmology"]
-    cosmology_kwargs = {
-        k: v for k, v in cosmology_config.items() if isinstance(v, numbers.Number)
-    }
-    defaults = {
-        "zmin": config["angular_power_spectra.zmin"],
-        "zmax": config["angular_power_spectra.zmax"],
-        "kmax": config["kernels.kmax"],
-        "lmax": config["angular_power_spectra.lmax"],
-        "npoints": config["angular_power_spectra.npoints"],
-        "nsparse": config["angular_power_spectra.nsparse"],
-        "neutrino_hierarchy": config["cosmology.camb.neutrino_hierarchy"],
-        "matter_power_spectrum": config["cosmology.camb.matter_power_spectrum"],
-        "redshift_spacing": config["angular_power_spectra.z_spacing"],
-        "accuracy_boost": config["cosmology.camb.accuracy_boost"],
-        **cosmology_kwargs,
-    }
-    merged = {**defaults, **kwargs}
-    return CAMBQuantities(**merged)
-
-
-class CAMBCosmology(BaseCosmology):
-    """
-    Cosmology backend using CAMB Boltzmann solver.
-
-    This class wraps CAMBQuantities and provides the BaseCosmology interface
-    for computing cosmological quantities using CAMB.
-
-    Parameters
-    ----------
-    quantities : CAMBQuantities
-        Pre-computed CAMB quantities wrapper.
-    cosmology_params : CosmologyParams, optional
-        Cosmological parameters. If not provided, parameters will be
-        reconstructed from CAMB results when accessed.
-    """
-
-    def __init__(
-        self,
-        quantities: CAMBQuantities,
-        cosmology_params: Optional[CosmologyParams] = None,
-    ):
-        self.quantities = quantities
-        self._cosmology_params = cosmology_params
-        self._transfer_interpolators: dict[TransferFunction, Any] = {}
-        self._transfer_k_interpolators: dict[TransferFunction, Any] = {}
-        self._transfer_z_interpolators: dict[TransferFunction, Any] = {}
-
-    @classmethod
-    def from_params(
-        cls,
-        cosmology_params: CosmologyParams,
-        zmin: float,
-        zmax: float,
-        kmax: float,
-        lmax: int,
-        npoints: int,
-        **kwargs,
-    ) -> "CAMBCosmology":
-        """
-        Create CAMBCosmology from a CosmologyParams dataclass.
-
-        Parameters
-        ----------
-        cosmology_params : CosmologyParams
-            Cosmological parameters.
-        zmin : float
-            Minimum redshift.
-        zmax : float
-            Maximum redshift.
-        kmax : float
-            Maximum wavenumber in 1/Mpc.
-        lmax : int
-            Maximum multipole.
-        npoints : int
-            Number of redshift points.
-        **kwargs
-            Additional arguments passed to CAMBQuantities.from_params().
-
-        Returns
-        -------
-        CAMBCosmology
-            New instance with computed CAMB results.
-        """
-        quantities = CAMBQuantities.from_params(
-            cosmology_params,
-            zmin=zmin,
-            zmax=zmax,
-            kmax=kmax,
-            lmax=lmax,
-            npoints=npoints,
-            **kwargs,
-        )
-        return cls(quantities, cosmology_params=cosmology_params)
-
-    @property
-    def params(self) -> CosmologyParams:
-        """Return the cosmological parameters as a CosmologyParams dataclass."""
-        if self._cosmology_params is not None:
-            return self._cosmology_params
-        from corrtracers.params import CosmologyParams
-
-        camb_params = self.results.Params
-        h = camb_params.H0 / 100
-        return CosmologyParams(
-            h=h,
-            Omega_b=camb_params.ombh2 / h**2,
-            Omega_c=camb_params.omch2 / h**2,
-            A_s=camb_params.InitPower.As,
-            n_s=camb_params.InitPower.ns,
-            N_eff=camb_params.N_eff,
-            m_nu=camb_params.omnuh2 / h**2 if camb_params.omnuh2 > 0 else 0.0,
-            Omega_k=camb_params.omk,
-        )
+        """Get source angular power spectra from CAMB."""
+        return self.results.get_source_cls_dict(self._camb_params, raw_cl=True)
 
     @property
     def results(self) -> camb.CAMBdata:
-        return self.quantities.results
+        """CAMB results object."""
+        if self._results is None:
+            self._results = self._compute_results()
+        return self._results
 
     @property
     def h(self) -> float:
@@ -573,12 +347,14 @@ class CAMBCosmology(BaseCosmology):
     def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute linear growth factor D(z) normalized to D(z=0)=1."""
         z = np.asarray(z)
-        return self.quantities.growth_function_interpolator(z)
+        dd = self._growth_function_interpolator(z)
+        return np.nan_to_num(dd, nan=0.0)
 
     def growth_rate(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute growth rate f(z) = d ln D / d ln a."""
         z = np.asarray(z)
-        return self.quantities.growth_rate_interpolator(z)
+        f = self._growth_rate_interpolator(z)
+        return np.nan_to_num(f, nan=0.0)
 
     def matter_power_spectrum(
         self,
@@ -590,9 +366,9 @@ class CAMBCosmology(BaseCosmology):
         z = np.asarray(z)
         k = np.asarray(k)
         if nonlinear:
-            return self.quantities.pk_nonlinear_interpolator.P(z, k, grid=False)
+            return self._interpolators["nonlinear"].P(z, k, grid=False)
         else:
-            return self.quantities.pk_linear_interpolator.P(z, k, grid=False)
+            return self._interpolators["linear"].P(z, k, grid=False)
 
     def _ensure_separable_transfer(self, transfer_function: TransferFunction):
         """Ensure separable transfer functions are computed and cached."""
@@ -614,10 +390,10 @@ class CAMBCosmology(BaseCosmology):
 
             logk_camb = np.log(k_camb)
             self._transfer_k_interpolators[transfer_function] = (
-                scipy.interpolate.CubicSpline(logk_camb, tk_camb, extrapolate=True)
+                scipy.interpolate.CubicSpline(logk_camb, tk_camb, extrapolate=False)
             )
             self._transfer_z_interpolators[transfer_function] = (
-                scipy.interpolate.CubicSpline(z_camb, tz_camb, extrapolate=True)
+                scipy.interpolate.CubicSpline(z_camb, tz_camb, extrapolate=False)
             )
 
     def get_transfer_k(
@@ -626,7 +402,8 @@ class CAMBCosmology(BaseCosmology):
         """Get k-dependent part of transfer function T(k)."""
         self._ensure_separable_transfer(transfer_function)
         logk = np.log(k)
-        return self._transfer_k_interpolators[transfer_function](logk)
+        tk = self._transfer_k_interpolators[transfer_function](logk)
+        return np.nan_to_num(tk, nan=0.0)
 
     def get_transfer_z(
         self, z: npt.ArrayLike, transfer_function: TransferFunction
@@ -634,7 +411,8 @@ class CAMBCosmology(BaseCosmology):
         """Get z-dependent part of transfer function T(z)."""
         self._ensure_separable_transfer(transfer_function)
         z = np.asarray(z)
-        return self._transfer_z_interpolators[transfer_function](z)
+        tz = self._transfer_z_interpolators[transfer_function](z)
+        return np.nan_to_num(tz, nan=0.0)
 
     def transfer_function(
         self,
@@ -694,4 +472,4 @@ class CAMBCosmology(BaseCosmology):
         """ """
         k = np.asarray(k)
         shape = k.shape
-        return self.quantities.params.scalar_power(k.ravel()).reshape(shape)
+        return self._camb_params.scalar_power(k.ravel()).reshape(shape)

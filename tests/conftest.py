@@ -53,8 +53,7 @@ def z(zmin: float, zmax: float, npoints: int):
 
 @pytest.fixture(scope="session")
 def cosmology_params() -> CosmologyParams:
-    """Default cosmology parameters for testing."""
-    return CosmologyParams(
+    return CosmologyParams.from_values(
         h=0.7,
         Omega_b=0.05,
         Omega_c=0.25,

@@ -5,131 +5,188 @@ This module provides a single-source-of-truth for cosmological parameters,
 with methods for serialization and backend-specific conversion.
 """
 
-from __future__ import annotations
-
-import copy
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 if TYPE_CHECKING:
     from corrtracers.config import Config
 
 
+def unbounded_tuple() -> tuple[float, float]:
+    """Return a tuple representing unbounded parameter limits."""
+    return (-np.inf, np.inf)
+
+
 @dataclass
-class CosmologyParams:
-    """
-    Single-source-of-truth for cosmological parameters.
+class Parameter:
+    name: str
+    value: float
+    latex_label: str
+    bounds: tuple[float, float] = field(default_factory=unbounded_tuple)
+    is_active: bool = field(default=False)
 
-    Uses fractional densities (Omega_X) as primary representation.
-    Physical densities (Omega_X_h2) are computed properties.
+    def shift(self, delta: float = 1e-3, relative: bool = False) -> "Parameter":
+        """
+        Return a new Parameter with the value shifted.
 
-    Parameters
-    ----------
-    h : float
-        Dimensionless Hubble parameter (H0 / 100 km/s/Mpc).
-    Omega_b : float
-        Baryon density parameter at z=0.
-    Omega_c : float
-        Cold dark matter density parameter at z=0.
-    A_s : float
-        Primordial scalar amplitude (at pivot scale k=0.05/Mpc).
-    n_s : float
-        Scalar spectral index.
-    N_eff : float, optional
-        Effective number of relativistic species (default: 3.046).
-    m_nu : float, optional
-        Sum of neutrino masses in eV (default: 0.0).
-    Omega_k : float, optional
-        Curvature density parameter (default: 0.0, flat universe).
-    w0 : float, optional
-        Dark energy equation of state w(a) = w0 + wa*(1-a) (default: -1.0).
-    wa : float, optional
-        Dark energy equation of state evolution (default: 0.0).
+        Parameters
+        ----------
+        delta : float
+            Amount to shift the parameter.
+        relative : bool, optional
+            If True, delta is interpreted as a fractional change
+            (value *= 1 + delta). If False, delta is added directly
+            (value += delta). Default is False.
 
-    Examples
-    --------
-    >>> params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96)
-    >>> params.H0
-    70.0
-    >>> params.Omega_m
-    0.3
-    >>> params.Omega_b_h2
-    0.0245
-    """
+        Returns
+        -------
+        Parameter
+            New Parameter instance with shifted value.
+        """
+        if relative:
+            new_value = self.value * (1 + delta)
+        else:
+            new_value = self.value + delta
+        new_value = np.clip(new_value, self.bounds[0], self.bounds[1]).item()
+        return Parameter(
+            name=self.name,
+            value=new_value,
+            latex_label=self.latex_label,
+            is_active=self.is_active,
+        )
 
-    # Primary parameters (fractional densities)
-    h: float
-    Omega_b: float
-    Omega_c: float
-    A_s: float
-    n_s: float
+    def to_dict(self) -> dict[str, str | float | tuple[float, float] | bool]:
+        """
+        Convert Parameter to dictionary representation.
 
-    # Optional parameters with sensible defaults
-    N_eff: float = 3.046
-    m_nu: float = 0.0
-    Omega_k: float = 0.0
-    w0: float = -1.0
-    wa: float = 0.0
-
-    # --- Computed Properties (Physical Densities) ---
-
-    @property
-    def H0(self) -> float:
-        """Hubble constant in km/s/Mpc."""
-        return 100.0 * self.h
-
-    @property
-    def Omega_b_h2(self) -> float:
-        """Physical baryon density."""
-        return self.Omega_b * self.h**2
-
-    @property
-    def Omega_c_h2(self) -> float:
-        """Physical CDM density."""
-        return self.Omega_c * self.h**2
-
-    @property
-    def Omega_m(self) -> float:
-        """Total matter density (Omega_b + Omega_c)."""
-        return self.Omega_b + self.Omega_c
-
-    @property
-    def Omega_m_h2(self) -> float:
-        """Physical total matter density."""
-        return self.Omega_m * self.h**2
-
-    # --- Factory Methods ---
+        Returns
+        -------
+        dict
+            Dictionary with parameter attributes.
+        """
+        return {
+            "name": self.name,
+            "value": self.value,
+            "latex_label": self.latex_label,
+            "bounds": self.bounds,
+            "is_active": self.is_active,
+        }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> CosmologyParams:
+    def from_dict(cls, d: dict[str, Any]) -> "Parameter":
         """
-        Create CosmologyParams from a dictionary.
-
-        Handles both fractional densities (Omega_X) and physical densities
-        (Omega_X_h2) formats, converting as needed.
+        Create Parameter from a dictionary.
 
         Parameters
         ----------
         d : dict
-            Dictionary containing cosmological parameters. Must include 'h'
-            and either 'Omega_b'/'Omega_c' or 'Omega_b_h2'/'Omega_c_h2'.
+            Dictionary with parameter attributes.
 
         Returns
         -------
-        CosmologyParams
-            New instance with parsed parameters.
-
-        Raises
-        ------
-        ValueError
-            If required parameters are missing.
+        Parameter
+            New Parameter instance.
         """
+        return cls(
+            name=d["name"],
+            value=d["value"],
+            latex_label=d["latex_label"],
+            bounds=d.get("bounds", unbounded_tuple()),
+            is_active=d.get("is_active", False),
+        )
+
+
+@dataclass
+class CosmologyParams:
+    h: Parameter
+    Omega_b: Parameter
+    Omega_c: Parameter
+    A_s: Parameter
+    n_s: Parameter
+    N_eff: Parameter
+    m_nu: Parameter
+    Omega_k: Parameter
+    w0: Parameter
+    wa: Parameter
+
+    @property
+    def H0(self) -> float:
+        return 100.0 * self.h.value
+
+    @property
+    def Omega_b_h2(self) -> float:
+        return self.Omega_b.value * self.h.value**2
+
+    @property
+    def Omega_c_h2(self) -> float:
+        return self.Omega_c.value * self.h.value**2
+
+    @property
+    def Omega_m(self) -> float:
+        return self.Omega_b.value + self.Omega_c.value
+
+    @property
+    def Omega_m_h2(self) -> float:
+        return self.Omega_m * self.h.value**2
+
+    @classmethod
+    def from_values(
+        cls,
+        h: float,
+        Omega_b: float,
+        Omega_c: float,
+        A_s: float,
+        n_s: float,
+        N_eff: float = 3.046,
+        m_nu: float = 0.0,
+        Omega_k: float = 0.0,
+        w0: float = -1.0,
+        wa: float = 0.0,
+    ) -> "CosmologyParams":
+        return cls(
+            h=Parameter(name="h", value=h, latex_label=r"$h$", bounds=(0.4, 1.0)),
+            Omega_b=Parameter(
+                name="Omega_b",
+                value=Omega_b,
+                latex_label=r"$\Omega_b$",
+                bounds=(0.0, 1.0),
+            ),
+            Omega_c=Parameter(
+                name="Omega_c",
+                value=Omega_c,
+                latex_label=r"$\Omega_c$",
+                bounds=(0.0, 1.0),
+            ),
+            A_s=Parameter(
+                name="A_s",
+                value=A_s,
+                latex_label=r"$A_s$",
+                bounds=(1e-10, 1e-8),
+            ),
+            n_s=Parameter(
+                name="n_s", value=n_s, latex_label=r"$n_s$", bounds=(0.8, 1.2)
+            ),
+            N_eff=Parameter(name="N_eff", value=N_eff, latex_label=r"$N_\mathrm{eff}$"),
+            m_nu=Parameter(
+                name="m_nu",
+                value=m_nu,
+                latex_label=r"$\sum m_\nu$",
+                bounds=(0.0, np.inf),
+            ),
+            Omega_k=Parameter(name="Omega_k", value=Omega_k, latex_label=r"$\Omega_k$"),
+            w0=Parameter(name="w0", value=w0, latex_label=r"$w_0$"),
+            wa=Parameter(name="wa", value=wa, latex_label=r"$w_a$"),
+        )
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "CosmologyParams":
         if "h" not in d:
             raise ValueError("Missing required parameter: h")
 
         h = d["h"]
 
-        # Handle Omega_b or Omega_b_h2
         if "Omega_b" in d:
             Omega_b = d["Omega_b"]
         elif "Omega_b_h2" in d:
@@ -137,7 +194,6 @@ class CosmologyParams:
         else:
             raise ValueError("Must provide either Omega_b or Omega_b_h2")
 
-        # Handle Omega_c or Omega_c_h2
         if "Omega_c" in d:
             Omega_c = d["Omega_c"]
         elif "Omega_c_h2" in d:
@@ -145,19 +201,17 @@ class CosmologyParams:
         else:
             raise ValueError("Must provide either Omega_c or Omega_c_h2")
 
-        # Required primordial parameters
         if "A_s" not in d:
             raise ValueError("Missing required parameter: A_s")
         if "n_s" not in d:
             raise ValueError("Missing required parameter: n_s")
 
-        return cls(
+        return cls.from_values(
             h=h,
             Omega_b=Omega_b,
             Omega_c=Omega_c,
             A_s=d["A_s"],
             n_s=d["n_s"],
-            # Handle both N_eff and Neff spellings
             N_eff=d.get("N_eff", d.get("Neff", 3.046)),
             m_nu=d.get("m_nu", 0.0),
             Omega_k=d.get("Omega_k", 0.0),
@@ -166,177 +220,128 @@ class CosmologyParams:
         )
 
     @classmethod
-    def from_config(cls, config: Config) -> CosmologyParams:
-        """
-        Create CosmologyParams from a Config object.
-
-        Extracts parameters from the [cosmology] section of the configuration.
-
-        Parameters
-        ----------
-        config : Config
-            Configuration object with cosmology parameters.
-
-        Returns
-        -------
-        CosmologyParams
-            New instance with parameters from config.
-        """
+    def from_config(cls, config: "Config") -> "CosmologyParams":
         cosmology_dict = config.get("cosmology", {})
-        # Filter to numeric values only (exclude nested sections like [cosmology.camb])
         params = {
             k: v for k, v in cosmology_dict.items() if isinstance(v, (int, float))
         }
         return cls.from_dict(params)
 
-    # --- Serialization ---
-
     def to_dict(self) -> dict[str, Any]:
-        """
-        Convert to dictionary containing primary parameters.
-
-        Returns
-        -------
-        dict
-            Dictionary with all dataclass fields (primary parameters only,
-            not computed properties).
-        """
-        return asdict(self)
-
-    # --- Backend Conversion ---
+        return {
+            "h": self.h.value,
+            "Omega_b": self.Omega_b.value,
+            "Omega_c": self.Omega_c.value,
+            "A_s": self.A_s.value,
+            "n_s": self.n_s.value,
+            "N_eff": self.N_eff.value,
+            "m_nu": self.m_nu.value,
+            "Omega_k": self.Omega_k.value,
+            "w0": self.w0.value,
+            "wa": self.wa.value,
+        }
 
     def to_camb_params(self) -> dict[str, Any]:
-        """
-        Convert to CAMB parameter dictionary.
-
-        Returns
-        -------
-        dict
-            Dictionary with CAMB-formatted cosmological parameters.
-            Keys: H0, ombh2, omch2, omk, ns, As, nnu, mnu.
-
-        Notes
-        -----
-        Dark energy parameters (w0, wa) are included if non-standard.
-        CAMB handles these via the DarkEnergy module.
-        """
         params: dict[str, Any] = {
             "H0": self.H0,
             "ombh2": self.Omega_b_h2,
             "omch2": self.Omega_c_h2,
-            "omk": self.Omega_k,
-            "ns": self.n_s,
-            "As": self.A_s,
-            "nnu": self.N_eff,
-            "mnu": self.m_nu,
+            "omk": self.Omega_k.value,
+            "ns": self.n_s.value,
+            "As": self.A_s.value,
+            "nnu": self.N_eff.value,
+            "mnu": self.m_nu.value,
         }
-        # Include dark energy parameters if non-standard
-        if self.w0 != -1.0 or self.wa != 0.0:
-            params["w"] = self.w0
-            params["wa"] = self.wa
+        if self.w0.value != -1.0 or self.wa.value != 0.0:
+            params["w"] = self.w0.value
+            params["wa"] = self.wa.value
         return params
 
     def to_class_params(self) -> dict[str, Any]:
-        """
-        Convert to CLASS parameter dictionary.
-
-        Returns
-        -------
-        dict
-            Dictionary with CLASS-formatted cosmological parameters.
-            Keys: h, omega_b, omega_cdm, Omega_k, n_s, A_s, N_eff.
-
-        Notes
-        -----
-        Neutrino mass (m_ncdm) is only included if m_nu > 0.
-        Dark energy parameters are included if non-standard.
-        """
         params: dict[str, Any] = {
-            "h": self.h,
+            "h": self.h.value,
             "omega_b": self.Omega_b_h2,
             "omega_cdm": self.Omega_c_h2,
-            "Omega_k": self.Omega_k,
-            "n_s": self.n_s,
-            "A_s": self.A_s,
-            "N_eff": self.N_eff,
+            "Omega_k": self.Omega_k.value,
+            "n_s": self.n_s.value,
+            "A_s": self.A_s.value,
+            "N_eff": self.N_eff.value,
         }
-        if self.m_nu > 0:
-            params["m_ncdm"] = self.m_nu
-        if self.w0 != -1.0 or self.wa != 0.0:
-            # CLASS uses fluid dark energy model
-            params["Omega_Lambda"] = 0  # Let CLASS compute from closure
-            params["w0_fld"] = self.w0
-            params["wa_fld"] = self.wa
+        if self.m_nu.value > 0:
+            params["m_ncdm"] = self.m_nu.value
+        if self.w0.value != -1.0 or self.wa.value != 0.0:
+            params["Omega_Lambda"] = 0
+            params["w0_fld"] = self.w0.value
+            params["wa_fld"] = self.wa.value
         return params
 
-    # --- Fisher Matrix Support ---
 
-    def perturb(
-        self, param_name: str, delta: float, relative: bool = False
-    ) -> CosmologyParams:
-        """
-        Return new CosmologyParams with one parameter perturbed.
+@dataclass
+class ParameterList:
+    cosmology_params: CosmologyParams
+    tracer_params: list[Parameter] = field(default_factory=list)
 
-        Parameters
-        ----------
-        param_name : str
-            Name of parameter to perturb (e.g., "h", "Omega_b", "n_s").
-        delta : float
-            Perturbation amount (absolute or relative).
-        relative : bool, optional
-            If True, delta is interpreted as fractional (param *= 1 + delta).
-            If False, delta is added directly (param += delta).
-            Default is False.
+    def active_params(self) -> list[Parameter]:
+        active = [
+            getattr(self.cosmology_params, name)
+            for name in [
+                "h",
+                "Omega_b",
+                "Omega_c",
+                "A_s",
+                "n_s",
+                "N_eff",
+                "m_nu",
+                "Omega_k",
+                "w0",
+                "wa",
+            ]
+            if getattr(self.cosmology_params, name).is_active
+        ]
+        active.extend([p for p in self.tracer_params if p.is_active])
+        return active
 
-        Returns
-        -------
-        CosmologyParams
-            New instance with perturbed parameter. The original instance
-            is unchanged.
+    def all_params(self) -> list[Parameter]:
+        params = [
+            getattr(self.cosmology_params, name)
+            for name in [
+                "h",
+                "Omega_b",
+                "Omega_c",
+                "A_s",
+                "n_s",
+                "N_eff",
+                "m_nu",
+                "Omega_k",
+                "w0",
+                "wa",
+            ]
+        ]
+        params.extend(self.tracer_params)
+        return params
 
-        Raises
-        ------
-        ValueError
-            If param_name is not a valid parameter name.
+    def get_parameter(self, name: str) -> Parameter:
+        cosmo_names = [
+            "h",
+            "Omega_b",
+            "Omega_c",
+            "A_s",
+            "n_s",
+            "N_eff",
+            "m_nu",
+            "Omega_k",
+            "w0",
+            "wa",
+        ]
+        if name in cosmo_names:
+            return getattr(self.cosmology_params, name)
+        for param in self.tracer_params:
+            if param.name == name:
+                return param
+        raise ValueError(f"Unknown parameter: {name}")
 
-        Examples
-        --------
-        >>> params = CosmologyParams(h=0.7, Omega_b=0.05, Omega_c=0.25,
-        ...                          A_s=2e-9, n_s=0.96)
-        >>> perturbed = params.perturb("h", 0.01)
-        >>> perturbed.h
-        0.71
-        >>> params.h  # Original unchanged
-        0.7
-
-        >>> perturbed_rel = params.perturb("h", 0.01, relative=True)
-        >>> perturbed_rel.h
-        0.707
-        """
-        valid_names = self.parameter_names()
-        if param_name not in valid_names:
-            raise ValueError(
-                f"Unknown parameter: {param_name}. Valid names: {valid_names}"
-            )
-
-        current_value = getattr(self, param_name)
-        if relative:
-            new_value = current_value * (1 + delta)
-        else:
-            new_value = current_value + delta
-
-        # Create a copy with the updated parameter
-        new_params = copy.copy(self)
-        object.__setattr__(new_params, param_name, new_value)
-        return new_params
-
-    def parameter_names(self) -> list[str]:
-        """
-        Return list of parameter names that can be perturbed.
-
-        Returns
-        -------
-        list of str
-            Names of all primary parameters in this dataclass.
-        """
-        return [f.name for f in fields(self)]
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cosmology": self.cosmology_params.to_dict(),
+            "tracers": [p.to_dict() for p in self.tracer_params],
+        }
