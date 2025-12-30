@@ -54,6 +54,7 @@ class Parameter:
             name=self.name,
             value=new_value,
             latex_label=self.latex_label,
+            bounds=self.bounds,
             is_active=self.is_active,
         )
 
