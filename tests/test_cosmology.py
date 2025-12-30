@@ -1,6 +1,7 @@
+from typing import TYPE_CHECKING
+
 import numpy as np
 import pytest
-from typing import TYPE_CHECKING
 
 from corrtracers.cosmology import TransferFunction
 
@@ -249,7 +250,7 @@ def test_separable_transfer_functions(
     """
     Test that separable transfer function approximation is accurate.
 
-    The separable approximation T(k,z) ≈ T_k(k) × T_z(z) is not exact due to:
+    The separable approximation :math:`T(k,z) \\approx T_k(k) x T_z(z)` is not exact due to:
     1. Interpolation artifacts when evaluating factors separately
     2. Inherent k-z coupling in the transfer functions
 
