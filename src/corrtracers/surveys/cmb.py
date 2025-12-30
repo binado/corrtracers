@@ -6,7 +6,7 @@ from typing import Callable
 import numpy as np
 import numpy.typing as npt
 
-from scipy.interpolate import make_smoothing_spline
+from scipy.interpolate import make_smoothing_spline, BSpline
 
 from corrtracers.surveys.base import Survey, DATA_DIR
 
@@ -95,7 +95,7 @@ class CMBLensingSurvey(Survey):
         super().__init__(name=name, sky_area=sky_area)
         self._ells = np.atleast_1d(ells)
         self._noise = np.atleast_1d(noise)
-        self._spline = make_smoothing_spline(self._ells, self._noise)
+        self._spline: BSpline = make_smoothing_spline(self._ells, self._noise)
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         return self._spline(ells)

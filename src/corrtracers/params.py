@@ -212,7 +212,7 @@ class CosmologyParams:
             Omega_c=Omega_c,
             A_s=d["A_s"],
             n_s=d["n_s"],
-            N_eff=d.get("N_eff", d.get("Neff", 3.046)),
+            N_eff=float(d.get("N_eff", 3.046)),
             m_nu=d.get("m_nu", 0.0),
             Omega_k=d.get("Omega_k", 0.0),
             w0=d.get("w0", -1.0),

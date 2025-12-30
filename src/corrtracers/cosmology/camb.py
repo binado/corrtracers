@@ -99,8 +99,10 @@ class CAMBCosmology(BaseCosmology):
         self._results: Optional[camb.CAMBdata] = None
         self._derived_params: Optional[dict] = None
         self._interpolators: dict[str, Any] = {}
-        self._growth_function_interpolator = None
-        self._growth_rate_interpolator = None
+        self._growth_function_interpolator: Optional[scipy.interpolate.CubicSpline] = (
+            None
+        )
+        self._growth_rate_interpolator: Optional[scipy.interpolate.CubicSpline] = None
         self._chi_array: Optional[np.ndarray] = None
         self._hubble_parameter_array: Optional[np.ndarray] = None
         self._hubble_parameter_inverse_Mpc_array: Optional[np.ndarray] = None
@@ -347,12 +349,20 @@ class CAMBCosmology(BaseCosmology):
     def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute linear growth factor D(z) normalized to D(z=0)=1."""
         z = np.asarray(z)
+        if self._growth_function_interpolator is None:
+            raise RuntimeError(
+                "Growth function interpolator not initialized. Call _set_background() first."
+            )
         dd = self._growth_function_interpolator(z)
         return np.nan_to_num(dd, nan=0.0)
 
     def growth_rate(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute growth rate f(z) = d ln D / d ln a."""
         z = np.asarray(z)
+        if self._growth_rate_interpolator is None:
+            raise RuntimeError(
+                "Growth rate interpolator not initialized. Call _set_background() first."
+            )
         f = self._growth_rate_interpolator(z)
         return np.nan_to_num(f, nan=0.0)
 

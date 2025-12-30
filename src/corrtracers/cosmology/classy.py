@@ -213,8 +213,8 @@ class CLASSQuantities:
         self.cosmo.set(params)
         self.cosmo.compute()
 
-        self._derived_params = None
-        self._interpolators = {}
+        self._derived_params: Optional[dict[str, float]] = None
+        self._interpolators: dict[str, scipy.interpolate.RectBivariateSpline] = {}
         self._set_background()
         self._set_interpolators()
 
