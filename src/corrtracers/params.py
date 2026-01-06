@@ -112,6 +112,19 @@ class CosmologyParams:
     w0: Parameter
     wa: Parameter
 
+    _PARAM_NAMES: list[str] = [
+        "h",
+        "Omega_b",
+        "Omega_c",
+        "A_s",
+        "n_s",
+        "N_eff",
+        "m_nu",
+        "Omega_k",
+        "w0",
+        "wa",
+    ]
+
     @property
     def H0(self) -> float:
         return 100.0 * self.h.value
@@ -281,6 +294,60 @@ class CosmologyParams:
             params["wa_fld"] = self.wa.value
         return params
 
+    def with_perturbed_parameter(
+        self,
+        param_name: str,
+        delta: float = 1e-3,
+        relative: bool = True,
+    ) -> "CosmologyParams":
+        """
+        Return new CosmologyParams with one parameter shifted.
+
+        Parameters
+        ----------
+        param_name : str
+            Name of parameter to perturb (e.g., "h", "Omega_b", "Omega_c")
+        delta : float
+            Perturbation amount
+        relative : bool
+            If True, delta is fractional; if False, absolute
+
+        Returns
+        -------
+        CosmologyParams
+            New instance with perturbed parameter
+
+        Raises
+        ------
+        AttributeError
+            If param_name is not a valid cosmology parameter
+        TypeError
+            If the parameter is not a Parameter instance
+        """
+        if param_name not in self._PARAM_NAMES:
+            raise AttributeError(
+                f"Unknown cosmology parameter: '{param_name}'. "
+                f"Valid parameters: {', '.join(self._PARAM_NAMES)}"
+            )
+
+        current_param = getattr(self, param_name)
+        if not isinstance(current_param, Parameter):
+            raise TypeError(
+                f"'{param_name}' is not a Parameter instance (got {type(current_param).__name__}). "
+                f"Use one of: {', '.join(self._PARAM_NAMES)}"
+            )
+        shifted_param = current_param.shift(delta, relative)
+
+        # Build kwargs for all parameters
+        kwargs = {}
+        for name in self._PARAM_NAMES:
+            if name == param_name:
+                kwargs[name] = shifted_param
+            else:
+                kwargs[name] = getattr(self, name)
+
+        return CosmologyParams(**kwargs)
+
 
 @dataclass
 class ParameterList:
@@ -290,18 +357,7 @@ class ParameterList:
     def active_params(self) -> list[Parameter]:
         active = [
             getattr(self.cosmology_params, name)
-            for name in [
-                "h",
-                "Omega_b",
-                "Omega_c",
-                "A_s",
-                "n_s",
-                "N_eff",
-                "m_nu",
-                "Omega_k",
-                "w0",
-                "wa",
-            ]
+            for name in CosmologyParams._PARAM_NAMES
             if getattr(self.cosmology_params, name).is_active
         ]
         active.extend([p for p in self.tracer_params if p.is_active])
@@ -310,36 +366,13 @@ class ParameterList:
     def all_params(self) -> list[Parameter]:
         params = [
             getattr(self.cosmology_params, name)
-            for name in [
-                "h",
-                "Omega_b",
-                "Omega_c",
-                "A_s",
-                "n_s",
-                "N_eff",
-                "m_nu",
-                "Omega_k",
-                "w0",
-                "wa",
-            ]
+            for name in CosmologyParams._PARAM_NAMES
         ]
         params.extend(self.tracer_params)
         return params
 
     def get_parameter(self, name: str) -> Parameter:
-        cosmo_names = [
-            "h",
-            "Omega_b",
-            "Omega_c",
-            "A_s",
-            "n_s",
-            "N_eff",
-            "m_nu",
-            "Omega_k",
-            "w0",
-            "wa",
-        ]
-        if name in cosmo_names:
+        if name in CosmologyParams._PARAM_NAMES:
             return getattr(self.cosmology_params, name)
         for param in self.tracer_params:
             if param.name == name:
