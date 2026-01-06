@@ -230,8 +230,35 @@ def compute_fisher_analysis(
     -------
     FisherResult
         Complete Fisher analysis result
+
+    Raises
+    ------
+    ValueError
+        If cl_derivatives keys do not match active parameter names
     """
-    fisher_matrix = compute_fisher_matrix(cl_derivatives, cl_matrix, ells, f_sky)
+    # Get active parameter names in canonical order
+    active_params = parameters.active_params()
+    active_names = {p.name for p in active_params}
+    derivative_names = set(cl_derivatives.keys())
+
+    # Validate that derivative keys match active parameters exactly
+    if derivative_names != active_names:
+        missing = active_names - derivative_names
+        extra = derivative_names - active_names
+        msg_parts = []
+        if missing:
+            msg_parts.append(f"missing parameters: {sorted(missing)}")
+        if extra:
+            msg_parts.append(f"extra parameters: {sorted(extra)}")
+        raise ValueError(
+            f"cl_derivatives keys do not match active parameters. "
+            f"{'; '.join(msg_parts)}"
+        )
+
+    # Reorder cl_derivatives to match parameters.active_params() ordering
+    ordered_derivatives = {p.name: cl_derivatives[p.name] for p in active_params}
+
+    fisher_matrix = compute_fisher_matrix(ordered_derivatives, cl_matrix, ells, f_sky)
 
     return FisherResult(
         matrix=fisher_matrix,
