@@ -180,16 +180,17 @@ def compute_dcl_dtheta(
                 f"Using absolute step size {delta} instead of relative."
             )
 
-    # Forward step: theta + delta
-    observable_updater(parameter.name, fiducial_value + step)
-    cl_plus = compute_cl_matrix(pair_index, ells, k, include_noise=include_noise)
+    try:
+        # Forward step: theta + delta
+        observable_updater(parameter.name, fiducial_value + step)
+        cl_plus = compute_cl_matrix(pair_index, ells, k, include_noise=include_noise)
 
-    # Backward step: theta - delta
-    observable_updater(parameter.name, fiducial_value - step)
-    cl_minus = compute_cl_matrix(pair_index, ells, k, include_noise=include_noise)
-
-    # Restore fiducial
-    observable_updater(parameter.name, fiducial_value)
+        # Backward step: theta - delta
+        observable_updater(parameter.name, fiducial_value - step)
+        cl_minus = compute_cl_matrix(pair_index, ells, k, include_noise=include_noise)
+    finally:
+        # Always restore fiducial, even if an exception occurred
+        observable_updater(parameter.name, fiducial_value)
 
     # Central difference
     dcl_dtheta = (cl_plus - cl_minus) / (2 * step)
