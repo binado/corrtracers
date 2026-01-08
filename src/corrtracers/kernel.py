@@ -693,6 +693,22 @@ class DensityPNGKernel(DensityKernel):
         b_phi = 2 * (bias - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
         return b_phi * self.f_NL * dn_dchi
 
+    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
+        """
+        Compute ell prefactor for PNG kernel.
+
+        Parameters
+        ----------
+        ell : np.ndarray
+            Multipole moments
+
+        Returns
+        -------
+        np.ndarray
+            Ell prefactor values
+        """
+        return -1 * np.ones_like(ells)
+
 
 class CMBLensingKernel(Kernel):
     """
