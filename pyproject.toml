@@ -30,6 +30,7 @@ corrtracers = { path = ".", editable = true }
 
 [tool.pixi.tasks]
 compare-lensing-cls = "python scripts/compare_lensing_cls.py"
+fnl-analysis = "python scripts/f_nl_analysis.py"
 
 [tool.pixi.dependencies]
 numpy = ">=2.3.2,<3"
