@@ -5,7 +5,7 @@ This module provides a single-source-of-truth for cosmological parameters,
 with methods for serialization and backend-specific conversion.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -112,18 +112,10 @@ class CosmologyParams:
     w0: Parameter
     wa: Parameter
 
-    _PARAM_NAMES: list[str] = [
-        "h",
-        "Omega_b",
-        "Omega_c",
-        "A_s",
-        "n_s",
-        "N_eff",
-        "m_nu",
-        "Omega_k",
-        "w0",
-        "wa",
-    ]
+    @classmethod
+    def param_names(cls) -> list[str]:
+        """Dynamically get parameter names from fields."""
+        return [f.name for f in fields(cls)]
 
     @property
     def H0(self) -> float:
@@ -324,23 +316,23 @@ class CosmologyParams:
         TypeError
             If the parameter is not a Parameter instance
         """
-        if param_name not in self._PARAM_NAMES:
+        if param_name not in self.param_names():
             raise AttributeError(
                 f"Unknown cosmology parameter: '{param_name}'. "
-                f"Valid parameters: {', '.join(self._PARAM_NAMES)}"
+                f"Valid parameters: {', '.join(self.param_names())}"
             )
 
         current_param = getattr(self, param_name)
         if not isinstance(current_param, Parameter):
             raise TypeError(
                 f"'{param_name}' is not a Parameter instance (got {type(current_param).__name__}). "
-                f"Use one of: {', '.join(self._PARAM_NAMES)}"
+                f"Use one of: {', '.join(self.param_names())}"
             )
         shifted_param = current_param.shift(delta, relative)
 
         # Build kwargs for all parameters
         kwargs = {}
-        for name in self._PARAM_NAMES:
+        for name in self.param_names():
             if name == param_name:
                 kwargs[name] = shifted_param
             else:
@@ -357,7 +349,7 @@ class ParameterList:
     def active_params(self) -> list[Parameter]:
         active = [
             getattr(self.cosmology_params, name)
-            for name in CosmologyParams._PARAM_NAMES
+            for name in CosmologyParams.param_names()
             if getattr(self.cosmology_params, name).is_active
         ]
         active.extend([p for p in self.tracer_params if p.is_active])
@@ -366,13 +358,13 @@ class ParameterList:
     def all_params(self) -> list[Parameter]:
         params = [
             getattr(self.cosmology_params, name)
-            for name in CosmologyParams._PARAM_NAMES
+            for name in CosmologyParams.param_names()
         ]
         params.extend(self.tracer_params)
         return params
 
     def get_parameter(self, name: str) -> Parameter:
-        if name in CosmologyParams._PARAM_NAMES:
+        if name in CosmologyParams.param_names():
             return getattr(self.cosmology_params, name)
         for param in self.tracer_params:
             if param.name == name:
