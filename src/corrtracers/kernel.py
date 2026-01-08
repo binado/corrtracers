@@ -699,7 +699,7 @@ class DensityPNGKernel(DensityKernel):
 
         Parameters
         ----------
-        ell : np.ndarray
+        ells : np.ndarray
             Multipole moments
 
         Returns
