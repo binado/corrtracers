@@ -15,7 +15,7 @@ import logging
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List
+from typing import List
 
 import numpy as np
 
@@ -59,20 +59,12 @@ class FisherParams:
     relative: bool = True
 
 
-def create_observable_updater(
-    observables: List[Observable],
-    cosmology_params: CosmologyParams,
-    integration_params: IntegrationParams,
-    survey_names: List[str],
-    input_dir: Path,
-    alpha: float,
-    galaxy_bias: BiasParams,
-) -> Callable[[str, float], None]:
+class ObservableUpdater:
     """
-    Create a function that updates observables when a parameter changes.
+    Updates observables when parameters change for Fisher matrix computation.
 
-    This factory creates an updater that can modify cosmology and bias
-    parameters for all observables.
+    This class encapsulates the logic for updating cosmology and kernel parameters,
+    providing a cleaner interface than a closure with mutable state.
 
     Parameters
     ----------
@@ -82,75 +74,51 @@ def create_observable_updater(
         Current cosmology parameters
     integration_params : IntegrationParams
         Integration parameters
-    survey_names : List[str]
-        Survey names
-    input_dir : Path
-        Input directory
-    alpha : float
-        Velocity uncertainty
-    galaxy_bias : BiasParams
-        Galaxy bias parameters
-
-    Returns
-    -------
-    Callable[[str, float], None]
-        Function that updates observables for a given parameter change
     """
-    # Store state that will be mutated
-    state = {
-        "cosmology": None,
-        "cosmology_params": cosmology_params,
-    }
 
-    def updater(param_name: str, new_value: float) -> None:
+    def __init__(
+        self,
+        observables: List[Observable],
+        cosmology_params: CosmologyParams,
+        integration_params: IntegrationParams,
+    ):
+        self.observables = observables
+        self.cosmology_params = cosmology_params
+        self.integration_params = integration_params
+
+    def __call__(self, param_name: str, new_value: float) -> None:
         """Update all observables for parameter change."""
-        # Check if cosmology parameter
-        cosmo_param_names = [
-            "h",
-            "Omega_b",
-            "Omega_c",
-            "A_s",
-            "n_s",
-            "N_eff",
-            "m_nu",
-            "Omega_k",
-            "w0",
-            "wa",
-        ]
-
-        if param_name in cosmo_param_names:
-            # Create new cosmology with perturbed parameter
-            current_value = getattr(state["cosmology_params"], param_name).value
-            delta = new_value - current_value
-            new_cosmo_params = state["cosmology_params"].with_perturbed_parameter(
-                param_name, delta=delta, relative=False
-            )
-            new_cosmology = create_cosmology(new_cosmo_params, integration_params)
-
-            # Update all observables
-            for obs in observables:
-                obs.cosmology = new_cosmology
-                for kernel in obs.kernels:
-                    kernel.cosmology = new_cosmology
-                obs.clear_cache()
-
-            state["cosmology"] = new_cosmology
-
+        if param_name in CosmologyParams.param_names():
+            self._update_cosmology(param_name, new_value)
         elif param_name == "f_NL":
-            # Update f_NL in PNG kernels
-            for obs in observables:
-                for kernel in obs.kernels:
-                    if isinstance(kernel, DensityPNGKernel):
-                        kernel.f_NL = new_value
-                obs.clear_cache()
-
+            self._update_fnl(new_value)
         elif param_name.startswith("bias_"):
-            # Update bias (would need more sophisticated handling for per-tracer bias)
             logger.warning(
                 f"Bias parameter updates not yet fully implemented: {param_name}"
             )
 
-    return updater
+    def _update_cosmology(self, param_name: str, new_value: float) -> None:
+        """Update cosmology parameter and propagate to observables."""
+        current_value = getattr(self.cosmology_params, param_name).value
+        delta = new_value - current_value
+        new_cosmo_params = self.cosmology_params.with_perturbed_parameter(
+            param_name, delta=delta, relative=False
+        )
+        new_cosmology = create_cosmology(new_cosmo_params, self.integration_params)
+
+        for obs in self.observables:
+            obs.cosmology = new_cosmology
+            for kernel in obs.kernels:
+                kernel.cosmology = new_cosmology
+            obs.clear_cache()
+
+    def _update_fnl(self, new_value: float) -> None:
+        """Update f_NL in PNG kernels."""
+        for obs in self.observables:
+            for kernel in obs.kernels:
+                if isinstance(kernel, DensityPNGKernel):
+                    kernel.f_NL = new_value
+            obs.clear_cache()
 
 
 def setup_fisher_observables(
@@ -422,14 +390,10 @@ def compute_fisher(
     )
 
     # Create updater
-    updater = create_observable_updater(
+    updater = ObservableUpdater(
         observables=observables,
         cosmology_params=cosmology_params,
         integration_params=integration_params,
-        survey_names=survey_names,
-        input_dir=input_dir,
-        alpha=alpha,
-        galaxy_bias=galaxy_bias,
     )
 
     # Compute derivatives
