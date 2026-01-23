@@ -1,4 +1,4 @@
-from typing import Any, Literal, Optional, Sequence
+from typing import Any, Literal, Sequence
 
 import camb
 import camb.model
@@ -23,7 +23,7 @@ def get_camb_parameters(
     neutrino_hierarchy: str = "degenerate",
     matter_power_spectrum: Literal["linear", "nonlinear"] = "linear",
     redshift_spacing: Literal["linear", "geometric"] = "geometric",
-    windows: Optional[Sequence[SplinedSourceWindow]] = None,
+    windows: Sequence[SplinedSourceWindow] | None = None,
     accuracy_boost: int = 4,
     **kwargs,
 ) -> camb.CAMBparams:
@@ -89,23 +89,23 @@ class CAMBCosmology(BaseCosmology):
         self,
         camb_params: camb.CAMBparams,
         z: np.ndarray,
-        cosmology_params: Optional[CosmologyParams] = None,
+        cosmology_params: CosmologyParams | None = None,
     ):
         self._camb_params = camb_params
         self._redshift_array = z
         self._cosmology_params = cosmology_params
 
         # Lazy-initialized attributes from CAMBQuantities
-        self._results: Optional[camb.CAMBdata] = None
-        self._derived_params: Optional[dict] = None
+        self._results: camb.CAMBdata | None = None
+        self._derived_params: dict | None = None
         self._interpolators: dict[str, Any] = {}
-        self._growth_function_interpolator: Optional[scipy.interpolate.CubicSpline] = (
+        self._growth_function_interpolator: scipy.interpolate.CubicSpline | None = (
             None
         )
-        self._growth_rate_interpolator: Optional[scipy.interpolate.CubicSpline] = None
-        self._chi_array: Optional[np.ndarray] = None
-        self._hubble_parameter_array: Optional[np.ndarray] = None
-        self._hubble_parameter_inverse_Mpc_array: Optional[np.ndarray] = None
+        self._growth_rate_interpolator: scipy.interpolate.CubicSpline | None = None
+        self._chi_array: np.ndarray | None = None
+        self._hubble_parameter_array: np.ndarray | None = None
+        self._hubble_parameter_inverse_Mpc_array: np.ndarray | None = None
 
         # Transfer function caches
         self._transfer_interpolators: dict[TransferFunction, Any] = {}
@@ -125,7 +125,7 @@ class CAMBCosmology(BaseCosmology):
         cls,
         camb_params: camb.CAMBparams,
         z: np.ndarray,
-        cosmology_params: Optional[CosmologyParams] = None,
+        cosmology_params: CosmologyParams | None = None,
     ) -> "CAMBCosmology":
         """
         Create CAMBCosmology from pre-configured CAMB parameters.
@@ -163,7 +163,7 @@ class CAMBCosmology(BaseCosmology):
         neutrino_hierarchy: str = "degenerate",
         matter_power_spectrum: Literal["linear", "nonlinear"] = "linear",
         redshift_spacing: Literal["linear", "geometric"] = "geometric",
-        windows: Optional[Sequence[SplinedSourceWindow]] = None,
+        windows: Sequence[SplinedSourceWindow] | None = None,
         accuracy_boost: int = 4,
     ) -> "CAMBCosmology":
         """

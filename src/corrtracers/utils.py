@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -172,9 +172,9 @@ def create_array(
 def get_key_recursive(
     dictionary: dict,
     *keys: str,
-    sep: Optional[str] = None,
+    sep: str | None = None,
     silent: bool = False,
-    fallback: Optional[Any] = None,
+    fallback: Any | None = None,
 ) -> Any:
     iter = keys if sep is None else keys[0].split(sep)
     res = dictionary
@@ -193,20 +193,20 @@ def get_config_key(
     config: dict,
     key: str,
     sep: str = ".",
-    default: Optional[Any] = None,
+    default: Any | None = None,
 ):
     silent = default is not None
     return get_key_recursive(config, key, sep=sep, silent=silent, fallback=default)
 
 
-def get_required(config: Dict[str, Any], key: str):
+def get_required(config: dict[str, Any], key: str):
     try:
         return config[key]
     except KeyError:
         raise KeyError(f"{key} is a required argument for setting the cosmology")
 
 
-def get_either(config: Dict[str, Any], key_1: str, key_2: str):
+def get_either(config: dict[str, Any], key_1: str, key_2: str):
     value_1 = config.get(key_1)
     value_2 = config.get(key_2)
     if value_1 is None and value_2 is None:

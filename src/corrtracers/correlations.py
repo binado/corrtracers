@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, Literal, Optional, Union
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -95,8 +95,8 @@ class AngularPowerSpectrum:
     tracer_type_i: TracerType
     tracer_type_j: TracerType
     method: Literal["fftlog", "limber"]
-    survey: Optional[str] = None
-    covariance: Optional[Union[npt.NDArray, Dict[str, npt.NDArray]]] = field(
+    survey: str | None = None
+    covariance: npt.NDArray | dict[str, npt.NDArray] | None = field(
         default=None, repr=False
     )
 
@@ -145,7 +145,7 @@ class AngularPowerSpectrum:
         """
         return self.tracer_type_i == self.tracer_type_j
 
-    def to_file(self, base_path: Optional[Path] = None) -> None:
+    def to_file(self, base_path: Path | None = None) -> None:
         """Save the angular power spectrum to a .npz file.
 
         Parameters
@@ -166,7 +166,7 @@ class AngularPowerSpectrum:
         else:
             filepath = Path(filename)
 
-        save_dict: Dict[str, npt.NDArray] = {"cl": self.cl, "ells": self.ells}
+        save_dict: dict[str, npt.NDArray] = {"cl": self.cl, "ells": self.ells}
 
         if self.covariance is not None:
             if isinstance(self.covariance, dict):
@@ -211,11 +211,11 @@ class AngularPowerSpectrum:
         method_literal: Literal["fftlog", "limber"] = method  # type: ignore
 
         # Load covariance if present
-        covariance: Optional[Union[npt.NDArray, Dict[str, npt.NDArray]]] = None
+        covariance: npt.NDArray | dict[str, npt.NDArray] | None = None
         if "covariance" in data:
             covariance = data["covariance"]
         else:
-            cov_dict: Dict[str, npt.NDArray] = {}
+            cov_dict: dict[str, npt.NDArray] = {}
             for key in data.files:
                 if key.startswith("covariance_"):
                     cov_key = key.replace("covariance_", "")

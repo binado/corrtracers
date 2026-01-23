@@ -1,6 +1,5 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Dict, Optional
 
 import numpy as np
 import numpy.typing as npt
@@ -65,14 +64,14 @@ class KernelInterpolator:
     k: np.ndarray
     kernel: np.ndarray
     ells: np.ndarray
-    _ell_map: Dict[float, int] = field(default_factory=dict, init=False)
+    _ell_map: dict[float, int] = field(default_factory=dict, init=False)
 
     def __post_init__(self):
         """Create ell map for indexing."""
         self._ell_map = {ell: i for i, ell in enumerate(self.ells)}
 
     def __call__(
-        self, k: npt.ArrayLike, ell: Optional[npt.ArrayLike] = None
+        self, k: npt.ArrayLike, ell: npt.ArrayLike | None = None
     ) -> np.ndarray:
         """
         Interpolate kernel to arbitrary k points for specified ells.
@@ -152,7 +151,7 @@ class Kernel(ABC):
         Cosmology instance for computing distances and growth
     z : np.ndarray
         Redshift array
-    _kernel : Optional[KernelInterpolator]
+    _kernel : KernelInterpolator | None
         Cached kernel after compute_kernel() is called
 
     Examples
@@ -187,7 +186,7 @@ class Kernel(ABC):
         """
         self.cosmology = cosmology
         self.z = np.asarray(z)
-        self._kernel: Optional[KernelInterpolator] = None
+        self._kernel: KernelInterpolator | None = None
 
     @property
     def chi(self) -> np.ndarray:
@@ -195,7 +194,7 @@ class Kernel(ABC):
         return self.cosmology.comoving_radial_distance(self.z)
 
     @abstractmethod
-    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+    def window_function(self, chi: np.ndarray | None = None) -> np.ndarray:
         """
         Compute radial window function W(chi).
 
@@ -493,7 +492,7 @@ class DensityKernel(Kernel):
         cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         bias: npt.ArrayLike = 1.0,
-        z: Optional[npt.ArrayLike] = None,
+        z: npt.ArrayLike | None = None,
     ) -> "DensityKernel":
         """
         Create DensityKernel from a Survey instance.
@@ -547,7 +546,7 @@ class DensityKernel(Kernel):
 
         return dn_dchi
 
-    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+    def window_function(self, chi: np.ndarray | None = None) -> np.ndarray:
         """
         Compute density window function.
 
@@ -624,7 +623,7 @@ class DensityPNGKernel(DensityKernel):
         cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         bias: npt.ArrayLike = 1.0,
-        z: Optional[npt.ArrayLike] = None,
+        z: npt.ArrayLike | None = None,
         f_NL: float = 0.0,
         p: float = 1.0,
     ) -> "DensityPNGKernel":
@@ -657,7 +656,7 @@ class DensityPNGKernel(DensityKernel):
             return cls(cosmology, z_new, nz_new, bias, f_NL, p)
         return cls(cosmology, survey.z, survey.normalized_nz, bias, f_NL, p)
 
-    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+    def window_function(self, chi: np.ndarray | None = None) -> np.ndarray:
         """
         Compute density window function with PNG correction.
         Assumes the universal relation for the local PNG bias coefficient.
@@ -799,7 +798,7 @@ class CMBLensingKernel(Kernel):
 
         super().__init__(cosmology_cmb, z_cmb)
 
-    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+    def window_function(self, chi: np.ndarray | None = None) -> np.ndarray:
         """
         Compute CMB lensing window function.
 
@@ -905,7 +904,7 @@ class PeculiarVelocityKernel(Kernel):
         cls,
         cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
-        z: Optional[npt.ArrayLike] = None,
+        z: npt.ArrayLike | None = None,
     ) -> "PeculiarVelocityKernel":
         """
         Create PeculiarVelocityKernel from a Survey instance.
@@ -957,7 +956,7 @@ class PeculiarVelocityKernel(Kernel):
 
         return dn_dchi
 
-    def window_function(self, chi: Optional[np.ndarray] = None) -> np.ndarray:
+    def window_function(self, chi: np.ndarray | None = None) -> np.ndarray:
         """
         Compute peculiar velocity window function.
 

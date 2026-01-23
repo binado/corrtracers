@@ -1,6 +1,6 @@
 import numbers
 import warnings
-from typing import Literal, Optional
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -184,7 +184,7 @@ class CLASSQuantities:
         lmax: int,
         npoints: int,
         *,
-        params: Optional[dict] = None,
+        params: dict | None = None,
         matter_power_spectrum: Literal["linear", "nonlinear"] = "nonlinear",
         redshift_spacing: Literal["linear", "geometric"] = "geometric",
         accuracy_boost: float = 1.5,
@@ -213,7 +213,7 @@ class CLASSQuantities:
         self.cosmo.set(params)
         self.cosmo.compute()
 
-        self._derived_params: Optional[dict[str, float]] = None
+        self._derived_params: dict[str, float] | None = None
         self._interpolators: dict[str, scipy.interpolate.RectBivariateSpline] = {}
         self._set_background()
         self._set_interpolators()
@@ -361,7 +361,7 @@ class CLASSQuantities:
         )
 
     def get_background_arrays(
-        self, redshift_array: Optional[np.ndarray] = None
+        self, redshift_array: np.ndarray | None = None
     ) -> dict[str, np.ndarray]:
         """
         Compute background quantities at given redshifts.
@@ -508,7 +508,7 @@ class CLASSCosmology(BaseCosmology):
     def __init__(
         self,
         quantities: CLASSQuantities,
-        cosmology_params: Optional[CosmologyParams] = None,
+        cosmology_params: CosmologyParams | None = None,
     ):
         self.quantities = quantities
         self._cosmology_params = cosmology_params

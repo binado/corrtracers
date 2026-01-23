@@ -1,6 +1,5 @@
 """FFTLog utilities for computing radial integrals with spherical Bessel functions."""
 
-from typing import Tuple
 
 import fftloggin
 import numpy as np
@@ -17,7 +16,7 @@ def create_fftlog_and_grid(
     lowring: bool,
     derivative_order: int = 0,
     padding_nfolds: int = 1,
-) -> Tuple[fftloggin.FFTLog, fftloggin.Grid, np.ndarray]:
+) -> tuple[fftloggin.FFTLog, fftloggin.Grid, np.ndarray]:
     """
     Create FFTLog instance and grid for computing radial integrals.
 
@@ -76,7 +75,7 @@ def radial_integral(
     integrand: np.ndarray,
     num_workers: int = 1,
     **kwargs,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Compute radial integral using FFTLog.
 

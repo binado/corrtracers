@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional, Union
+from typing import Any
 from pathlib import Path
 
 import numpy as np
@@ -28,12 +28,12 @@ def _save_obj(parent: h5py.Group, name: str, obj: Any, **kwargs) -> None:
 
 
 def save_dict_to_hdf5(
-    d: Dict[str, Any],
-    filename: Union[str, Path],
+    d: dict[str, Any],
+    filename: str | Path,
     *,
     root: str = "/",
-    config: Optional[Config] = None,
-    attrs: Optional[Dict[str, Any]] = None,
+    config: Config | None = None,
+    attrs: dict[str, Any] | None = None,
     **kwargs,
 ) -> None:
     with h5py.File(filename, "w", libver="latest") as f:
@@ -51,19 +51,19 @@ def save_dict_to_hdf5(
 
 def load_dict_from_hdf5(
     filename: str, *, root: str = "/"
-) -> Union[np.ndarray, Dict[str, Any]]:
+) -> np.ndarray | dict[str, Any]:
     with h5py.File(filename, "r") as f:
         if root not in f:
             return {}
-        tree: Dict[str, Any] = {}
+        tree: dict[str, Any] = {}
 
-        def ensure_path(container: Dict[str, Any], parts: list[str]) -> Dict[str, Any]:
+        def ensure_path(container: dict[str, Any], parts: list[str]) -> dict[str, Any]:
             d = container
             for p in parts:
                 d = d.setdefault(p, {})
             return d
 
-        def visitor(name: str, obj: Union[h5py.Group, h5py.Dataset]) -> None:
+        def visitor(name: str, obj: h5py.Group | h5py.Dataset) -> None:
             parts = name.split("/") if name else []
             if isinstance(obj, h5py.Group):
                 # Ensure empty groups are preserved in the output dict

@@ -55,7 +55,7 @@ counts in cross-correlation studies.
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Literal, Optional
+from typing import TYPE_CHECKING, Callable, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -238,7 +238,7 @@ def compute_number_counts(
     nbar: npt.NDArray,
     sky_area: float,
     *,
-    cosmology: Optional["BaseCosmology"] = None,
+    cosmology: "BaseCosmology" | None = None,
     method: Literal["z3_approximation", "proper", "auto"] = "auto",
 ) -> npt.NDArray:
     """
