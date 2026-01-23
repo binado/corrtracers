@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 from pathlib import Path
 
 import numpy as np
@@ -8,8 +8,8 @@ import h5py
 
 from corrtracers.config import Config
 
-CONFIG_ATTR_KEY = "config"
-STRING_DTYPE = h5py.string_dtype(encoding="utf-8")
+CONFIG_ATTR_KEY: Final[str] = "config"
+STRING_DTYPE: Final = h5py.string_dtype(encoding="utf-8")
 
 
 def _save_obj(parent: h5py.Group, name: str, obj: Any, **kwargs) -> None:

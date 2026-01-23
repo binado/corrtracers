@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -15,8 +15,8 @@ from corrtracers.tracers import TracerType
 if TYPE_CHECKING:
     from corrtracers.observables import Observable
 
-TWO_OVER_PI = 2 / np.pi
-FOUR_PI = 4 * np.pi
+TWO_OVER_PI: Final[float] = 2 / np.pi
+FOUR_PI: Final[float] = 4 * np.pi
 
 
 @dataclass

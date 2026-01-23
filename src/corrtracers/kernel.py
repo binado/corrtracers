@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import Final
 
 import numpy as np
 import numpy.typing as npt
@@ -13,7 +14,7 @@ from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import safe_interpolate
 
-SPHERICAL_COLLAPSE_THRESHOLD = 1.686  # Critical density for collapse
+SPHERICAL_COLLAPSE_THRESHOLD: Final[float] = 1.686  # Critical density for collapse
 
 
 @njit(parallel=True)

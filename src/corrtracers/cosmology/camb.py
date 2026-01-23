@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal, Sequence
+from typing import Any, Final, Literal, Sequence
 
 import camb
 import camb.model
@@ -13,7 +13,7 @@ from corrtracers.cosmology.base import BaseCosmology, TransferFunction
 from corrtracers.params import CosmologyParams
 from corrtracers.utils import create_array
 
-N_POINTS_DEFAULT_CAMB = 256
+N_POINTS_DEFAULT_CAMB: Final[int] = 256
 
 
 def get_camb_parameters(

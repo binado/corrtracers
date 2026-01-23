@@ -2,9 +2,10 @@ import math
 from abc import ABC
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
-DATA_DIR = Path(__file__).resolve().parent.parent.parent.parent / "inputs"
-STERADIANS_IN_DEGREES_SQUARED = (math.pi / 180) ** 2
+DATA_DIR: Final[Path] = Path(__file__).resolve().parent.parent.parent.parent / "inputs"
+STERADIANS_IN_DEGREES_SQUARED: Final[float] = (math.pi / 180) ** 2
 
 
 @dataclass

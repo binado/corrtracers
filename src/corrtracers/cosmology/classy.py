@@ -16,7 +16,7 @@ from corrtracers.params import CosmologyParams
 from corrtracers.utils import create_array, get_either, get_required
 
 
-def get_class_cosmology_params(**kwargs):
+def get_class_cosmology_params(**kwargs) -> dict[str, Any]:
     """
     Convert config cosmology parameters to CLASS format.
 
@@ -43,7 +43,7 @@ def get_class_cosmology_params(**kwargs):
     return _get_class_cosmology_params_internal(**kwargs)
 
 
-def _get_class_cosmology_params_internal(**kwargs):
+def _get_class_cosmology_params_internal(**kwargs) -> dict[str, Any]:
     """Internal version without deprecation warning for backward compatibility."""
     h = get_required(kwargs, "h")
     key, value = get_either(kwargs, "Omega_c", "Omega_c_h2")

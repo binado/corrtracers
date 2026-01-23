@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -17,12 +17,12 @@ logger = logging.getLogger(__name__)
 try:
     import camb.model
 
-    _CAMB_TRANSFER_TOT = camb.model.Transfer_tot
-    _CAMB_TRANSFER_WEYL = camb.model.Transfer_Weyl
+    _CAMB_TRANSFER_TOT: Final[int] = camb.model.Transfer_tot
+    _CAMB_TRANSFER_WEYL: Final[int] = camb.model.Transfer_Weyl
 except ImportError:
     # Fallback values if CAMB is not installed (for non-CAMB backends)
-    _CAMB_TRANSFER_TOT = 7
-    _CAMB_TRANSFER_WEYL = 10
+    _CAMB_TRANSFER_TOT: Final[int] = 7
+    _CAMB_TRANSFER_WEYL: Final[int] = 10
 
 
 class TransferFunction(Enum):

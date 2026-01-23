@@ -1,17 +1,21 @@
+from typing import Literal
+
 import numpy as np
 
+BiasType = Literal["constant", "power_law"]
 
-def _constant_bias(redshift: np.ndarray, const: float):
+
+def _constant_bias(redshift: np.ndarray, const: float) -> np.ndarray:
     return const * np.ones_like(redshift)
 
 
-def _power_law_bias(redshift: np.ndarray, const: float, exponent: float):
+def _power_law_bias(redshift: np.ndarray, const: float, exponent: float) -> np.ndarray:
     return const * (1 + redshift) ** exponent
 
 
 def get_bias(
     redshift: np.ndarray,
-    bias_type: str,
+    bias_type: BiasType,
     const: float,
     exponent: float = 0,
 ) -> np.ndarray:

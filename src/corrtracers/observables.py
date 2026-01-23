@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Generic, TypeVar
+from typing import Generic, Self, TypeVar
 
 import numpy as np
 import numpy.typing as npt
@@ -372,7 +372,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         """
         super().__init__(cosmology, survey, kernels)
 
-    def add_density_kernel(self, bias: npt.ArrayLike) -> "NumberCounts":
+    def add_density_kernel(self, bias: npt.ArrayLike) -> Self:
         """
         Add density kernel contribution.
 
@@ -392,7 +392,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
 
     def add_density_png_kernel(
         self, bias: npt.ArrayLike, f_NL: float = 1, p: float = 1
-    ) -> "NumberCounts":
+    ) -> Self:
         """
         Add density PNG kernel contribution.
 
@@ -535,7 +535,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
 
     def add_peculiar_velocity_kernel(
         self, z: npt.ArrayLike | None = None
-    ) -> "PeculiarVelocity":
+    ) -> Self:
         """
         Add default peculiar velocity kernel.
 

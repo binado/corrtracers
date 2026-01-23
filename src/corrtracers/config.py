@@ -40,7 +40,7 @@ class ConfigException(Exception):
 class Config:
     def __init__(
         self,
-        config: dict,
+        config: dict[str, Any],
         sep: str = ".",
         config_file: str | Path | None = None,
     ):
@@ -65,7 +65,7 @@ class Config:
         config = json.loads(json_str)
         return cls(config, sep=sep)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return self._config
 
     def to_json(self, **kwargs) -> str:

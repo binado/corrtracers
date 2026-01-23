@@ -154,7 +154,7 @@ def decompose_separable_batched(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def multipole_damping_factor_from_sky_area_uncertainty(
     sky_area_uncertainty: float, degrees: bool = False
-):
+) -> float:
     if degrees:
         sky_area_uncertainty *= (np.pi / 180) ** 2
 
@@ -166,7 +166,7 @@ def create_array(
     xmax: float,
     num_points: int,
     spacing: Literal["linear", "geometric"] = "linear",
-):
+) -> np.ndarray:
     array_fn = np.geomspace if spacing == "geometric" else np.linspace
     return array_fn(xmin, xmax, num_points)
 
@@ -196,19 +196,19 @@ def get_config_key(
     key: str,
     sep: str = ".",
     default: Any | None = None,
-):
+) -> Any:
     silent = default is not None
     return get_key_recursive(config, key, sep=sep, silent=silent, fallback=default)
 
 
-def get_required(config: dict[str, Any], key: str):
+def get_required(config: dict[str, Any], key: str) -> Any:
     try:
         return config[key]
     except KeyError:
         raise KeyError(f"{key} is a required argument for setting the cosmology")
 
 
-def get_either(config: dict[str, Any], key_1: str, key_2: str):
+def get_either(config: dict[str, Any], key_1: str, key_2: str) -> tuple[str, Any]:
     value_1 = config.get(key_1)
     value_2 = config.get(key_2)
     if value_1 is None and value_2 is None:
