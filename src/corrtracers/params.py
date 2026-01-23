@@ -5,6 +5,8 @@ This module provides a single-source-of-truth for cosmological parameters,
 with methods for serialization and backend-specific conversion.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
