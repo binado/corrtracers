@@ -52,6 +52,8 @@ See Giani et al. 2023 (arXiv:2301.08381) for applications of number
 counts in cross-correlation studies.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path

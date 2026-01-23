@@ -1,5 +1,6 @@
 """FFTLog utilities for computing radial integrals with spherical Bessel functions."""
 
+from __future__ import annotations
 
 import fftloggin
 import numpy as np
