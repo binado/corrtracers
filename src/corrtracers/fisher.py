@@ -184,9 +184,10 @@ def compute_fisher_matrix(
     # Batched Cholesky decomposition
     L = np.linalg.cholesky(cl_matrix)  # (n_ell, n_obs, n_obs)
 
-    # Batched inverse: C^{-1} = (L L^T)^{-1}
+    # Batched inverse: C^{-1} = (L L^T)^{-1} via two triangular solves
     identity = np.broadcast_to(np.eye(n_obs), (n_ell, n_obs, n_obs))
-    C_inv = np.linalg.solve(L @ L.swapaxes(-1, -2), identity)
+    tmp = np.linalg.solve(L, identity)
+    C_inv = np.linalg.solve(L.swapaxes(-1, -2), tmp)
 
     # C_inv @ dC for all params: (n_params, n_ell, n_obs, n_obs)
     A = np.einsum("lij,pljk->plik", C_inv, dC)
