@@ -96,6 +96,10 @@ class ObservableUpdater:
             logger.warning(
                 f"Bias parameter updates not yet fully implemented: {param_name}"
             )
+            raise NotImplementedError(
+                f"Fisher derivatives with respect to bias parameters are not "
+                f"implemented (parameter: {param_name})."
+            )
 
     def _update_cosmology(self, param_name: str, new_value: float) -> None:
         """Update cosmology parameter and propagate to observables."""
