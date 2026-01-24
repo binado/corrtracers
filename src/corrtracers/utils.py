@@ -1,12 +1,14 @@
+from __future__ import annotations
+
 import logging
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import CubicSpline
 
 
-def decompose_separable_projection(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def decompose_separable_projection(f: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Decomposes an array f into factors g and h using Marginalization and Projection.
 
@@ -18,14 +20,14 @@ def decompose_separable_projection(f: np.ndarray) -> tuple[np.ndarray, np.ndarra
 
     Parameters
     ----------
-    f : np.ndarray
+    f : npt.NDArray
         Input array of shape (*batch_shape, nx, ny). Must be at least 2D.
 
     Returns
     -------
-    g : np.ndarray
+    g : npt.NDArray
         Array of shape (*batch_shape, nx). The x-dependent component.
-    h : np.ndarray
+    h : npt.NDArray
         Array of shape (ny,). The global y-dependent component.
         Normalized such that its L2 norm is 1.
 
@@ -72,7 +74,7 @@ def decompose_separable_projection(f: np.ndarray) -> tuple[np.ndarray, np.ndarra
     return g, h
 
 
-def decompose_separable_batched(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def decompose_separable_batched(f: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Decomposes a multi-dimensional array f into two factors g and h using SVD,
     assuming f factorizes as f(..., x, y) ~ g(..., x) * h(y).
@@ -86,16 +88,16 @@ def decompose_separable_batched(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
     Parameters
     ----------
-    f : np.ndarray
+    f : npt.NDArray
         Input array of shape (*batch_shape, nx, ny). Must be at least 2D.
         Represents the function values f(x, y) across multiple batches.
 
     Returns
     -------
-    g : np.ndarray
+    g : npt.NDArray
         Array of shape (*batch_shape, nx). Represents the x-dependent component
         combined with the amplitude of the signal.
-    h : np.ndarray
+    h : npt.NDArray
         Array of shape (ny,). Represents the normalized, global y-dependent
         component.
 
@@ -152,7 +154,7 @@ def decompose_separable_batched(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def multipole_damping_factor_from_sky_area_uncertainty(
     sky_area_uncertainty: float, degrees: bool = False
-):
+) -> float:
     if degrees:
         sky_area_uncertainty *= (np.pi / 180) ** 2
 
@@ -164,7 +166,7 @@ def create_array(
     xmax: float,
     num_points: int,
     spacing: Literal["linear", "geometric"] = "linear",
-):
+) -> npt.NDArray:
     array_fn = np.geomspace if spacing == "geometric" else np.linspace
     return array_fn(xmin, xmax, num_points)
 
@@ -172,9 +174,9 @@ def create_array(
 def get_key_recursive(
     dictionary: dict,
     *keys: str,
-    sep: Optional[str] = None,
+    sep: str | None = None,
     silent: bool = False,
-    fallback: Optional[Any] = None,
+    fallback: Any | None = None,
 ) -> Any:
     iter = keys if sep is None else keys[0].split(sep)
     res = dictionary
@@ -193,20 +195,20 @@ def get_config_key(
     config: dict,
     key: str,
     sep: str = ".",
-    default: Optional[Any] = None,
-):
+    default: Any | None = None,
+) -> Any:
     silent = default is not None
     return get_key_recursive(config, key, sep=sep, silent=silent, fallback=default)
 
 
-def get_required(config: Dict[str, Any], key: str):
+def get_required(config: dict[str, Any], key: str) -> Any:
     try:
         return config[key]
     except KeyError:
         raise KeyError(f"{key} is a required argument for setting the cosmology")
 
 
-def get_either(config: Dict[str, Any], key_1: str, key_2: str):
+def get_either(config: dict[str, Any], key_1: str, key_2: str) -> tuple[str, Any]:
     value_1 = config.get(key_1)
     value_2 = config.get(key_2)
     if value_1 is None and value_2 is None:

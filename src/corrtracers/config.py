@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 import argparse
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Union
+from typing import Any, Sequence
 
 from corrtracers.utils import get_key_recursive
 
@@ -16,7 +18,7 @@ def get_parser(**kwargs) -> argparse.ArgumentParser:
     return parser
 
 
-def read_config_from_file(config_file: Union[str, Path]) -> Dict[str, Any]:
+def read_config_from_file(config_file: str | Path) -> dict[str, Any]:
     import tomli
 
     with open(config_file, mode="rb") as file:
@@ -24,8 +26,8 @@ def read_config_from_file(config_file: Union[str, Path]) -> Dict[str, Any]:
 
 
 def read_config_from_cli(
-    args: Optional[Sequence[str]] = None, **kwargs
-) -> Dict[str, Any]:
+    args: Sequence[str] | None = None, **kwargs
+) -> dict[str, Any]:
     parser = get_parser(**kwargs)
     parsed_args = parser.parse_args(args=args)
     return read_config_from_file(parsed_args.config_file)
@@ -38,16 +40,16 @@ class ConfigException(Exception):
 class Config:
     def __init__(
         self,
-        config: dict,
+        config: dict[str, Any],
         sep: str = ".",
-        config_file: Optional[Union[str, Path]] = None,
+        config_file: str | Path | None = None,
     ):
         self._config = config
         self.sep = sep
         self.config_file = config_file
 
     @classmethod
-    def from_file(cls, filename: Union[str, Path], sep: str = ".") -> "Config":
+    def from_file(cls, filename: str | Path, sep: str = ".") -> "Config":
         config = read_config_from_file(filename)
         return cls(config, sep=sep, config_file=filename)
 
@@ -63,7 +65,7 @@ class Config:
         config = json.loads(json_str)
         return cls(config, sep=sep)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return self._config
 
     def to_json(self, **kwargs) -> str:

@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 import numbers
 import warnings
-from typing import Literal, Optional
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -14,7 +16,7 @@ from corrtracers.params import CosmologyParams
 from corrtracers.utils import create_array, get_either, get_required
 
 
-def get_class_cosmology_params(**kwargs):
+def get_class_cosmology_params(**kwargs) -> dict[str, Any]:
     """
     Convert config cosmology parameters to CLASS format.
 
@@ -41,7 +43,7 @@ def get_class_cosmology_params(**kwargs):
     return _get_class_cosmology_params_internal(**kwargs)
 
 
-def _get_class_cosmology_params_internal(**kwargs):
+def _get_class_cosmology_params_internal(**kwargs) -> dict[str, Any]:
     """Internal version without deprecation warning for backward compatibility."""
     h = get_required(kwargs, "h")
     key, value = get_either(kwargs, "Omega_c", "Omega_c_h2")
@@ -164,13 +166,13 @@ class CLASSQuantities:
     ----------
     cosmo : Class
         CLASS instance
-    redshift_array : np.ndarray
+    redshift_array : npt.NDArray
         Output redshift grid
-    chi_array : np.ndarray
+    chi_array : npt.NDArray
         Comoving distance array
-    hubble_parameter_array : np.ndarray
+    hubble_parameter_array : npt.NDArray
         Hubble parameter in km/s/Mpc
-    hubble_parameter_inverse_Mpc_array : np.ndarray
+    hubble_parameter_inverse_Mpc_array : npt.NDArray
         H(z)/H0 array
     derived_params : dict
         Derived cosmological parameters from CLASS
@@ -184,7 +186,7 @@ class CLASSQuantities:
         lmax: int,
         npoints: int,
         *,
-        params: Optional[dict] = None,
+        params: dict | None = None,
         matter_power_spectrum: Literal["linear", "nonlinear"] = "nonlinear",
         redshift_spacing: Literal["linear", "geometric"] = "geometric",
         accuracy_boost: float = 1.5,
@@ -213,7 +215,7 @@ class CLASSQuantities:
         self.cosmo.set(params)
         self.cosmo.compute()
 
-        self._derived_params: Optional[dict[str, float]] = None
+        self._derived_params: dict[str, float] | None = None
         self._interpolators: dict[str, scipy.interpolate.RectBivariateSpline] = {}
         self._set_background()
         self._set_interpolators()
@@ -361,14 +363,14 @@ class CLASSQuantities:
         )
 
     def get_background_arrays(
-        self, redshift_array: Optional[np.ndarray] = None
-    ) -> dict[str, np.ndarray]:
+        self, redshift_array: npt.NDArray | None = None
+    ) -> dict[str, npt.NDArray]:
         """
         Compute background quantities at given redshifts.
 
         Parameters
         ----------
-        redshift_array : np.ndarray, optional
+        redshift_array : npt.NDArray, optional
             Redshift values. If None, uses self.redshift_array
 
         Returns
@@ -395,7 +397,7 @@ class CLASSQuantities:
             "hubble_parameter_inverse_Mpc": hubble_parameter_inverse_Mpc_array,
         }
 
-    def get_cmb_lensing_window_function(self) -> dict[str, np.ndarray]:
+    def get_cmb_lensing_window_function(self) -> dict[str, npt.NDArray]:
         """
         Compute CMB lensing window function W_κ(χ).
 
@@ -508,7 +510,7 @@ class CLASSCosmology(BaseCosmology):
     def __init__(
         self,
         quantities: CLASSQuantities,
-        cosmology_params: Optional[CosmologyParams] = None,
+        cosmology_params: CosmologyParams | None = None,
     ):
         self.quantities = quantities
         self._cosmology_params = cosmology_params

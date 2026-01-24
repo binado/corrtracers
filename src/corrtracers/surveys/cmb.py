@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Final
 
 import numpy as np
 import numpy.typing as npt
@@ -11,7 +11,7 @@ from scipy.interpolate import make_smoothing_spline, BSpline
 from corrtracers.surveys.base import Survey, DATA_DIR
 
 
-TWO_THIRDS = 0.67 * 4 * np.pi
+TWO_THIRDS: Final[float] = 0.67 * 4 * np.pi
 
 
 def _get_cmb_s4_ideal_noise(filepath: Path) -> tuple[npt.NDArray, npt.NDArray]:

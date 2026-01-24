@@ -5,8 +5,10 @@ This module provides a single-source-of-truth for cosmological parameters,
 with methods for serialization and backend-specific conversion.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 
@@ -27,7 +29,7 @@ class Parameter:
     bounds: tuple[float, float] = field(default_factory=unbounded_tuple)
     is_active: bool = field(default=False)
 
-    def shift(self, delta: float = 1e-3, relative: bool = False) -> "Parameter":
+    def shift(self, delta: float = 1e-3, relative: bool = False) -> Self:
         """
         Return a new Parameter with the value shifted.
 

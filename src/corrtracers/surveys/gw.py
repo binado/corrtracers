@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 import numpy.typing as npt
@@ -11,13 +13,13 @@ if TYPE_CHECKING:
 from corrtracers.surveys.base import DATA_DIR
 from corrtracers.surveys.number_counts import NumberCountsSurvey
 
-FULL_SKY_AREA = 4 * np.pi  # steradians
-GWTC_FILEPATH = "gwtc-distance-pdf.dat"
+FULL_SKY_AREA: Final[float] = 4 * np.pi  # steradians
+GWTC_FILEPATH: Final[str] = "gwtc-distance-pdf.dat"
 
 
 def load_gravitational_wave_data(
     input_dir: Path = DATA_DIR,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[npt.NDArray, npt.NDArray]:
     """Load gravitational wave n(z) data."""
     filepath = input_dir / GWTC_FILEPATH
     if not filepath.exists():

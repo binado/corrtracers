@@ -1,8 +1,10 @@
 """Angular power spectra computation utilities."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, Literal, Optional, Union
+from typing import TYPE_CHECKING, Final, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -13,8 +15,8 @@ from corrtracers.tracers import TracerType
 if TYPE_CHECKING:
     from corrtracers.observables import Observable
 
-TWO_OVER_PI = 2 / np.pi
-FOUR_PI = 4 * np.pi
+TWO_OVER_PI: Final[float] = 2 / np.pi
+FOUR_PI: Final[float] = 4 * np.pi
 
 
 @dataclass
@@ -95,8 +97,8 @@ class AngularPowerSpectrum:
     tracer_type_i: TracerType
     tracer_type_j: TracerType
     method: Literal["fftlog", "limber"]
-    survey: Optional[str] = None
-    covariance: Optional[Union[npt.NDArray, Dict[str, npt.NDArray]]] = field(
+    survey: str | None = None
+    covariance: npt.NDArray | dict[str, npt.NDArray] | None = field(
         default=None, repr=False
     )
 
@@ -145,7 +147,7 @@ class AngularPowerSpectrum:
         """
         return self.tracer_type_i == self.tracer_type_j
 
-    def to_file(self, base_path: Optional[Path] = None) -> None:
+    def to_file(self, base_path: Path | None = None) -> None:
         """Save the angular power spectrum to a .npz file.
 
         Parameters
@@ -166,7 +168,7 @@ class AngularPowerSpectrum:
         else:
             filepath = Path(filename)
 
-        save_dict: Dict[str, npt.NDArray] = {"cl": self.cl, "ells": self.ells}
+        save_dict: dict[str, npt.NDArray] = {"cl": self.cl, "ells": self.ells}
 
         if self.covariance is not None:
             if isinstance(self.covariance, dict):
@@ -211,11 +213,11 @@ class AngularPowerSpectrum:
         method_literal: Literal["fftlog", "limber"] = method  # type: ignore
 
         # Load covariance if present
-        covariance: Optional[Union[npt.NDArray, Dict[str, npt.NDArray]]] = None
+        covariance: npt.NDArray | dict[str, npt.NDArray] | None = None
         if "covariance" in data:
             covariance = data["covariance"]
         else:
-            cov_dict: Dict[str, npt.NDArray] = {}
+            cov_dict: dict[str, npt.NDArray] = {}
             for key in data.files:
                 if key.startswith("covariance_"):
                     cov_key = key.replace("covariance_", "")
@@ -255,10 +257,10 @@ class AngularPowerSpectrum:
 def compute_angular_cl(
     obs_i: "Observable",
     obs_j: "Observable",
-    ells: np.ndarray,
-    k: np.ndarray,
+    ells: npt.NDArray,
+    k: npt.NDArray,
     **kwargs,
-) -> np.ndarray:
+) -> npt.NDArray:
     r"""
     Compute angular power spectrum C_ell between two observables.
 
@@ -277,9 +279,9 @@ def compute_angular_cl(
         First observable instance.
     obs_j : Observable
         Second observable instance.
-    ells : np.ndarray
+    ells : npt.NDArray
         Array of multipole moments to compute.
-    k : np.ndarray
+    k : npt.NDArray
         Common k grid for integration in 1/Mpc.
     nonlinear : bool, default=False
         If True, use nonlinear matter power spectrum. If False, use linear.
@@ -288,7 +290,7 @@ def compute_angular_cl(
 
     Returns
     -------
-    np.ndarray
+    npt.NDArray
         Angular power spectrum C_ell values, shape (len(ells),).
 
     Raises
@@ -334,10 +336,10 @@ def compute_angular_cl_limber(
     tracer_i: "Observable",
     tracer_j: "Observable",
     cosmology: BaseCosmology,
-    ells: np.ndarray,
-    z_arr: np.ndarray,
+    ells: npt.NDArray,
+    z_arr: npt.NDArray,
     nonlinear: bool = False,
-) -> np.ndarray:
+) -> npt.NDArray:
     r"""
     Compute angular power spectrum C_ell using the Limber approximation.
 
@@ -357,9 +359,9 @@ def compute_angular_cl_limber(
         Second observable instance with defined window function.
     cosmology : BaseCosmology
         Cosmology instance for computing matter power spectrum.
-    ells : np.ndarray
+    ells : npt.NDArray
         Array of multipole moments to compute.
-    z_arr : np.ndarray
+    z_arr : npt.NDArray
         Array of redshifts.
         Should span the range where both window functions are non-zero.
     nonlinear : bool, default=False
@@ -367,7 +369,7 @@ def compute_angular_cl_limber(
 
     Returns
     -------
-    np.ndarray
+    npt.NDArray
         Angular power spectrum C_ell values, shape (len(ells),).
 
     Notes

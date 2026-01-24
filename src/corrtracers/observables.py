@@ -1,7 +1,9 @@
 """Cosmological observables built from kernel contributions."""
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
-from typing import Dict, Generic, List, Optional, TypeVar
+from typing import Generic, Self, TypeVar
 
 import numpy as np
 import numpy.typing as npt
@@ -44,9 +46,9 @@ class Observable(ABC, Generic[S]):
         Cosmology instance
     survey : S
         Survey data (can be any Survey subclass)
-    kernels : List[Kernel]
+    kernels : list[Kernel]
         List of kernel contributions
-    _total_kernel : Optional[KernelInterpolator]
+    _total_kernel : KernelInterpolator | None
         Cached summed kernel
 
     Examples
@@ -68,7 +70,7 @@ class Observable(ABC, Generic[S]):
         self,
         cosmology: BaseCosmology,
         survey: S,
-        kernels: List[Kernel],
+        kernels: list[Kernel],
     ):
         """
         Initialize observable.
@@ -79,7 +81,7 @@ class Observable(ABC, Generic[S]):
             Cosmology instance
         survey : S
             Survey data (can be any Survey subclass)
-        kernels : List[Kernel]
+        kernels : list[Kernel]
             List of kernel contributions to sum
 
         Raises
@@ -90,8 +92,8 @@ class Observable(ABC, Generic[S]):
         self.cosmology = cosmology
         self.survey = survey
         self.kernels = kernels
-        self._total_kernel: Optional[KernelInterpolator] = None
-        self._kernel_cache: Dict[tuple, list[KernelInterpolator]] = {}
+        self._total_kernel: KernelInterpolator | None = None
+        self._kernel_cache: dict[tuple, list[KernelInterpolator]] = {}
 
         # Validate all kernels use same cosmology
         # Note: We relaxed this check because CMBLensingKernel creates a new
@@ -101,7 +103,7 @@ class Observable(ABC, Generic[S]):
         #     if kernel.cosmology is not cosmology:
         #         raise ValueError("All kernels must use same cosmology instance")
 
-    def window_function(self, chi: np.ndarray) -> np.ndarray:
+    def window_function(self, chi: npt.NDArray) -> npt.NDArray:
         """
         Compute total window function W(chi) by summing kernel contributions.
 
@@ -109,12 +111,12 @@ class Observable(ABC, Generic[S]):
 
         Parameters
         ----------
-        chi : np.ndarray
+        chi : npt.NDArray
             Comoving distance array
 
         Returns
         -------
-        np.ndarray
+        npt.NDArray
             Total window function values
         """
         total_window = np.zeros_like(chi)
@@ -122,7 +124,7 @@ class Observable(ABC, Generic[S]):
             total_window += kernel.window_function(chi)
         return total_window
 
-    def limber_integrand(self, z: np.ndarray, ells: np.ndarray) -> np.ndarray:
+    def limber_integrand(self, z: npt.NDArray, ells: npt.NDArray) -> npt.NDArray:
         """
         Compute the integrand for Limber approximation.
 
@@ -131,14 +133,14 @@ class Observable(ABC, Generic[S]):
 
         Parameters
         ----------
-        chi : np.ndarray
-            Comoving distance array
-        ells : np.ndarray
+        z : npt.NDArray
+            Redshift array
+        ells : npt.NDArray
             Multipole moments
 
         Returns
         -------
-        np.ndarray
+        npt.NDArray
             Integrand values
         """
         return np.sum(
@@ -152,7 +154,7 @@ class Observable(ABC, Generic[S]):
 
         Returns
         -------
-        np.ndarray
+        npt.NDArray
             Noise power spectrum
         """
         pass
@@ -312,7 +314,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         Cosmology instance
     survey : NumberCountsSurvey
         Survey with galaxy n(z)
-    kernels : List[Kernel]
+    kernels : list[Kernel]
         Kernel contributions (e.g., [DensityKernel(...)])
 
     Examples
@@ -349,7 +351,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         self,
         cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
-        kernels: List[Kernel],
+        kernels: list[Kernel],
     ):
         """
         Initialize number counts observable.
@@ -360,7 +362,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
             Cosmology instance
         survey : NumberCountsSurvey
             Survey with number counts distribution
-        kernels : List[Kernel]
+        kernels : list[Kernel]
             Kernel contributions to sum
 
         Raises
@@ -370,7 +372,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         """
         super().__init__(cosmology, survey, kernels)
 
-    def add_density_kernel(self, bias: npt.ArrayLike) -> "NumberCounts":
+    def add_density_kernel(self, bias: npt.ArrayLike) -> Self:
         """
         Add density kernel contribution.
 
@@ -390,7 +392,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
 
     def add_density_png_kernel(
         self, bias: npt.ArrayLike, f_NL: float = 1, p: float = 1
-    ) -> "NumberCounts":
+    ) -> Self:
         """
         Add density PNG kernel contribution.
 
@@ -483,7 +485,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         Cosmology instance
     survey : NumberCountsSurvey
         Survey with galaxy n(z) distribution
-    kernels : List[Kernel]
+    kernels : list[Kernel]
         Kernel contributions to sum
     alpha : float, optional
         Velocity uncertainty parameter, by default 0.2
@@ -506,7 +508,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         self,
         cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
-        kernels: Optional[List[Kernel]] = None,
+        kernels: list[Kernel] | None = None,
         alpha: float = 0.2,
     ):
         """
@@ -518,7 +520,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
             Cosmology instance
         survey : NumberCountsSurvey
             Survey with galaxy n(z) distribution
-        kernels : List[Kernel], optional
+        kernels : list[Kernel], optional
             Kernel contributions to sum. If None, creates default PeculiarVelocityKernel.
         alpha : float, optional
             Velocity uncertainty parameter, by default 0.2
@@ -531,9 +533,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         super().__init__(cosmology, survey, kernels or [])
         self.alpha = alpha
 
-    def add_peculiar_velocity_kernel(
-        self, z: npt.ArrayLike | None = None
-    ) -> "PeculiarVelocity":
+    def add_peculiar_velocity_kernel(self, z: npt.ArrayLike | None = None) -> Self:
         """
         Add default peculiar velocity kernel.
 
@@ -618,7 +618,7 @@ class CMBLensing(Observable[CMBLensingSurvey]):
         self,
         cosmology: BaseCosmology,
         survey: CMBLensingSurvey,
-        kernels: Optional[List[Kernel]] = None,
+        kernels: list[Kernel] | None = None,
     ):
         if not isinstance(cosmology, CAMBCosmology):
             raise ValueError("CMBLensing observable requires CAMBCosmology instance.")
