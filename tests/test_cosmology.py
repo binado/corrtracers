@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from corrtracers.cosmology import TransferFunction
@@ -243,8 +244,8 @@ def test_primordial_power_spectrum_matches_camb(cosmology: "CAMBCosmology") -> N
 @pytest.mark.parametrize("transfer_type", TransferFunction)
 def test_separable_transfer_functions(
     cosmology: "CAMBCosmology",
-    k: np.ndarray,
-    z: np.ndarray,
+    k: npt.NDArray,
+    z: npt.NDArray,
     transfer_type: TransferFunction,
 ) -> None:
     """

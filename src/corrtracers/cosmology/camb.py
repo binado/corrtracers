@@ -80,7 +80,7 @@ class CAMBCosmology(BaseCosmology):
     ----------
     camb_params : camb.CAMBparams
         CAMB parameter object (already configured).
-    z : np.ndarray
+    z : npt.NDArray
         Redshift array for computations.
     cosmology_params : CosmologyParams, optional
         Cosmological parameters. If not provided, parameters will be
@@ -90,7 +90,7 @@ class CAMBCosmology(BaseCosmology):
     def __init__(
         self,
         camb_params: camb.CAMBparams,
-        z: np.ndarray,
+        z: npt.NDArray,
         cosmology_params: CosmologyParams | None = None,
     ):
         self._camb_params = camb_params
@@ -101,13 +101,11 @@ class CAMBCosmology(BaseCosmology):
         self._results: camb.CAMBdata | None = None
         self._derived_params: dict | None = None
         self._interpolators: dict[str, Any] = {}
-        self._growth_function_interpolator: scipy.interpolate.CubicSpline | None = (
-            None
-        )
+        self._growth_function_interpolator: scipy.interpolate.CubicSpline | None = None
         self._growth_rate_interpolator: scipy.interpolate.CubicSpline | None = None
-        self._chi_array: np.ndarray | None = None
-        self._hubble_parameter_array: np.ndarray | None = None
-        self._hubble_parameter_inverse_Mpc_array: np.ndarray | None = None
+        self._chi_array: npt.NDArray | None = None
+        self._hubble_parameter_array: npt.NDArray | None = None
+        self._hubble_parameter_inverse_Mpc_array: npt.NDArray | None = None
 
         # Transfer function caches
         self._transfer_interpolators: dict[TransferFunction, Any] = {}
@@ -126,7 +124,7 @@ class CAMBCosmology(BaseCosmology):
     def from_camb_params(
         cls,
         camb_params: camb.CAMBparams,
-        z: np.ndarray,
+        z: npt.NDArray,
         cosmology_params: CosmologyParams | None = None,
     ) -> "CAMBCosmology":
         """
@@ -139,7 +137,7 @@ class CAMBCosmology(BaseCosmology):
         ----------
         camb_params : camb.CAMBparams
             Pre-configured CAMB parameter object.
-        z : np.ndarray
+        z : npt.NDArray
             Redshift array for computations.
         cosmology_params : CosmologyParams, optional
             Original cosmology parameters (for reference).
@@ -290,7 +288,7 @@ class CAMBCosmology(BaseCosmology):
             z_arr_internal, growth_rate, extrapolate=False
         )
 
-    def get_source_cls(self) -> dict[str, np.ndarray]:
+    def get_source_cls(self) -> dict[str, npt.NDArray]:
         """Get source angular power spectra from CAMB."""
         return self.results.get_source_cls_dict(self._camb_params, raw_cl=True)
 
@@ -446,7 +444,7 @@ class CAMBCosmology(BaseCosmology):
 
         Returns
         -------
-        T : np.ndarray
+        T : npt.NDArray
             Transfer function values at the given wavenumbers and redshifts.
         """
         k = np.asarray(k)

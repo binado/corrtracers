@@ -92,9 +92,9 @@ def compute_number_counts_z3_approximation(
 
     Parameters
     ----------
-    z : np.ndarray
+    z : npt.NDArray
         Redshift bin centers. Should have uniform spacing for accurate results.
-    nbar : np.ndarray
+    nbar : npt.NDArray
         Number density in units of :math:`(h^3/\\text{Mpc}^3)` or equivalent.
         Shape must match z.
     sky_area : float
@@ -102,7 +102,7 @@ def compute_number_counts_z3_approximation(
 
     Returns
     -------
-    np.ndarray
+    npt.NDArray
         Number of objects in each redshift bin.
 
     Raises
@@ -169,9 +169,9 @@ def compute_number_counts_proper(
 
     Parameters
     ----------
-    z : np.ndarray
+    z : npt.NDArray
         Redshift bin centers. Should have uniform spacing.
-    nbar : np.ndarray
+    nbar : npt.NDArray
         Number density in units of :math:`(h^3/\\text{Mpc}^3)` or equivalent.
         Shape must match z.
     sky_area : float
@@ -181,7 +181,7 @@ def compute_number_counts_proper(
 
     Returns
     -------
-    np.ndarray
+    npt.NDArray
         Number of objects in each redshift bin.
 
     Raises
@@ -252,9 +252,9 @@ def compute_number_counts(
 
     Parameters
     ----------
-    z : np.ndarray
+    z : npt.NDArray
         Redshift bin centers.
-    nbar : np.ndarray
+    nbar : npt.NDArray
         Number density in units of :math:`(h^3/\\text{Mpc}^3)` or equivalent.
     sky_area : float
         Sky coverage in steradians.
@@ -271,7 +271,7 @@ def compute_number_counts(
 
     Returns
     -------
-    np.ndarray
+    npt.NDArray
         Number of objects in each redshift bin.
 
     Raises
@@ -338,7 +338,7 @@ def nbar_to_dndz(
 
     Returns
     -------
-    np.ndarray
+    npt.NDArray
         Differential number density dn/dz such that :math:`\\int dn/dz \\, dz = N_{\\text{total}}`
 
     Notes
@@ -493,11 +493,11 @@ class NumberCountsSurvey(Survey):
 
     Attributes
     ----------
-    z : np.ndarray
+    z : npt.NDArray
         Redshift array
-    nz : np.ndarray
+    nz : npt.NDArray
         Unnormalized number density dn/dz
-    normalized_nz : np.ndarray
+    normalized_nz : npt.NDArray
         Normalized n(z) such that :math:`\\int n(z) dz = 1`
     sky_area : float
         Sky coverage in steradians
@@ -542,7 +542,7 @@ class NumberCountsSurvey(Survey):
         super().__init__(name=name, sky_area=sky_area)
 
     @property
-    def z(self) -> np.ndarray:
+    def z(self) -> npt.NDArray:
         """Redshift array."""
         return self._z
 
@@ -552,12 +552,12 @@ class NumberCountsSurvey(Survey):
         return self._z[-1]
 
     @property
-    def nz(self) -> np.ndarray:
+    def nz(self) -> npt.NDArray:
         """Unnormalized number density dn/dz."""
         return self._nz
 
     @property
-    def normalized_nz(self) -> np.ndarray:
+    def normalized_nz(self) -> npt.NDArray:
         """
         Normalized redshift distribution.
 

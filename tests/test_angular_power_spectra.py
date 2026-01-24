@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 import numpy as np
+import numpy.typing as npt
 from numpy.testing import assert_allclose
 
 from corrtracers.correlations import (
@@ -17,8 +18,6 @@ from corrtracers.observables import CMBLensing, GalaxyClustering
 from corrtracers.scripts.angular_power_spectra import BiasParams
 
 if TYPE_CHECKING:
-    from numpy.typing import NDArray
-
     from corrtracers.cosmology import CAMBCosmology
     from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
 
@@ -26,9 +25,9 @@ if TYPE_CHECKING:
 def test_cmb_lensing_spectra_agreement(
     cosmology: "CAMBCosmology",
     cmb_survey: "CMBLensingSurvey",
-    ells: "NDArray",
-    z: "NDArray",
-    k: "NDArray",
+    ells: npt.NDArray,
+    z: npt.NDArray,
+    k: npt.NDArray,
 ) -> None:
     # Setup CMB Lensing
     kernel = CMBLensingKernel(cosmology, z)
@@ -76,8 +75,8 @@ def test_cmb_lensing_spectra_agreement(
 def test_png_galaxy_clustering(
     cosmology: "CAMBCosmology",
     survey: "NumberCountsSurvey",
-    ells: np.ndarray,
-    k: np.ndarray,
+    ells: npt.NDArray,
+    k: npt.NDArray,
 ) -> None:
     """
     Test that galaxy clustering with f_NL != 0 produces a non-zero power spectrum

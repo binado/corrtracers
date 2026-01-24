@@ -10,22 +10,22 @@ from fftloggin.kernels import SphericalBesselJKernel
 
 
 def create_fftlog_and_grid(
-    chi: np.ndarray,
-    ells: np.ndarray,
+    chi: npt.NDArray,
+    ells: npt.NDArray,
     n: int,
     bias: npt.ArrayLike,
     lowring: bool,
     derivative_order: int = 0,
     padding_nfolds: int = 1,
-) -> tuple[fftloggin.FFTLog, fftloggin.Grid, np.ndarray]:
+) -> tuple[fftloggin.FFTLog, fftloggin.Grid, npt.NDArray]:
     """
     Create FFTLog instance and grid for computing radial integrals.
 
     Parameters
     ----------
-    chi : np.ndarray
+    chi : npt.NDArray
         Comoving distance array.
-    ells : np.ndarray
+    ells : npt.NDArray
         Multipole moments array.
     n : int
         Number of points for FFTLog grid.
@@ -72,11 +72,11 @@ def create_fftlog_and_grid(
 def radial_integral(
     fftlog: fftloggin.FFTLog,
     grid: fftloggin.Grid,
-    chi: np.ndarray,
-    integrand: np.ndarray,
+    chi: npt.NDArray,
+    integrand: npt.NDArray,
     num_workers: int = 1,
     **kwargs,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Compute radial integral using FFTLog.
 
@@ -86,9 +86,9 @@ def radial_integral(
         FFTLog instance.
     grid : fftloggin.Grid
         Grid instance.
-    chi : np.ndarray
+    chi : npt.NDArray
         Comoving distance array.
-    integrand : np.ndarray
+    integrand : npt.NDArray
         Integrand array to be integrated.
     num_workers : int, optional
         Number of workers for parallel computation of FFT, by default -1.

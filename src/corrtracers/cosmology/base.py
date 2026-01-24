@@ -129,7 +129,7 @@ class BaseCosmology(ABC):
 
         Returns
         -------
-        np.ndarray
+        npt.NDArray
             Normalized growth factor values.
         """
         raise NotImplementedError
@@ -149,7 +149,7 @@ class BaseCosmology(ABC):
 
         Returns
         -------
-        np.ndarray
+        npt.NDArray
             Growth rate f(z) values.
         """
         raise NotImplementedError
@@ -200,7 +200,7 @@ class BaseCosmology(ABC):
 
         Returns
         -------
-        np.ndarray
+        npt.NDArray
             Matter power spectrum P(k, z) in Mpc³.
         """
         raise NotImplementedError

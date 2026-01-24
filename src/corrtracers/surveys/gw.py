@@ -19,7 +19,7 @@ GWTC_FILEPATH: Final[str] = "gwtc-distance-pdf.dat"
 
 def load_gravitational_wave_data(
     input_dir: Path = DATA_DIR,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[npt.NDArray, npt.NDArray]:
     """Load gravitational wave n(z) data."""
     filepath = input_dir / GWTC_FILEPATH
     if not filepath.exists():

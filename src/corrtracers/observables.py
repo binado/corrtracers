@@ -103,7 +103,7 @@ class Observable(ABC, Generic[S]):
         #     if kernel.cosmology is not cosmology:
         #         raise ValueError("All kernels must use same cosmology instance")
 
-    def window_function(self, chi: np.ndarray) -> np.ndarray:
+    def window_function(self, chi: npt.NDArray) -> npt.NDArray:
         """
         Compute total window function W(chi) by summing kernel contributions.
 
@@ -111,12 +111,12 @@ class Observable(ABC, Generic[S]):
 
         Parameters
         ----------
-        chi : np.ndarray
+        chi : npt.NDArray
             Comoving distance array
 
         Returns
         -------
-        np.ndarray
+        npt.NDArray
             Total window function values
         """
         total_window = np.zeros_like(chi)
@@ -124,7 +124,7 @@ class Observable(ABC, Generic[S]):
             total_window += kernel.window_function(chi)
         return total_window
 
-    def limber_integrand(self, z: np.ndarray, ells: np.ndarray) -> np.ndarray:
+    def limber_integrand(self, z: npt.NDArray, ells: npt.NDArray) -> npt.NDArray:
         """
         Compute the integrand for Limber approximation.
 
@@ -133,14 +133,14 @@ class Observable(ABC, Generic[S]):
 
         Parameters
         ----------
-        chi : np.ndarray
+        chi : npt.NDArray
             Comoving distance array
-        ells : np.ndarray
+        ells : npt.NDArray
             Multipole moments
 
         Returns
         -------
-        np.ndarray
+        npt.NDArray
             Integrand values
         """
         return np.sum(
@@ -154,7 +154,7 @@ class Observable(ABC, Generic[S]):
 
         Returns
         -------
-        np.ndarray
+        npt.NDArray
             Noise power spectrum
         """
         pass
@@ -533,9 +533,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         super().__init__(cosmology, survey, kernels or [])
         self.alpha = alpha
 
-    def add_peculiar_velocity_kernel(
-        self, z: npt.ArrayLike | None = None
-    ) -> Self:
+    def add_peculiar_velocity_kernel(self, z: npt.ArrayLike | None = None) -> Self:
         """
         Add default peculiar velocity kernel.
 

@@ -257,10 +257,10 @@ class AngularPowerSpectrum:
 def compute_angular_cl(
     obs_i: "Observable",
     obs_j: "Observable",
-    ells: np.ndarray,
-    k: np.ndarray,
+    ells: npt.NDArray,
+    k: npt.NDArray,
     **kwargs,
-) -> np.ndarray:
+) -> npt.NDArray:
     r"""
     Compute angular power spectrum C_ell between two observables.
 
@@ -279,9 +279,9 @@ def compute_angular_cl(
         First observable instance.
     obs_j : Observable
         Second observable instance.
-    ells : np.ndarray
+    ells : npt.NDArray
         Array of multipole moments to compute.
-    k : np.ndarray
+    k : npt.NDArray
         Common k grid for integration in 1/Mpc.
     nonlinear : bool, default=False
         If True, use nonlinear matter power spectrum. If False, use linear.
@@ -290,7 +290,7 @@ def compute_angular_cl(
 
     Returns
     -------
-    np.ndarray
+    npt.NDArray
         Angular power spectrum C_ell values, shape (len(ells),).
 
     Raises
@@ -336,10 +336,10 @@ def compute_angular_cl_limber(
     tracer_i: "Observable",
     tracer_j: "Observable",
     cosmology: BaseCosmology,
-    ells: np.ndarray,
-    z_arr: np.ndarray,
+    ells: npt.NDArray,
+    z_arr: npt.NDArray,
     nonlinear: bool = False,
-) -> np.ndarray:
+) -> npt.NDArray:
     r"""
     Compute angular power spectrum C_ell using the Limber approximation.
 
@@ -359,9 +359,9 @@ def compute_angular_cl_limber(
         Second observable instance with defined window function.
     cosmology : BaseCosmology
         Cosmology instance for computing matter power spectrum.
-    ells : np.ndarray
+    ells : npt.NDArray
         Array of multipole moments to compute.
-    z_arr : np.ndarray
+    z_arr : npt.NDArray
         Array of redshifts.
         Should span the range where both window functions are non-zero.
     nonlinear : bool, default=False
@@ -369,7 +369,7 @@ def compute_angular_cl_limber(
 
     Returns
     -------
-    np.ndarray
+    npt.NDArray
         Angular power spectrum C_ell values, shape (len(ells),).
 
     Notes

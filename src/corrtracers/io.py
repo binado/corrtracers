@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import Any, Final
 from pathlib import Path
+from typing import Any, Final
 
 import numpy as np
+import numpy.typing as npt
 import h5py
 
 from corrtracers.config import Config
@@ -53,7 +54,7 @@ def save_dict_to_hdf5(
 
 def load_dict_from_hdf5(
     filename: str, *, root: str = "/"
-) -> np.ndarray | dict[str, Any]:
+) -> npt.NDArray | dict[str, Any]:
     with h5py.File(filename, "r") as f:
         if root not in f:
             return {}

@@ -8,7 +8,7 @@ import numpy.typing as npt
 from scipy.interpolate import CubicSpline
 
 
-def decompose_separable_projection(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def decompose_separable_projection(f: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Decomposes an array f into factors g and h using Marginalization and Projection.
 
@@ -20,14 +20,14 @@ def decompose_separable_projection(f: np.ndarray) -> tuple[np.ndarray, np.ndarra
 
     Parameters
     ----------
-    f : np.ndarray
+    f : npt.NDArray
         Input array of shape (*batch_shape, nx, ny). Must be at least 2D.
 
     Returns
     -------
-    g : np.ndarray
+    g : npt.NDArray
         Array of shape (*batch_shape, nx). The x-dependent component.
-    h : np.ndarray
+    h : npt.NDArray
         Array of shape (ny,). The global y-dependent component.
         Normalized such that its L2 norm is 1.
 
@@ -74,7 +74,7 @@ def decompose_separable_projection(f: np.ndarray) -> tuple[np.ndarray, np.ndarra
     return g, h
 
 
-def decompose_separable_batched(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def decompose_separable_batched(f: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Decomposes a multi-dimensional array f into two factors g and h using SVD,
     assuming f factorizes as f(..., x, y) ~ g(..., x) * h(y).
@@ -88,16 +88,16 @@ def decompose_separable_batched(f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
     Parameters
     ----------
-    f : np.ndarray
+    f : npt.NDArray
         Input array of shape (*batch_shape, nx, ny). Must be at least 2D.
         Represents the function values f(x, y) across multiple batches.
 
     Returns
     -------
-    g : np.ndarray
+    g : npt.NDArray
         Array of shape (*batch_shape, nx). Represents the x-dependent component
         combined with the amplitude of the signal.
-    h : np.ndarray
+    h : npt.NDArray
         Array of shape (ny,). Represents the normalized, global y-dependent
         component.
 
@@ -166,7 +166,7 @@ def create_array(
     xmax: float,
     num_points: int,
     spacing: Literal["linear", "geometric"] = "linear",
-) -> np.ndarray:
+) -> npt.NDArray:
     array_fn = np.geomspace if spacing == "geometric" else np.linspace
     return array_fn(xmin, xmax, num_points)
 

@@ -1,4 +1,5 @@
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from corrtracers.cosmology import CAMBCosmology
@@ -65,9 +66,9 @@ def cosmology_params() -> CosmologyParams:
 @pytest.fixture(scope="session")
 def cosmology(
     cosmology_params: CosmologyParams,
-    ells: np.ndarray,
-    z: np.ndarray,
-    k: np.ndarray,
+    ells: npt.NDArray,
+    z: npt.NDArray,
+    k: npt.NDArray,
 ):
     """CAMB cosmology instance for testing, using CosmologyParams."""
     zmin, zmax = z[0], z[-1]
@@ -86,14 +87,14 @@ def cosmology(
 
 
 @pytest.fixture(scope="session")
-def survey(z: np.ndarray):
+def survey(z: npt.NDArray):
     zc = 0.5 * z[-1]
     nz = np.exp(-0.5 * ((z - zc) / 0.1) ** 2)
     return NumberCountsSurvey("TEST", z, nz, sky_area=1000 * (np.pi / 180) ** 2)
 
 
 @pytest.fixture(scope="session")
-def cmb_survey(ells: np.ndarray):
+def cmb_survey(ells: npt.NDArray):
     # Create a dummy CMBLensingSurvey
     noise = 1e-8 * np.ones_like(ells)
     return CMBLensingSurvey("TEST_CMB", ells, noise)

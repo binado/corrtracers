@@ -156,7 +156,7 @@ def create_survey_observables(
         Cosmology object
     survey_names : list[str]
         List of survey names to load (e.g., ["DESI", "4HS"])
-    z_arr : np.ndarray
+    z_arr : npt.NDArray
         Redshift array for kernel computation
     input_dir : Path
         Directory containing survey data files
@@ -230,7 +230,7 @@ def create_bbh_observable(
     ----------
     cosmology : CAMBCosmology
         Cosmology object
-    z_arr : np.ndarray
+    z_arr : npt.NDArray
         Redshift array for kernel computation
     input_dir : Path
         Directory containing GW data files
@@ -411,15 +411,15 @@ def compute_spectrum_for_pair(
         First observable
     obs_j : Observable
         Second observable
-    ells : np.ndarray
+    ells : npt.NDArray
         Multipole array
-    k_arr : np.ndarray
+    k_arr : npt.NDArray
         k array for FFTLog integration
-    z_arr : np.ndarray
+    z_arr : npt.NDArray
         Redshift array for Limber integration
     methods : list[str]
         Integration methods to use (e.g., ["fftlog", "limber"])
-    damping_factor : np.ndarray, optional
+    damping_factor : npt.NDArray, optional
         BBH damping factor array
     apply_damping : bool, default=True
         Whether to apply BBH damping
@@ -490,7 +490,7 @@ def compute_covariances(
         BBH observable
     obs_k : Observable
         CMB lensing observable
-    ells : np.ndarray
+    ells : npt.NDArray
         Multipole array
     input_dir : Path
         Directory containing input data (for CMB noise files)
@@ -644,17 +644,17 @@ def save_outputs(
     ----------
     output_dir : Path
         Output directory
-    ells : np.ndarray
+    ells : npt.NDArray
         Multipole array
     spectra : list[AngularPowerSpectrum]
         Computed power spectra
     config_file : Path, optional
         Path to config file to copy
-    k_arr : np.ndarray, optional
+    k_arr : npt.NDArray, optional
         k array to save
-    chi_arr : np.ndarray, optional
+    chi_arr : npt.NDArray, optional
         Comoving distance array to save
-    damping_factor : np.ndarray, optional
+    damping_factor : npt.NDArray, optional
         BBH damping factor to save
     save_kernels : bool, default=False
         Whether to save kernel arrays

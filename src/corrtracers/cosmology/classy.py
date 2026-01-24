@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numbers
 import warnings
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -166,13 +166,13 @@ class CLASSQuantities:
     ----------
     cosmo : Class
         CLASS instance
-    redshift_array : np.ndarray
+    redshift_array : npt.NDArray
         Output redshift grid
-    chi_array : np.ndarray
+    chi_array : npt.NDArray
         Comoving distance array
-    hubble_parameter_array : np.ndarray
+    hubble_parameter_array : npt.NDArray
         Hubble parameter in km/s/Mpc
-    hubble_parameter_inverse_Mpc_array : np.ndarray
+    hubble_parameter_inverse_Mpc_array : npt.NDArray
         H(z)/H0 array
     derived_params : dict
         Derived cosmological parameters from CLASS
@@ -363,14 +363,14 @@ class CLASSQuantities:
         )
 
     def get_background_arrays(
-        self, redshift_array: np.ndarray | None = None
-    ) -> dict[str, np.ndarray]:
+        self, redshift_array: npt.NDArray | None = None
+    ) -> dict[str, npt.NDArray]:
         """
         Compute background quantities at given redshifts.
 
         Parameters
         ----------
-        redshift_array : np.ndarray, optional
+        redshift_array : npt.NDArray, optional
             Redshift values. If None, uses self.redshift_array
 
         Returns
@@ -397,7 +397,7 @@ class CLASSQuantities:
             "hubble_parameter_inverse_Mpc": hubble_parameter_inverse_Mpc_array,
         }
 
-    def get_cmb_lensing_window_function(self) -> dict[str, np.ndarray]:
+    def get_cmb_lensing_window_function(self) -> dict[str, npt.NDArray]:
         """
         Compute CMB lensing window function W_κ(χ).
 
