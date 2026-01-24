@@ -16,6 +16,9 @@ Omega_b_h2 = 0.02352
 Omega_k = 0
 m_nu = 0
 Neff = 3.046
+f_NL = 50
+# Universality relation exponent for scale-dependent bias (p=1 for local PNG)
+universality_relation_p = 1.0
 
 [cosmology.camb]
 # {linear, nonlinear}
@@ -97,7 +100,7 @@ has_rsd = false
 [tracers.galaxy_clustering.bias]
 # Type of bias {constant, power_law}
 type = "constant"
-const = 1
+const = 5
 # Ignored if type = "constant"
 exponent = 1
 
@@ -121,6 +124,13 @@ type = "constant"
 const = 1
 # Ignored if type = "constant"
 exponent = 1
+
+[fisher]
+cosmology_params = ["h", "Omega_m"]  # Parameters to vary
+include_f_NL = true                  # Include f_NL parameter
+delta = 1e-3                          # Step size (0.1%)
+relative = true                       # Relative perturbations
+tracers = ["u", "b", "k"]             # Tracers to include
 
 [plotting]
 figure_format = ".pdf"

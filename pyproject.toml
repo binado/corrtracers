@@ -12,6 +12,7 @@ project-includes = ["**/*.py*", "**/*.ipynb"]
 
 [project.scripts]
 compute_angular_power_spectra = "corrtracers.scripts.angular_power_spectra:main"
+fisher_matrix_analysis = "corrtracers.scripts.fisher_matrix:main"
 compute_kernels = "corrtracers.scripts.compute_kernels:main"
 plot_dndz = "corrtracers.scripts.plotting.plot_dndz:main"
 plot_results = "corrtracers.scripts.plotting.plot_results:main"
@@ -29,6 +30,7 @@ corrtracers = { path = ".", editable = true }
 
 [tool.pixi.tasks]
 compare-lensing-cls = "python scripts/compare_lensing_cls.py"
+fnl-analysis = "python scripts/f_nl_analysis.py"
 
 [tool.pixi.dependencies]
 numpy = ">=2.3.2,<3"
