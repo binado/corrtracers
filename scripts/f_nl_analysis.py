@@ -4,7 +4,7 @@ This script computes the auto and cross angular power spectra for Binary Black H
 clustering and CMB Lensing observables for different values of the local primordial
 non-Gaussianity parameter f_NL.
 
-Run as: python -m corrtracers.scripts.f_nl_analysis path/to/config.toml
+Run as: python scripts/f_nl_analysis.py path/to/config.toml
 """
 
 import argparse
