@@ -133,8 +133,8 @@ class Observable(ABC, Generic[S]):
 
         Parameters
         ----------
-        chi : npt.NDArray
-            Comoving distance array
+        z : npt.NDArray
+            Redshift array
         ells : npt.NDArray
             Multipole moments
 
