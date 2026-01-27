@@ -468,7 +468,7 @@ def get_class_quantities_from_settings(
     cosmo = settings.cosmology
     cosmo_dict = cosmo.model_dump(exclude={"camb", "class_settings"})
     cosmology_kwargs = {
-        k: v for k, v in cosmo_dict.items() if isinstance(v, int | float)
+        k: v for k, v in cosmo_dict.items() if isinstance(v, (int, float))
     }
 
     class_cfg = cosmo.class_settings
