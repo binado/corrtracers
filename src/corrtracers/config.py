@@ -57,7 +57,7 @@ class CosmologySettings(BaseModel):
     Omega_b: float | None = None
     Omega_k: float = 0.0
     m_nu: Annotated[float, Field(ge=0)] = 0.0
-    Neff: Annotated[float, Field(gt=0)] = 3.046
+    Neff: Annotated[float, Field(gt=0, alias="N_eff")] = 3.046
     f_NL: float = 0.0
     universality_relation_p: float = 1.0
 
