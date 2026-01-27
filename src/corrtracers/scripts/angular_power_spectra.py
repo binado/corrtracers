@@ -11,7 +11,6 @@ config['output_dir'], along with a copy of the configuration file.
 """
 
 import logging
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Literal, cast
@@ -20,7 +19,7 @@ import numpy as np
 import numpy.typing as npt
 
 from corrtracers.bias import BiasType, get_bias
-from corrtracers.config import Config
+from corrtracers.config import AppSettings
 from corrtracers.correlations import (
     AngularPowerSpectrum,
     compute_angular_cl,
@@ -630,7 +629,6 @@ def save_outputs(
     output_dir: Path,
     ells: npt.NDArray,
     spectra: list[AngularPowerSpectrum],
-    config_file: Path | None = None,
     k_arr: npt.NDArray | None = None,
     chi_arr: npt.NDArray | None = None,
     damping_factor: npt.NDArray | None = None,
@@ -650,8 +648,6 @@ def save_outputs(
         Multipole array
     spectra : list[AngularPowerSpectrum]
         Computed power spectra
-    config_file : Path, optional
-        Path to config file to copy
     k_arr : npt.NDArray, optional
         k array to save
     chi_arr : npt.NDArray, optional
@@ -713,10 +709,6 @@ def save_outputs(
         save_obs_internals(obs_b, "b")
     if obs_k:
         save_obs_internals(obs_k, "k")
-
-    # Copy config
-    if config_file is not None and config_file.exists():
-        shutil.copy2(config_file, output_dir / "config.toml")
 
 
 # --- Main Computation ---
@@ -926,7 +918,6 @@ def compute_angular_power_spectra(
     apply_bbh_damping: bool = True,
     save_kernels: bool = False,
     save_windows: bool = False,
-    config_file: Path | None = None,
 ) -> None:
     """Main computation function (wrapper for saving).
 
@@ -960,8 +951,6 @@ def compute_angular_power_spectra(
         Whether to save kernel arrays
     save_windows : bool, default=False
         Whether to save window function arrays
-    config_file : Path, optional
-        Config file to copy to output
     """
     (
         all_spectra,
@@ -991,7 +980,6 @@ def compute_angular_power_spectra(
         output_dir=output_dir,
         ells=ells,
         spectra=all_spectra,
-        config_file=config_file,
         k_arr=k_arr,
         chi_arr=chi_arr,
         damping_factor=damping_factor,
@@ -1006,65 +994,69 @@ def compute_angular_power_spectra(
 
 def main():
     """CLI entry point."""
-    config = Config.from_cli(description=__doc__)
+    settings = AppSettings.from_cli(description=__doc__)
 
-    # Extract cosmology parameters using the new from_config factory method
-    cosmology_params = CosmologyParams.from_config(config)
+    cosmology_params = CosmologyParams.from_settings(settings.cosmology)
 
-    methods = config.get("angular_power_spectra.methods", ["fftlog", "limber"])
+    aps = settings.angular_power_spectra
+    methods = aps.methods
     if isinstance(methods, str):
         methods = [methods]
 
     integration_params = IntegrationParams(
-        lmin=config.get("angular_power_spectra.lmin", 2),
-        lmax=config["angular_power_spectra.lmax"],
-        kmin=config.get("angular_power_spectra.kmin", 1e-4),
-        kmax=config.get("angular_power_spectra.kmax", 100),
-        npoints=config.get("angular_power_spectra.npoints", 1024),
-        zmin=config["angular_power_spectra.zmin"],
-        zmax_surveys=config["angular_power_spectra.zmax_surveys"],
-        zmax_bbh=config["angular_power_spectra.zmax_bbh"],
-        nsparse=config.get("angular_power_spectra.nsparse", 256),
-        accuracy_boost=config.get("angular_power_spectra.accuracy_boost", 4),
+        lmin=aps.lmin,
+        lmax=aps.lmax,
+        kmin=aps.kmin,
+        kmax=aps.kmax,
+        npoints=aps.npoints,
+        zmin=aps.zmin,
+        zmax_surveys=aps.zmax_surveys,
+        zmax_bbh=aps.zmax_bbh,
+        nsparse=aps.nsparse,
+        accuracy_boost=aps.accuracy_boost,
         methods=methods,
     )
 
+    gb = settings.tracers.galaxy_clustering.bias
     galaxy_bias = BiasParams(
-        type=config["tracers.galaxy_clustering.bias.type"],
-        const=config["tracers.galaxy_clustering.bias.const"],
-        exponent=config.get("tracers.galaxy_clustering.bias.exponent", 1.0),
-        f_NL=config.get("tracers.galaxy_clustering.bias.f_NL", 0.0),
-        p=config.get("tracers.galaxy_clustering.bias.p", 1.0),
+        type=gb.type,
+        const=gb.const,
+        exponent=gb.exponent,
+        f_NL=gb.f_NL,
+        p=gb.p,
     )
 
+    bb = settings.tracers.binary_black_holes.bias
     bbh_bias = BiasParams(
-        type=config["tracers.binary_black_holes.bias.type"],
-        const=config["tracers.binary_black_holes.bias.const"],
-        exponent=config.get("tracers.binary_black_holes.bias.exponent", 1.0),
-        f_NL=config.get("tracers.binary_black_holes.bias.f_NL", 0.0),
-        p=config.get("tracers.binary_black_holes.bias.p", 1.0),
+        type=bb.type,
+        const=bb.const,
+        exponent=bb.exponent,
+        f_NL=bb.f_NL,
+        p=bb.p,
     )
 
-    # Call main computation with explicit parameters
+    output_dir = Path(settings.output_dir)
+
     compute_angular_power_spectra(
         cosmology_params=cosmology_params,
         integration_params=integration_params,
-        survey_names=config["surveys"],
-        input_dir=Path(config["input_dir"]),
-        output_dir=Path(config["output_dir"]),
-        alpha=config.get("tracers.peculiar_velocity.alpha", 0.2),
+        survey_names=settings.surveys,
+        input_dir=Path(settings.input_dir),
+        output_dir=output_dir,
+        alpha=settings.tracers.peculiar_velocity.alpha,
         galaxy_bias=galaxy_bias,
         bbh_bias=bbh_bias,
-        bbh_n_events=config.get("tracers.binary_black_holes.n_events", 50),
-        bbh_sky_area_uncertainty=config[
-            "tracers.binary_black_holes.sky_area_uncertainty"
-        ],
-        cmb_survey=config.get("tracers.cmb_lensing.survey", "PLANCK"),
-        apply_bbh_damping=config.get("angular_power_spectra.apply_bbh_damping", True),
-        save_kernels=config.get("angular_power_spectra.save_kernels", False),
-        save_windows=config.get("angular_power_spectra.save_window_functions", False),
-        config_file=Path(config.config_file) if config.config_file else None,
+        bbh_n_events=settings.tracers.binary_black_holes.n_events,
+        bbh_sky_area_uncertainty=settings.tracers.binary_black_holes.sky_area_uncertainty,
+        cmb_survey=settings.tracers.cmb_lensing.survey,
+        apply_bbh_damping=aps.apply_bbh_damping,
+        save_kernels=aps.save_kernels,
+        save_windows=aps.save_window_functions,
     )
+
+    # Dump settings alongside outputs for reproducibility
+    output_dir.mkdir(parents=True, exist_ok=True)
+    settings.dump_json_file(output_dir / "settings.json")
 
 
 if __name__ == "__main__":

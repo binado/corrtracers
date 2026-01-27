@@ -8,12 +8,11 @@ with methods for serialization and backend-specific conversion.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Any, Self
+from typing import Any, Self
 
 import numpy as np
 
-if TYPE_CHECKING:
-    from corrtracers.config import Config
+from corrtracers.config import CosmologySettings
 
 
 def unbounded_tuple() -> tuple[float, float]:
@@ -233,11 +232,10 @@ class CosmologyParams:
         )
 
     @classmethod
-    def from_config(cls, config: "Config") -> "CosmologyParams":
-        cosmology_dict = config.get("cosmology", {})
-        params = {
-            k: v for k, v in cosmology_dict.items() if isinstance(v, (int, float))
-        }
+    def from_settings(cls, settings: CosmologySettings) -> "CosmologyParams":
+        """Create CosmologyParams from a CosmologySettings pydantic model."""
+        d = settings.model_dump(exclude={"camb", "class_settings"})
+        params = {k: v for k, v in d.items() if isinstance(v, int | float)}
         return cls.from_dict(params)
 
     def to_dict(self) -> dict[str, Any]:

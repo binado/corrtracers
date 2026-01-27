@@ -7,15 +7,13 @@ non-Gaussianity parameter f_NL.
 Run as: python scripts/f_nl_analysis.py path/to/config.toml
 """
 
-import argparse
 import logging
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-import tomli
 
-from corrtracers.config import Config
+from corrtracers.config import AppSettings
 from corrtracers.correlations import compute_angular_cl
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.kernel import (
@@ -38,63 +36,39 @@ configure_logging()
 logger = logging.getLogger(__name__)
 
 
-def setup_cosmology(config: Config) -> CAMBCosmology:
-    """Setup cosmology from configuration."""
-    cosmology_params = CosmologyParams.from_config(config)
-    integ_config = config.get("integration", {})
+def setup_cosmology(settings: AppSettings) -> CAMBCosmology:
+    """Setup cosmology from settings."""
+    cosmology_params = CosmologyParams.from_settings(settings.cosmology)
+    integ = settings.integration
 
     return CAMBCosmology.from_params(
         cosmology_params,
-        zmin=integ_config.get("zmin", 0.001),
-        zmax=integ_config.get("zmax", 6.0),
-        kmax=integ_config.get("kmax", 10.0),
-        lmax=integ_config.get("lmax", 2000),
-        npoints=integ_config.get("npoints", 256),
+        zmin=integ.zmin,
+        zmax=integ.zmax,
+        kmax=integ.kmax,
+        lmax=integ.lmax,
+        npoints=integ.npoints,
     )
 
 
 def main():
-    parser = argparse.ArgumentParser(
+    settings = AppSettings.from_cli(
         description="Analyze f_NL impact on BBH and CMB Lensing."
     )
-    parser.add_argument(
-        "config_file", type=Path, help="Path to configuration TOML file."
-    )
-    args = parser.parse_args()
 
-    # Load configuration
-    with open(args.config_file, "rb") as f:
-        config_dict = tomli.load(f)
-    config = Config(config_dict)
-
-    # Setup core components
-    cosmology = setup_cosmology(config)
-    input_dir = Path(config.get("input_dir", "inputs"))
-    output_dir = Path(config.get("output_dir", "outputs_fnl"))
+    cosmology = setup_cosmology(settings)
+    input_dir = Path(settings.input_dir)
+    output_dir = Path(settings.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Integration parameters
-    integ_config = config.get("integration", {})
-    lmin = integ_config.get("lmin", 2)
-    lmax = integ_config.get("lmax", 2000)
-    # Use smaller l range for plotting clarity if needed, or full range
-    ells = np.arange(lmin, lmax + 1)
-
-    # FFTLog grids
-    kmin = integ_config.get("kmin", 1e-4)
-    kmax = integ_config.get("kmax", 10.0)
-    npoints = integ_config.get("npoints", 512)
-    k_arr = np.geomspace(kmin, kmax, npoints)
+    integ = settings.integration
+    ells = np.arange(integ.lmin, integ.lmax + 1)
+    k_arr = np.geomspace(integ.kmin, integ.kmax, integ.npoints)
 
     # Survey setup
-    # BBH Survey
-    bbh_config = config.get("tracers", {}).get("bbh", {})
-    n_events = bbh_config.get("n_events", 1000)
-    # CMB Survey
-    cmb_config = config.get("tracers", {}).get("cmb", {})
-    cmb_survey_name = cmb_config.get(
-        "survey", "PLANCK"
-    )  # Default to Planck if not specified
+    bbh_settings = settings.tracers.binary_black_holes
+    n_events = bbh_settings.n_events
+    cmb_survey_name = settings.tracers.cmb_lensing.survey
 
     # Setup CMB Observable (constant across f_NL)
     logger.info("Setting up CMB Lensing Observable")
@@ -120,19 +94,16 @@ def main():
     results = {"bb": {}, "bk": {}}
 
     # BBH Bias parameters (base)
-    bias_config = bbh_config.get("bias", {})
-    bias_type = bias_config.get("type", "constant")
-    bias_const = bias_config.get("const", 1.5)
-    bias_exponent = bias_config.get("exponent", 1.0)
+    bias_cfg = bbh_settings.bias
+    bias_type = bias_cfg.type
+    bias_const = bias_cfg.const
+    bias_exponent = bias_cfg.exponent
 
-    # PNG universality relation parameter from cosmology config
-    cosmology_config = config.get("cosmology", {})
-    universality_relation_p = cosmology_config.get("universality_relation_p", 1.0)
+    # PNG universality relation parameter from cosmology settings
+    universality_relation_p = settings.cosmology.universality_relation_p
 
     # Redshift array for kernels
-    z_arr = np.linspace(
-        integ_config.get("zmin", 0.001), integ_config.get("zmax_bbh", 6.0), npoints
-    )
+    z_arr = np.linspace(integ.zmin, integ.zmax_bbh, integ.npoints)
 
     for f_nl in f_nl_values:
         logger.info(f"Computing for f_NL = {f_nl}")

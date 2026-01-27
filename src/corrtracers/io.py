@@ -7,7 +7,7 @@ import numpy as np
 import numpy.typing as npt
 import h5py
 
-from corrtracers.config import Config
+from corrtracers.config import AppSettings
 
 CONFIG_ATTR_KEY: Final[str] = "config"
 STRING_DTYPE: Final = h5py.string_dtype(encoding="utf-8")
@@ -35,15 +35,15 @@ def save_dict_to_hdf5(
     filename: str | Path,
     *,
     root: str = "/",
-    config: Config | None = None,
+    settings: AppSettings | None = None,
     attrs: dict[str, Any] | None = None,
     **kwargs,
 ) -> None:
     with h5py.File(filename, "w", libver="latest") as f:
         f.attrs["format"] = "dict-as-groups"
         f.attrs["version"] = "1"
-        if config is not None:
-            data = config.to_json()
+        if settings is not None:
+            data = settings.model_dump_json()
             f.create_dataset(CONFIG_ATTR_KEY, data=data, dtype=STRING_DTYPE)
         if isinstance(attrs, dict):
             for k, v in attrs.items():
