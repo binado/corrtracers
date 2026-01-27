@@ -334,7 +334,7 @@ class AppSettings(BaseSettings):
 
     def dump_json_file(self, path: str | Path) -> None:
         """Write settings as JSON to a file."""
-        Path(path).write_text(self.model_dump_json(indent=2))
+        Path(path).write_text(self.model_dump_json(indent=2, by_alias=True))
 
     def dump_toml_dict(self) -> dict[str, Any]:
         """Return settings as a plain dict suitable for TOML serialization."""
