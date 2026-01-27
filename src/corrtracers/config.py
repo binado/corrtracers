@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Sequence
 
 import tomli
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Type aliases for common spacing/method choices
@@ -64,6 +64,15 @@ class CosmologySettings(BaseModel):
     camb: CAMBSettings = Field(default_factory=CAMBSettings)
     # Alias needed since "class" is a Python keyword
     class_settings: CLASSSettings = Field(default_factory=CLASSSettings, alias="class")
+
+    @model_validator(mode="after")
+    def check_density_params(self) -> "CosmologySettings":
+        """Validate that at least one of each density parameter pair is provided."""
+        if self.Omega_b is None and self.Omega_b_h2 is None:
+            raise ValueError("Must provide either Omega_b or Omega_b_h2")
+        if self.Omega_c is None and self.Omega_c_h2 is None:
+            raise ValueError("Must provide either Omega_c or Omega_c_h2")
+        return self
 
 
 class KernelsSettings(BaseModel):
@@ -292,7 +301,9 @@ class AppSettings(BaseSettings):
     surveys: list[str] = Field(default_factory=lambda: ["DESI", "4HS", "LSST"])
 
     cosmology: CosmologySettings = Field(
-        default_factory=lambda: CosmologySettings(h=0.7, n_s=0.96, A_s=2.145e-9)
+        default_factory=lambda: CosmologySettings(
+            h=0.6766, n_s=0.9665, A_s=2.105e-9, Omega_b_h2=0.02242, Omega_c_h2=0.11933
+        )
     )
     kernels: KernelsSettings = Field(default_factory=KernelsSettings)
     angular_power_spectra: AngularPowerSpectraSettings = Field(
