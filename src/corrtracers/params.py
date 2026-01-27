@@ -230,7 +230,7 @@ class CosmologyParams:
     def from_settings(cls, settings: CosmologySettings) -> "CosmologyParams":
         """Create CosmologyParams from a CosmologySettings pydantic model."""
         d = settings.model_dump(exclude={"camb", "class_settings"})
-        params = {k: v for k, v in d.items() if isinstance(v, int | float)}
+        params = {k: v for k, v in d.items() if isinstance(v, (int, float))}
         return cls.from_dict(params)
 
     def to_dict(self) -> dict[str, Any]:
