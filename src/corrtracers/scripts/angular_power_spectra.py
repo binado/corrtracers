@@ -14,12 +14,12 @@ import logging
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List
+from typing import List, Literal, cast
 
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.bias import get_bias
+from corrtracers.bias import BiasType, get_bias
 from corrtracers.config import Config
 from corrtracers.correlations import (
     AngularPowerSpectrum,
@@ -87,7 +87,7 @@ class IntegrationParams:
 class BiasParams:
     """Bias model parameters."""
 
-    type: str
+    type: BiasType
     const: float
     exponent: float = 1.0
     f_NL: float = 0.0
@@ -456,13 +456,15 @@ def compute_spectrum_for_pair(
             elif is_bbh_i or is_bbh_j:
                 cl = cl * damping_factor
 
+        # Type narrowing: at this point method is guaranteed to be "limber" or "fftlog"
+        method_literal = cast(Literal["fftlog", "limber"], method)
         spectra.append(
             AngularPowerSpectrum(
                 cl=cl,
                 ells=ells,
                 tracer_type_i=type_i,
                 tracer_type_j=type_j,
-                method=method,
+                method=method_literal,
                 survey=survey_label,
             )
         )

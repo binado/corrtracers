@@ -13,7 +13,7 @@ def get_parser(**kwargs) -> argparse.ArgumentParser:
         "formatter_class": argparse.RawDescriptionHelpFormatter,
     }
     kwargs = {**defaults, **kwargs}
-    parser = argparse.ArgumentParser(**kwargs)
+    parser = argparse.ArgumentParser(**kwargs)  # type: ignore[arg-type]
     parser.add_argument("config_file", type=str, help="Path to .toml config file")
     return parser
 
