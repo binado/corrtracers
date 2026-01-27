@@ -8,12 +8,11 @@ with methods for serialization and backend-specific conversion.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Any, Self
+from typing import Any, Self
 
 import numpy as np
 
-if TYPE_CHECKING:
-    from corrtracers.config import Config
+from corrtracers.config import CosmologySettings
 
 
 def unbounded_tuple() -> tuple[float, float]:
@@ -108,7 +107,7 @@ class CosmologyParams:
     Omega_c: Parameter
     A_s: Parameter
     n_s: Parameter
-    N_eff: Parameter
+    Neff: Parameter
     m_nu: Parameter
     Omega_k: Parameter
     w0: Parameter
@@ -147,7 +146,7 @@ class CosmologyParams:
         Omega_c: float,
         A_s: float,
         n_s: float,
-        N_eff: float = 3.046,
+        Neff: float = 3.046,
         m_nu: float = 0.0,
         Omega_k: float = 0.0,
         w0: float = -1.0,
@@ -176,7 +175,7 @@ class CosmologyParams:
             n_s=Parameter(
                 name="n_s", value=n_s, latex_label=r"$n_s$", bounds=(0.8, 1.2)
             ),
-            N_eff=Parameter(name="N_eff", value=N_eff, latex_label=r"$N_\mathrm{eff}$"),
+            Neff=Parameter(name="Neff", value=Neff, latex_label=r"$N_\mathrm{eff}$"),
             m_nu=Parameter(
                 name="m_nu",
                 value=m_nu,
@@ -214,18 +213,13 @@ class CosmologyParams:
         if "n_s" not in d:
             raise ValueError("Missing required parameter: n_s")
 
-        # Handle both N_eff and Neff spellings with explicit type handling
-        n_eff_raw = d.get("N_eff")
-        if n_eff_raw is None:
-            n_eff_raw = d.get("Neff", 3.046)
-
         return cls.from_values(
             h=h,
             Omega_b=Omega_b,
             Omega_c=Omega_c,
             A_s=d["A_s"],
             n_s=d["n_s"],
-            N_eff=float(n_eff_raw),
+            Neff=d.get("Neff", d.get("N_eff", 3.046)),
             m_nu=d.get("m_nu", 0.0),
             Omega_k=d.get("Omega_k", 0.0),
             w0=d.get("w0", -1.0),
@@ -233,11 +227,10 @@ class CosmologyParams:
         )
 
     @classmethod
-    def from_config(cls, config: "Config") -> "CosmologyParams":
-        cosmology_dict = config.get("cosmology", {})
-        params = {
-            k: v for k, v in cosmology_dict.items() if isinstance(v, (int, float))
-        }
+    def from_settings(cls, settings: CosmologySettings) -> "CosmologyParams":
+        """Create CosmologyParams from a CosmologySettings pydantic model."""
+        d = settings.model_dump(exclude={"camb", "class_settings"})
+        params = {k: v for k, v in d.items() if isinstance(v, (int, float))}
         return cls.from_dict(params)
 
     def to_dict(self) -> dict[str, Any]:
@@ -247,7 +240,7 @@ class CosmologyParams:
             "Omega_c": self.Omega_c.value,
             "A_s": self.A_s.value,
             "n_s": self.n_s.value,
-            "N_eff": self.N_eff.value,
+            "Neff": self.Neff.value,
             "m_nu": self.m_nu.value,
             "Omega_k": self.Omega_k.value,
             "w0": self.w0.value,
@@ -262,7 +255,7 @@ class CosmologyParams:
             "omk": self.Omega_k.value,
             "ns": self.n_s.value,
             "As": self.A_s.value,
-            "nnu": self.N_eff.value,
+            "nnu": self.Neff.value,
             "mnu": self.m_nu.value,
         }
         if self.w0.value != -1.0 or self.wa.value != 0.0:
@@ -278,7 +271,7 @@ class CosmologyParams:
             "Omega_k": self.Omega_k.value,
             "n_s": self.n_s.value,
             "A_s": self.A_s.value,
-            "N_eff": self.N_eff.value,
+            "N_eff": self.Neff.value,
         }
         if self.m_nu.value > 0:
             params["m_ncdm"] = self.m_nu.value

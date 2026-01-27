@@ -26,7 +26,7 @@ class TestCosmologyParamsCreation:
         params = CosmologyParams.from_values(
             h=0.7, Omega_b=0.05, Omega_c=0.25, A_s=2e-9, n_s=0.96
         )
-        assert params.N_eff.value == 3.046
+        assert params.Neff.value == 3.046
         assert params.m_nu.value == 0.0
         assert params.Omega_k.value == 0.0
         assert params.w0.value == -1.0
@@ -40,13 +40,13 @@ class TestCosmologyParamsCreation:
             Omega_c=0.25,
             A_s=2e-9,
             n_s=0.96,
-            N_eff=3.0,
+            Neff=3.0,
             m_nu=0.06,
             Omega_k=0.01,
             w0=-0.9,
             wa=0.1,
         )
-        assert params.N_eff.value == 3.0
+        assert params.Neff.value == 3.0
         assert params.m_nu.value == 0.06
         assert params.Omega_k.value == 0.01
         assert params.w0.value == -0.9
@@ -137,8 +137,8 @@ class TestCosmologyParamsFromDict:
         }
         params1 = CosmologyParams.from_dict(d1)
         params2 = CosmologyParams.from_dict(d2)
-        assert params1.N_eff.value == 3.0
-        assert params2.N_eff.value == 3.0
+        assert params1.Neff.value == 3.0
+        assert params2.Neff.value == 3.0
 
     def test_from_dict_missing_h(self) -> None:
         """Test that missing h raises error."""
@@ -251,7 +251,7 @@ class TestCosmologyParamsSerialization:
         assert params.Omega_c.value == params2.Omega_c.value
         assert params.A_s.value == params2.A_s.value
         assert params.n_s.value == params2.n_s.value
-        assert params.N_eff.value == params2.N_eff.value
+        assert params.Neff.value == params2.Neff.value
         assert params.m_nu.value == params2.m_nu.value
         assert params.Omega_k.value == params2.Omega_k.value
         assert params.w0.value == params2.w0.value

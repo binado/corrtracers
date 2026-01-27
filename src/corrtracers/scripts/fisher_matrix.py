@@ -12,7 +12,6 @@ to include in the Fisher analysis.
 """
 
 import logging
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List
@@ -20,7 +19,7 @@ from typing import List
 import numpy as np
 
 from corrtracers.bias import get_bias
-from corrtracers.config import Config
+from corrtracers.config import AppSettings
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.derivatives import (
     ObservablePairIndex,
@@ -373,7 +372,7 @@ def compute_fisher(
             if not isinstance(attr, Parameter):
                 raise ValueError(
                     f"Unknown parameter '{param_name}'. Valid cosmology parameters: "
-                    "h, Omega_b, Omega_c, A_s, n_s, N_eff, m_nu, Omega_k, w0, wa"
+                    "h, Omega_b, Omega_c, A_s, n_s, Neff, m_nu, Omega_k, w0, wa"
                 )
             param = attr
         param.is_active = True
@@ -428,88 +427,78 @@ def compute_fisher(
 
 def main():
     """CLI entry point."""
-    config = Config.from_cli(description=__doc__)
+    settings = AppSettings.from_cli(description=__doc__)
 
-    # Extract cosmology parameters
-    cosmology_params = CosmologyParams.from_config(config)
+    cosmology_params = CosmologyParams.from_settings(settings.cosmology)
 
-    methods = config.get("angular_power_spectra.methods", ["fftlog"])
-    if isinstance(methods, str):
-        methods = [methods]
-
+    aps = settings.angular_power_spectra
     integration_params = IntegrationParams(
-        lmin=config.get("angular_power_spectra.lmin", 2),
-        lmax=config["angular_power_spectra.lmax"],
-        kmin=config.get("angular_power_spectra.kmin", 1e-4),
-        kmax=config.get("angular_power_spectra.kmax", 100),
-        npoints=config.get("angular_power_spectra.npoints", 1024),
-        zmin=config["angular_power_spectra.zmin"],
-        zmax_surveys=config["angular_power_spectra.zmax_surveys"],
-        zmax_bbh=config["angular_power_spectra.zmax_bbh"],
-        nsparse=config.get("angular_power_spectra.nsparse", 256),
-        accuracy_boost=config.get("angular_power_spectra.accuracy_boost", 4),
-        methods=methods,
+        lmin=aps.lmin,
+        lmax=aps.lmax,
+        kmin=aps.kmin,
+        kmax=aps.kmax,
+        npoints=aps.npoints,
+        zmin=aps.zmin,
+        zmax_surveys=aps.zmax_surveys,
+        zmax_bbh=aps.zmax_bbh,
+        nsparse=aps.nsparse,
+        accuracy_boost=aps.accuracy_boost,
+        methods=aps.methods,
     )
 
+    gb = settings.tracers.galaxy_clustering.bias
     galaxy_bias = BiasParams(
-        type=config["tracers.galaxy_clustering.bias.type"],
-        const=config["tracers.galaxy_clustering.bias.const"],
-        exponent=config.get("tracers.galaxy_clustering.bias.exponent", 1.0),
-        f_NL=0.0,  # f_NL is now read from cosmology section
-        p=config.get("tracers.galaxy_clustering.bias.p", 1.0),
+        type=gb.type,
+        const=gb.const,
+        exponent=gb.exponent,
+        f_NL=0.0,  # f_NL is read from cosmology section
+        p=gb.p,
     )
 
+    bb = settings.tracers.binary_black_holes.bias
     bbh_bias = BiasParams(
-        type=config["tracers.binary_black_holes.bias.type"],
-        const=config["tracers.binary_black_holes.bias.const"],
-        exponent=config.get("tracers.binary_black_holes.bias.exponent", 1.0),
-        f_NL=0.0,  # f_NL is now read from cosmology section
-        p=config.get("tracers.binary_black_holes.bias.p", 1.0),
+        type=bb.type,
+        const=bb.const,
+        exponent=bb.exponent,
+        f_NL=0.0,  # f_NL is read from cosmology section
+        p=bb.p,
     )
 
-    # Read f_NL from cosmology section
-    f_NL = config.get("cosmology.f_NL", 0.0)
+    f_NL = settings.cosmology.f_NL
     logger.info(f"Using f_NL = {f_NL} from cosmology config")
 
-    # Fisher-specific configuration
+    fisher_cfg = settings.fisher
     fisher_params = FisherParams(
-        cosmology_params=config.get("fisher.cosmology_params", ["h", "Omega_c"]),
-        include_f_NL=config.get("fisher.include_f_NL", False),
-        include_bias=config.get("fisher.include_bias", False),
-        delta=config.get("fisher.delta", 1e-3),
-        relative=config.get("fisher.relative", True),
+        cosmology_params=fisher_cfg.cosmology_params,
+        include_f_NL=fisher_cfg.include_f_NL,
+        include_bias=fisher_cfg.include_bias,
+        delta=fisher_cfg.delta,
+        relative=fisher_cfg.relative,
     )
 
-    tracers = config.get("fisher.tracers", ["u", "g", "k"])
-
-    # Compute Fisher matrix (f_sky computed automatically from observables)
     result = compute_fisher(
         cosmology_params=cosmology_params,
         integration_params=integration_params,
         fisher_params=fisher_params,
-        survey_names=config["surveys"],
-        input_dir=Path(config["input_dir"]),
-        alpha=config.get("tracers.peculiar_velocity.alpha", 0.2),
+        survey_names=settings.surveys,
+        input_dir=settings.input_dir,
+        alpha=settings.tracers.peculiar_velocity.alpha,
         galaxy_bias=galaxy_bias,
         bbh_bias=bbh_bias,
-        cmb_survey=config.get("tracers.cmb_lensing.survey", "PLANCK"),
-        tracers=tracers,
+        cmb_survey=settings.tracers.cmb_lensing.survey,
+        tracers=fisher_cfg.tracers,
         f_NL=f_NL,
     )
 
-    # Save results
-    output_dir = Path(config["output_dir"])
-    output_dir.mkdir(parents=True, exist_ok=True)
+    settings.output_dir.mkdir(parents=True, exist_ok=True)
 
-    output_file = output_dir / "fisher_matrix.npz"
+    output_file = settings.output_dir / "fisher_matrix.npz"
     result.to_file(output_file)
     logger.info(f"Saved Fisher matrix to {output_file}")
 
-    # Copy config
-    if config.config_file:
-        shutil.copy2(config.config_file, output_dir / "config.toml")
+    # Dump settings for reproducibility
+    settings.dump_json_file(settings.output_dir / "settings.json")
 
-    # Print results
     logger.info("Fisher Matrix Results:")
     logger.info(f"  Parameters: {result.parameter_names}")
     logger.info(f"  Fiducial values: {result.parameter_values}")

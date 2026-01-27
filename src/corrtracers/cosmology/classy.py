@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import numbers
 import warnings
 from typing import Any, Literal
 
@@ -9,7 +8,7 @@ import numpy.typing as npt
 import scipy.interpolate
 from classy import Class
 
-from corrtracers.config import Config
+from corrtracers.config import AppSettings
 from corrtracers.constants import SPEED_OF_LIGHT
 from corrtracers.cosmology.base import BaseCosmology
 from corrtracers.params import CosmologyParams
@@ -448,42 +447,41 @@ class CLASSQuantities:
             self.cosmo.empty()
 
 
-def get_class_quantities_from_config(config: Config, **kwargs) -> CLASSQuantities:
+def get_class_quantities_from_settings(
+    settings: AppSettings, **kwargs
+) -> CLASSQuantities:
     """
-    Create CLASSQuantities instance from configuration file.
-
-    This factory function extracts relevant parameters from the config
-    and initializes a CLASSQuantities object, mirroring the interface
-    of get_camb_quantities_from_config.
+    Create CLASSQuantities instance from application settings.
 
     Parameters
     ----------
-    config : Config
-        Configuration object
+    settings : AppSettings
+        Application settings
     **kwargs : dict
-        Additional parameters to override config values
+        Additional parameters to override settings values
 
     Returns
     -------
     CLASSQuantities
         Initialized CLASS computation object
     """
-    cosmology_config = config["cosmology"]
+    cosmo = settings.cosmology
+    cosmo_dict = cosmo.model_dump(exclude={"camb", "class_settings"})
     cosmology_kwargs = {
-        k: v for k, v in cosmology_config.items() if isinstance(v, numbers.Number)
+        k: v for k, v in cosmo_dict.items() if isinstance(v, (int, float))
     }
 
+    class_cfg = cosmo.class_settings
+
     defaults = {
-        "zmin": config.get("angular_power_spectra.zmin", 1e-4),
-        "zmax": config.get("tracers.peculiar_velocity.zmax", 0.5),
-        "kmax": config["kernels.kmax"],
-        "lmax": config["angular_power_spectra.lmax"],
-        "npoints": config.get("angular_power_spectra.npoints", 4096),
-        "matter_power_spectrum": config.get(
-            "cosmology.class.matter_power_spectrum", "linear"
-        ),
-        "redshift_spacing": config.get("tracers.peculiar_velocity.z_spacing", "linear"),
-        "accuracy_boost": config.get("cosmology.class.accuracy_boost", 1.5),
+        "zmin": settings.angular_power_spectra.zmin,
+        "zmax": settings.tracers.peculiar_velocity.zmax,
+        "kmax": settings.kernels.kmax,
+        "lmax": settings.angular_power_spectra.lmax,
+        "npoints": settings.angular_power_spectra.npoints,
+        "matter_power_spectrum": class_cfg.matter_power_spectrum,
+        "redshift_spacing": settings.tracers.peculiar_velocity.z_spacing,
+        "accuracy_boost": class_cfg.accuracy_boost,
         **cosmology_kwargs,
     }
 
@@ -575,7 +573,7 @@ class CLASSCosmology(BaseCosmology):
             Omega_c=self.quantities.cosmo.Omega_m() - self.quantities.cosmo.Omega_b(),
             A_s=self.quantities.cosmo.get_current_derived_parameters(["A_s"])["A_s"],
             n_s=self.quantities.cosmo.n_s(),
-            N_eff=self.quantities.cosmo.Neff(),
+            Neff=self.quantities.cosmo.Neff(),
             Omega_k=self.quantities.cosmo.Omega0_k(),
         )
 
