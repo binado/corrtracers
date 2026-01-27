@@ -999,10 +999,6 @@ def main():
     cosmology_params = CosmologyParams.from_settings(settings.cosmology)
 
     aps = settings.angular_power_spectra
-    methods = aps.methods
-    if isinstance(methods, str):
-        methods = [methods]
-
     integration_params = IntegrationParams(
         lmin=aps.lmin,
         lmax=aps.lmax,
@@ -1014,7 +1010,7 @@ def main():
         zmax_bbh=aps.zmax_bbh,
         nsparse=aps.nsparse,
         accuracy_boost=aps.accuracy_boost,
-        methods=methods,
+        methods=aps.methods,
     )
 
     gb = settings.tracers.galaxy_clustering.bias
@@ -1035,14 +1031,12 @@ def main():
         p=bb.p,
     )
 
-    output_dir = Path(settings.output_dir)
-
     compute_angular_power_spectra(
         cosmology_params=cosmology_params,
         integration_params=integration_params,
         survey_names=settings.surveys,
-        input_dir=Path(settings.input_dir),
-        output_dir=output_dir,
+        input_dir=settings.input_dir,
+        output_dir=settings.output_dir,
         alpha=settings.tracers.peculiar_velocity.alpha,
         galaxy_bias=galaxy_bias,
         bbh_bias=bbh_bias,
@@ -1055,8 +1049,8 @@ def main():
     )
 
     # Dump settings alongside outputs for reproducibility
-    output_dir.mkdir(parents=True, exist_ok=True)
-    settings.dump_json_file(output_dir / "settings.json")
+    settings.output_dir.mkdir(parents=True, exist_ok=True)
+    settings.dump_json_file(settings.output_dir / "settings.json")
 
 
 if __name__ == "__main__":

@@ -233,7 +233,7 @@ class CAMBCosmology(BaseCosmology):
             Omega_c=camb_params.omch2 / h**2,
             A_s=camb_params.InitPower.As,
             n_s=camb_params.InitPower.ns,
-            N_eff=camb_params.N_eff,
+            Neff=camb_params.N_eff,
             m_nu=camb_params.omnuh2 / h**2 if camb_params.omnuh2 > 0 else 0.0,
             Omega_k=camb_params.omk,
         )

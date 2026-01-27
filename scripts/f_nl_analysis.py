@@ -8,7 +8,6 @@ Run as: python scripts/f_nl_analysis.py path/to/config.toml
 """
 
 import logging
-from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -57,9 +56,7 @@ def main():
     )
 
     cosmology = setup_cosmology(settings)
-    input_dir = Path(settings.input_dir)
-    output_dir = Path(settings.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    settings.output_dir.mkdir(parents=True, exist_ok=True)
 
     integ = settings.integration
     ells = np.arange(integ.lmin, integ.lmax + 1)
@@ -74,7 +71,7 @@ def main():
     logger.info("Setting up CMB Lensing Observable")
     try:
         cmb_survey = CMBLensingSurvey.from_noise_file(
-            cmb_survey_name, input_dir=input_dir
+            cmb_survey_name, input_dir=settings.input_dir
         )
     except FileNotFoundError:
         # Fallback for testing if file missing, though typically required
@@ -110,7 +107,7 @@ def main():
 
         # Setup BBH Observable
         gw_survey = GWSurvey.from_gwtc_file(
-            cosmology, n_events=n_events, input_dir=input_dir
+            cosmology, n_events=n_events, input_dir=settings.input_dir
         )
 
         # Base bias
@@ -192,7 +189,7 @@ def main():
     ax1.grid(True, which="both", linestyle="--", alpha=0.5)
 
     plt.tight_layout()
-    plot_path = output_dir / "bbh_cmb_fnl_analysis.png"
+    plot_path = settings.output_dir / "bbh_cmb_fnl_analysis.png"
     plt.savefig(plot_path)
     logger.info(f"Plot saved to {plot_path}")
 
@@ -238,12 +235,12 @@ def main():
     ax1_zoom.grid(True, which="both", linestyle="--", alpha=0.5)
 
     plt.tight_layout()
-    zoom_plot_path = output_dir / "bbh_cmb_fnl_analysis_zoom.png"
+    zoom_plot_path = settings.output_dir / "bbh_cmb_fnl_analysis_zoom.png"
     plt.savefig(zoom_plot_path)
     logger.info(f"Zoom plot saved to {zoom_plot_path}")
 
     # Also save data
-    np.savez(output_dir / "fnl_results.npz", ells=ells, **results)
+    np.savez(settings.output_dir / "fnl_results.npz", ells=ells, **results)
 
 
 if __name__ == "__main__":

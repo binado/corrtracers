@@ -372,7 +372,7 @@ def compute_fisher(
             if not isinstance(attr, Parameter):
                 raise ValueError(
                     f"Unknown parameter '{param_name}'. Valid cosmology parameters: "
-                    "h, Omega_b, Omega_c, A_s, n_s, N_eff, m_nu, Omega_k, w0, wa"
+                    "h, Omega_b, Omega_c, A_s, n_s, Neff, m_nu, Omega_k, w0, wa"
                 )
             param = attr
         param.is_active = True
@@ -432,10 +432,6 @@ def main():
     cosmology_params = CosmologyParams.from_settings(settings.cosmology)
 
     aps = settings.angular_power_spectra
-    methods = aps.methods
-    if isinstance(methods, str):
-        methods = [methods]
-
     integration_params = IntegrationParams(
         lmin=aps.lmin,
         lmax=aps.lmax,
@@ -447,7 +443,7 @@ def main():
         zmax_bbh=aps.zmax_bbh,
         nsparse=aps.nsparse,
         accuracy_boost=aps.accuracy_boost,
-        methods=methods,
+        methods=aps.methods,
     )
 
     gb = settings.tracers.galaxy_clustering.bias
@@ -485,7 +481,7 @@ def main():
         integration_params=integration_params,
         fisher_params=fisher_params,
         survey_names=settings.surveys,
-        input_dir=Path(settings.input_dir),
+        input_dir=settings.input_dir,
         alpha=settings.tracers.peculiar_velocity.alpha,
         galaxy_bias=galaxy_bias,
         bbh_bias=bbh_bias,
@@ -494,15 +490,14 @@ def main():
         f_NL=f_NL,
     )
 
-    output_dir = Path(settings.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    settings.output_dir.mkdir(parents=True, exist_ok=True)
 
-    output_file = output_dir / "fisher_matrix.npz"
+    output_file = settings.output_dir / "fisher_matrix.npz"
     result.to_file(output_file)
     logger.info(f"Saved Fisher matrix to {output_file}")
 
     # Dump settings for reproducibility
-    settings.dump_json_file(output_dir / "settings.json")
+    settings.dump_json_file(settings.output_dir / "settings.json")
 
     logger.info("Fisher Matrix Results:")
     logger.info(f"  Parameters: {result.parameter_names}")

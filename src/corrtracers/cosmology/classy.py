@@ -573,7 +573,7 @@ class CLASSCosmology(BaseCosmology):
             Omega_c=self.quantities.cosmo.Omega_m() - self.quantities.cosmo.Omega_b(),
             A_s=self.quantities.cosmo.get_current_derived_parameters(["A_s"])["A_s"],
             n_s=self.quantities.cosmo.n_s(),
-            N_eff=self.quantities.cosmo.Neff(),
+            Neff=self.quantities.cosmo.Neff(),
             Omega_k=self.quantities.cosmo.Omega0_k(),
         )
 
