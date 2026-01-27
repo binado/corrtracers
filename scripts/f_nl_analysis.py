@@ -242,6 +242,9 @@ def main():
     # Also save data
     np.savez(settings.output_dir / "fnl_results.npz", ells=ells, **results)
 
+    # Dump settings for reproducibility
+    settings.dump_json_file(settings.output_dir / "settings.json")
+
 
 if __name__ == "__main__":
     main()
