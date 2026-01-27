@@ -1,5 +1,7 @@
 """Tests for Fisher matrix computation."""
 
+from unittest.mock import MagicMock
+
 import numpy as np
 import pytest
 
@@ -18,8 +20,11 @@ class TestObservablePairIndex:
 
     def test_matrix_indices_symmetric(self):
         """Matrix indices should be symmetric."""
-        # Create mock observables (using strings as stand-ins for test)
-        obs_list = ["obs_a", "obs_b", "obs_c"]
+        # Create mock observables
+        obs_a = MagicMock()
+        obs_b = MagicMock()
+        obs_c = MagicMock()
+        obs_list = [obs_a, obs_b, obs_c]
         index = ObservablePairIndex(observables=obs_list)
 
         # Check symmetry

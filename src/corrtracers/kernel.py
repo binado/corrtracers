@@ -42,7 +42,7 @@ def batch_interp(
     n_out = x_new.shape[1]
     out = np.empty((n_batch, n_out), dtype=y_grid.dtype)
 
-    for i in prange(n_batch):
+    for i in prange(n_batch):  # type: ignore[misc]
         # np.interp is supported natively in Numba
         out[i, :] = np.interp(x_new[i], x_grid[i], y_grid[i])
 

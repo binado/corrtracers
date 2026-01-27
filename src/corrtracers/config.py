@@ -13,7 +13,7 @@ def get_parser(**kwargs) -> argparse.ArgumentParser:
         "formatter_class": argparse.RawDescriptionHelpFormatter,
     }
     kwargs = {**defaults, **kwargs}
-    parser = argparse.ArgumentParser(**kwargs)
+    parser = argparse.ArgumentParser(**kwargs)  # type: ignore[arg-type]
     parser.add_argument("config_file", type=str, help="Path to .toml config file")
     return parser
 
@@ -25,9 +25,7 @@ def read_config_from_file(config_file: str | Path) -> dict[str, Any]:
         return tomli.load(file)
 
 
-def read_config_from_cli(
-    args: Sequence[str] | None = None, **kwargs
-) -> dict[str, Any]:
+def read_config_from_cli(args: Sequence[str] | None = None, **kwargs) -> dict[str, Any]:
     parser = get_parser(**kwargs)
     parsed_args = parser.parse_args(args=args)
     return read_config_from_file(parsed_args.config_file)
