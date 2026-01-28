@@ -496,6 +496,8 @@ class BinaryBlackHoleClustering(NumberCounts):
     ) -> float:
         if degrees:
             sky_area_uncertainty *= (np.pi / 180) ** 2
+        if sky_area_uncertainty <= 0:
+            raise ValueError("sky_area_uncertainty must be > 0")
         return np.pi**0.75 / np.sqrt(sky_area_uncertainty)
 
     def ell_prefactor(self, ells: npt.ArrayLike) -> npt.NDArray:
