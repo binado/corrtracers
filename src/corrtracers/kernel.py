@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 import numpy.typing as npt
@@ -13,6 +13,9 @@ from corrtracers.cosmology import BaseCosmology, CAMBCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import safe_interpolate
+
+if TYPE_CHECKING:
+    from corrtracers.windows import WindowFunction
 
 SPHERICAL_COLLAPSE_THRESHOLD: Final[float] = 1.686  # Critical density for collapse
 
@@ -452,6 +455,33 @@ class NumberCountsKernel(Kernel):
         hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
         return nz_chi * hubble_parameter
 
+    def apply_window(self, window: "WindowFunction") -> "NumberCountsKernel":
+        """
+        Apply a redshift window function to create a binned kernel.
+
+        Returns a new kernel instance with the number density n(z) multiplied
+        by the window function. The resulting n(z) is NOT renormalized, preserving
+        the relative amplitude information needed for proper cross-correlations.
+
+        Parameters
+        ----------
+        window : WindowFunction
+            Window function to apply (e.g., TopHatWindow, GaussianWindow).
+
+        Returns
+        -------
+        NumberCountsKernel
+            New kernel instance with windowed n(z).
+
+        Examples
+        --------
+        >>> from corrtracers.windows import TopHatWindow
+        >>> window = TopHatWindow(z_center=0.1, z_width=0.05)
+        >>> binned_kernel = kernel.apply_window(window)
+        """
+        nz_windowed = self.nz * window(self.z)
+        return self.__class__(self.cosmology, self.z, nz_windowed)
+
 
 class DensityKernel(NumberCountsKernel):
     """
@@ -606,6 +636,25 @@ class DensityKernel(NumberCountsKernel):
         # W^density(chi) = b(z) * dn/dchi
         return bias * dn_dchi
 
+    def apply_window(self, window: "WindowFunction") -> "DensityKernel":
+        """
+        Apply a redshift window function to create a binned kernel.
+
+        Returns a new DensityKernel with windowed n(z), preserving bias.
+
+        Parameters
+        ----------
+        window : WindowFunction
+            Window function to apply.
+
+        Returns
+        -------
+        DensityKernel
+            New kernel instance with windowed n(z) and same bias.
+        """
+        nz_windowed = self.nz * window(self.z)
+        return self.__class__(self.cosmology, self.z, nz_windowed, self.bias)
+
 
 class DensityPNGKernel(DensityKernel):
     """
@@ -732,6 +781,27 @@ class DensityPNGKernel(DensityKernel):
             Ell prefactor values
         """
         return -1 * np.ones_like(ells)
+
+    def apply_window(self, window: "WindowFunction") -> "DensityPNGKernel":
+        """
+        Apply a redshift window function to create a binned kernel.
+
+        Returns a new DensityPNGKernel with windowed n(z), preserving bias, f_NL, and p.
+
+        Parameters
+        ----------
+        window : WindowFunction
+            Window function to apply.
+
+        Returns
+        -------
+        DensityPNGKernel
+            New kernel instance with windowed n(z) and same parameters.
+        """
+        nz_windowed = self.nz * window(self.z)
+        return self.__class__(
+            self.cosmology, self.z, nz_windowed, self.bias, self.f_NL, self.p
+        )
 
 
 class CMBLensingKernel(Kernel):
