@@ -1,8 +1,7 @@
 """Numerical derivatives of angular power spectra for Fisher matrix calculation."""
 
 import logging
-from dataclasses import dataclass, field
-from typing import Callable, Dict, List
+from typing import Callable, List, Tuple
 
 import numpy as np
 import numpy.typing as npt
@@ -14,64 +13,8 @@ from corrtracers.params import Parameter
 logger = logging.getLogger(__name__)
 
 
-@dataclass
-class ObservablePairIndex:
-    """
-    Maps observable pairs to C_ell matrix indices.
-
-    For n observables, the C_ell matrix is (n, n) symmetric.
-    This class provides the mapping between observable pairs and matrix indices.
-
-    Parameters
-    ----------
-    observables : list[Observable]
-        Ordered list of observables to include in the C_ell matrix.
-    """
-
-    observables: list[Observable] = field(default_factory=list)
-    _pair_to_idx: dict[tuple[int, int], tuple[int, int]] = field(
-        init=False, repr=False, default_factory=dict
-    )
-
-    def __post_init__(self) -> None:
-        n = len(self.observables)
-        for i in range(n):
-            for j in range(i, n):
-                # Store (i, j) as matrix coordinates
-                self._pair_to_idx[(i, j)] = (i, j)
-                if i != j:
-                    self._pair_to_idx[(j, i)] = (i, j)
-
-    @property
-    def n_observables(self) -> int:
-        """Number of observables."""
-        return len(self.observables)
-
-    def get_matrix_indices(
-        self, obs_i: Observable, obs_j: Observable
-    ) -> tuple[int, int]:
-        """
-        Get matrix indices (row, col) for an observable pair.
-
-        Parameters
-        ----------
-        obs_i : Observable
-            First observable
-        obs_j : Observable
-            Second observable
-
-        Returns
-        -------
-        tuple[int, int]
-            Matrix indices (i, j)
-        """
-        i = self.observables.index(obs_i)
-        j = self.observables.index(obs_j)
-        return self._pair_to_idx[(i, j)]
-
-
 def compute_cl_matrix(
-    pair_index: ObservablePairIndex,
+    observables: List[Observable],
     ells: npt.NDArray,
     k: npt.NDArray,
     include_noise: bool = True,
@@ -81,8 +24,8 @@ def compute_cl_matrix(
 
     Parameters
     ----------
-    pair_index : ObservablePairIndex
-        Observable pair indexing
+    observables : List[Observable]
+        Ordered list of observables
     ells : npt.NDArray
         Multipole array
     k : npt.NDArray
@@ -95,11 +38,9 @@ def compute_cl_matrix(
     npt.NDArray
         Shape (n_ell, n_obs, n_obs) symmetric C_ell matrix
     """
-    n_obs = pair_index.n_observables
+    n_obs = len(observables)
     n_ell = len(ells)
     cl_matrix = np.zeros((n_ell, n_obs, n_obs))
-
-    observables = pair_index.observables
 
     for i in range(n_obs):
         for j in range(i, n_obs):
@@ -122,18 +63,29 @@ def compute_cl_matrix(
     return cl_matrix
 
 
-def compute_dcl_dtheta(
-    parameter: Parameter,
-    pair_index: ObservablePairIndex,
-    observable_updater: Callable[[str, float], None],
-    ells: npt.NDArray,
-    k: npt.NDArray,
+def _compute_step(parameter: Parameter, delta: float, relative: bool) -> float:
+    """Compute finite difference step size for a parameter."""
+    fiducial_value = parameter.value
+
+    if relative and fiducial_value != 0:
+        return fiducial_value * delta
+
+    if relative and fiducial_value == 0:
+        logger.warning(
+            f"Parameter '{parameter.name}' has fiducial value 0. "
+            f"Using absolute step size {delta} instead of relative."
+        )
+    return delta
+
+
+def compute_cl_derivatives(
+    parameters: List[Parameter],
+    cl_evaluator: Callable[[str, float], npt.NDArray],
     delta: float = 1e-3,
     relative: bool = True,
-    include_noise: bool = True,
-) -> npt.NDArray:
+) -> Tuple[List[str], npt.NDArray]:
     """
-    Compute partial derivative of C_ell matrix w.r.t. parameter.
+    Compute derivatives of C_ell matrix w.r.t. all parameters.
 
     Uses central finite differences:
 
@@ -143,110 +95,41 @@ def compute_dcl_dtheta(
 
     Parameters
     ----------
-    parameter : Parameter
-        The parameter to differentiate with respect to
-    pair_index : ObservablePairIndex
-        Observable pair indexing
-    observable_updater : Callable[[str, float], None]
-        Function that updates observables when parameter value changes.
-        Signature: updater(param_name, new_value) -> None
-    ells : npt.NDArray
-        Multipole array
-    k : npt.NDArray
-        Wavenumber array
+    parameters : List[Parameter]
+        List of parameters to differentiate
+    cl_evaluator : Callable[[str, float], npt.NDArray]
+        Function that evaluates C_ell matrix for a given parameter value.
+        Signature: evaluator(param_name, param_value) -> cl_matrix
+        Should return shape (n_ell, n_obs, n_obs).
     delta : float
         Step size for finite differences
     relative : bool
         If True, delta is fractional; if False, absolute
-    include_noise : bool
-        If True, include noise in C_ell matrix
 
     Returns
     -------
-    npt.NDArray
-        Shape (n_ell, n_obs, n_obs) derivative matrix
+    Tuple[List[str], npt.NDArray]
+        - List of parameter names in order
+        - Derivative array with shape (n_params, n_ell, n_obs, n_obs)
     """
-    fiducial_value = parameter.value
+    if not parameters:
+        raise ValueError("At least one parameter required for derivative computation")
 
-    # Compute step
-    # If relative and fiducial is zero, fall back to absolute step to avoid division by zero
-    if relative and fiducial_value != 0:
-        step = fiducial_value * delta
-    else:
-        step = delta
-        if relative and fiducial_value == 0:
-            logger.warning(
-                f"Parameter '{parameter.name}' has fiducial value 0. "
-                f"Using absolute step size {delta} instead of relative."
-            )
-
-    try:
-        # Forward step: theta + delta
-        observable_updater(parameter.name, fiducial_value + step)
-        cl_plus = compute_cl_matrix(pair_index, ells, k, include_noise=include_noise)
-
-        # Backward step: theta - delta
-        observable_updater(parameter.name, fiducial_value - step)
-        cl_minus = compute_cl_matrix(pair_index, ells, k, include_noise=include_noise)
-    finally:
-        # Always restore fiducial, even if an exception occurred
-        observable_updater(parameter.name, fiducial_value)
-
-    # Central difference
-    dcl_dtheta = (cl_plus - cl_minus) / (2 * step)
-
-    return dcl_dtheta
-
-
-def compute_all_derivatives(
-    parameters: List[Parameter],
-    pair_index: ObservablePairIndex,
-    observable_updater: Callable[[str, float], None],
-    ells: npt.NDArray,
-    k: npt.NDArray,
-    delta: float = 1e-3,
-    relative: bool = True,
-    include_noise: bool = True,
-) -> Dict[str, npt.NDArray]:
-    """
-    Compute derivatives for all parameters.
-
-    Parameters
-    ----------
-    parameters : List[Parameter]
-        List of parameters to differentiate
-    pair_index : ObservablePairIndex
-        Observable pair indexing
-    observable_updater : Callable[[str, float], None]
-        Function that updates observables when parameter value changes
-    ells : npt.NDArray
-        Multipole array
-    k : npt.NDArray
-        Wavenumber array
-    delta : float
-        Step size for finite differences
-    relative : bool
-        If True, delta is fractional
-    include_noise : bool
-        If True, include noise in C_ell matrix
-
-    Returns
-    -------
-    Dict[str, npt.NDArray]
-        Dictionary mapping parameter names to derivative matrices
-    """
-    derivatives: Dict[str, npt.NDArray] = {}
+    names = [p.name for p in parameters]
+    derivatives_list = []
 
     for param in parameters:
-        derivatives[param.name] = compute_dcl_dtheta(
-            parameter=param,
-            pair_index=pair_index,
-            observable_updater=observable_updater,
-            ells=ells,
-            k=k,
-            delta=delta,
-            relative=relative,
-            include_noise=include_noise,
-        )
+        step = _compute_step(param, delta, relative)
+        fiducial = param.value
 
-    return derivatives
+        # Central difference: (C(θ+δ) - C(θ-δ)) / 2δ
+        cl_plus = cl_evaluator(param.name, fiducial + step)
+        cl_minus = cl_evaluator(param.name, fiducial - step)
+        dcl = (cl_plus - cl_minus) / (2 * step)
+
+        derivatives_list.append(dcl)
+
+    # Stack: (n_params, n_ell, n_obs, n_obs)
+    derivatives = np.stack(derivatives_list, axis=0)
+
+    return names, derivatives

@@ -366,6 +366,70 @@ class ParameterList:
                 return param
         raise ValueError(f"Unknown parameter: {name}")
 
+    def with_active(self, names: list[str]) -> "ParameterList":
+        """
+        Return a copy with specified parameters marked as active.
+
+        This is a functional approach that does not mutate the original.
+
+        Parameters
+        ----------
+        names : list[str]
+            Parameter names to mark as active
+
+        Returns
+        -------
+        ParameterList
+            New instance with specified parameters active
+
+        Raises
+        ------
+        ValueError
+            If any name is not a valid parameter
+        """
+        # Validate all names first
+        valid_names = set(CosmologyParams.param_names()) | {
+            p.name for p in self.tracer_params
+        }
+        invalid = set(names) - valid_names
+        if invalid:
+            raise ValueError(
+                f"Unknown parameters: {sorted(invalid)}. "
+                f"Valid parameters: {sorted(valid_names)}"
+            )
+
+        names_set = set(names)
+
+        # Create new cosmology params with updated is_active flags
+        new_cosmo_kwargs = {}
+        for param_name in CosmologyParams.param_names():
+            old_param = getattr(self.cosmology_params, param_name)
+            new_cosmo_kwargs[param_name] = Parameter(
+                name=old_param.name,
+                value=old_param.value,
+                latex_label=old_param.latex_label,
+                bounds=old_param.bounds,
+                is_active=param_name in names_set,
+            )
+        new_cosmology = CosmologyParams(**new_cosmo_kwargs)
+
+        # Create new tracer params with updated is_active flags
+        new_tracer_params = [
+            Parameter(
+                name=p.name,
+                value=p.value,
+                latex_label=p.latex_label,
+                bounds=p.bounds,
+                is_active=p.name in names_set,
+            )
+            for p in self.tracer_params
+        ]
+
+        return ParameterList(
+            cosmology_params=new_cosmology,
+            tracer_params=new_tracer_params,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "cosmology": self.cosmology_params.to_dict(),

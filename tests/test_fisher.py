@@ -1,38 +1,14 @@
 """Tests for Fisher matrix computation."""
 
-from unittest.mock import MagicMock
-
 import numpy as np
 import pytest
 
-from corrtracers.derivatives import ObservablePairIndex
-from corrtracers.fisher import FisherResult, compute_fisher_matrix
+from corrtracers.fisher import (
+    FisherResult,
+    compute_fisher_analysis,
+    compute_fisher_matrix,
+)
 from corrtracers.params import CosmologyParams, ParameterList
-
-
-class TestObservablePairIndex:
-    """Tests for ObservablePairIndex."""
-
-    def test_empty_index(self):
-        """Empty observable list should work."""
-        index = ObservablePairIndex(observables=[])
-        assert index.n_observables == 0
-
-    def test_matrix_indices_symmetric(self):
-        """Matrix indices should be symmetric."""
-        # Create mock observables
-        obs_a = MagicMock()
-        obs_b = MagicMock()
-        obs_c = MagicMock()
-        obs_list = [obs_a, obs_b, obs_c]
-        index = ObservablePairIndex(observables=obs_list)
-
-        # Check symmetry
-        for i, obs_i in enumerate(obs_list):
-            for j, obs_j in enumerate(obs_list):
-                idx_ij = index.get_matrix_indices(obs_i, obs_j)
-                idx_ji = index.get_matrix_indices(obs_j, obs_i)
-                assert idx_ij == idx_ji
 
 
 class TestComputeFisherMatrix:
@@ -51,15 +27,11 @@ class TestComputeFisherMatrix:
         A = rng.random((n_ell, n_obs, n_obs))
         cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.1 * np.eye(n_obs)
 
-        # Create random derivatives
-        cl_derivatives = {
-            f"param_{i}": rng.random((n_ell, n_obs, n_obs)) for i in range(n_params)
-        }
-        # Make derivatives symmetric
-        for key in cl_derivatives:
-            cl_derivatives[key] = (
-                cl_derivatives[key] + cl_derivatives[key].swapaxes(-1, -2)
-            ) / 2
+        # Create random derivatives and symmetrize
+        cl_derivatives = np.zeros((n_params, n_ell, n_obs, n_obs))
+        for i in range(n_params):
+            d = rng.random((n_ell, n_obs, n_obs))
+            cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
 
         fisher = compute_fisher_matrix(cl_derivatives, cl_matrix, ells, f_sky=1.0)
 
@@ -80,10 +52,10 @@ class TestComputeFisherMatrix:
         cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.5 * np.eye(n_obs)
 
         # Create random symmetric derivatives
-        cl_derivatives = {}
+        cl_derivatives = np.zeros((n_params, n_ell, n_obs, n_obs))
         for i in range(n_params):
             d = rng.random((n_ell, n_obs, n_obs))
-            cl_derivatives[f"param_{i}"] = (d + d.swapaxes(-1, -2)) / 2
+            cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
 
         fisher = compute_fisher_matrix(cl_derivatives, cl_matrix, ells, f_sky=1.0)
 
@@ -105,12 +77,11 @@ class TestComputeFisherMatrix:
         for l_idx in range(n_ell):
             cl_matrix[l_idx] = np.eye(n_obs)
 
-        # Simple derivative
-        dC = np.ones((n_ell, n_obs, n_obs)) * 0.1
+        # Simple derivative (1 param)
+        dC = np.ones((1, n_ell, n_obs, n_obs)) * 0.1
         dC = (dC + dC.swapaxes(-1, -2)) / 2  # Symmetrize
-        cl_derivatives = {"theta": dC}
 
-        fisher = compute_fisher_matrix(cl_derivatives, cl_matrix, ells, f_sky=1.0)
+        fisher = compute_fisher_matrix(dC, cl_matrix, ells, f_sky=1.0)
 
         # Should be 1x1
         assert fisher.shape == (1, 1)
@@ -129,10 +100,10 @@ class TestComputeFisherMatrix:
         A = rng.random((n_ell, n_obs, n_obs))
         cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.3 * np.eye(n_obs)
 
-        cl_derivatives = {}
+        cl_derivatives = np.zeros((n_params, n_ell, n_obs, n_obs))
         for i in range(n_params):
             d = rng.random((n_ell, n_obs, n_obs))
-            cl_derivatives[f"param_{i}"] = (d + d.swapaxes(-1, -2)) / 2
+            cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
 
         fisher_full = compute_fisher_matrix(cl_derivatives, cl_matrix, ells, f_sky=1.0)
         fisher_half = compute_fisher_matrix(cl_derivatives, cl_matrix, ells, f_sky=0.5)
@@ -144,36 +115,28 @@ class TestFisherResult:
     """Tests for FisherResult dataclass."""
 
     @pytest.fixture
-    def sample_result(self, cosmology_params: CosmologyParams) -> FisherResult:
+    def sample_result(self) -> FisherResult:
         """Create a sample FisherResult for testing."""
-        # Mark some parameters as active
-        cosmology_params.h.is_active = True
-        cosmology_params.Omega_c.is_active = True
-
-        params = ParameterList(cosmology_params=cosmology_params)
-
         # 2x2 Fisher matrix
         fisher_matrix = np.array([[100.0, 10.0], [10.0, 50.0]])
 
         return FisherResult(
             matrix=fisher_matrix,
-            parameters=params,
+            parameter_names=["h", "Omega_c"],
+            parameter_values=[0.67, 0.25],
             ells=np.arange(2, 102),
             f_sky=0.5,
         )
 
-    def test_parameter_names(self, sample_result: FisherResult):
-        """Test parameter_names property."""
-        names = sample_result.parameter_names
-        assert "h" in names
-        assert "Omega_c" in names
-        assert len(names) == 2
+    def test_n_params(self, sample_result: FisherResult):
+        """Test n_params property."""
+        assert sample_result.n_params == 2
 
     def test_marginalized_errors(self, sample_result: FisherResult):
         """Test marginalized error computation."""
         errors = sample_result.marginalized_errors()
 
-        # Should have errors for both active parameters
+        # Should have errors for both parameters
         assert "h" in errors
         assert "Omega_c" in errors
 
@@ -205,12 +168,44 @@ class TestFisherResult:
         filepath = tmp_path / "fisher_test.npz"
         sample_result.to_file(filepath)
 
-        # Load with same parameters
-        loaded = FisherResult.from_file(filepath, sample_result.parameters)
+        # Load without needing parameters
+        loaded = FisherResult.from_file(filepath)
 
         np.testing.assert_array_equal(loaded.matrix, sample_result.matrix)
         np.testing.assert_array_equal(loaded.ells, sample_result.ells)
         assert loaded.f_sky == sample_result.f_sky
+        assert loaded.parameter_names == sample_result.parameter_names
+        assert loaded.parameter_values == sample_result.parameter_values
+
+    def test_from_derivatives(self):
+        """Test from_derivatives factory method."""
+        n_ell = 20
+        n_obs = 2
+        n_params = 2
+
+        ells = np.arange(2, n_ell + 2)
+
+        rng = np.random.default_rng(789)
+        A = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.5 * np.eye(n_obs)
+
+        cl_derivatives = np.zeros((n_params, n_ell, n_obs, n_obs))
+        for i in range(n_params):
+            d = rng.random((n_ell, n_obs, n_obs))
+            cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
+
+        result = FisherResult.from_derivatives(
+            cl_derivatives=cl_derivatives,
+            cl_matrix=cl_matrix,
+            parameter_names=["h", "n_s"],
+            parameter_values=[0.67, 0.96],
+            ells=ells,
+            f_sky=0.5,
+        )
+
+        assert result.n_params == 2
+        assert result.matrix.shape == (2, 2)
+        assert np.allclose(result.matrix, result.matrix.T)
 
 
 class TestCosmologyParamsPerturbation:
@@ -250,3 +245,169 @@ class TestCosmologyParamsPerturbation:
         perturbed = cosmology_params.with_perturbed_parameter("h", -1.0, relative=False)
         # Should be clipped to lower bound
         assert perturbed.h.value >= 0.4
+
+
+class TestParameterListWithActive:
+    """Tests for ParameterList.with_active method."""
+
+    def test_with_active_returns_copy(self, cosmology_params: CosmologyParams):
+        """with_active should return a new instance, not mutate."""
+        param_list = ParameterList(cosmology_params=cosmology_params)
+        new_list = param_list.with_active(["h", "n_s"])
+
+        # Original should be unchanged
+        assert not cosmology_params.h.is_active
+        assert not cosmology_params.n_s.is_active
+
+        # New list should have active params
+        assert new_list.cosmology_params.h.is_active
+        assert new_list.cosmology_params.n_s.is_active
+
+    def test_with_active_correct_params(self, cosmology_params: CosmologyParams):
+        """with_active should mark exactly the specified params."""
+        param_list = ParameterList(cosmology_params=cosmology_params)
+        new_list = param_list.with_active(["h", "Omega_c"])
+
+        active = new_list.active_params()
+        active_names = [p.name for p in active]
+
+        assert "h" in active_names
+        assert "Omega_c" in active_names
+        assert len(active_names) == 2
+
+    def test_with_active_unknown_param_raises(self, cosmology_params: CosmologyParams):
+        """Unknown parameter should raise ValueError."""
+        param_list = ParameterList(cosmology_params=cosmology_params)
+
+        with pytest.raises(ValueError, match="Unknown parameters"):
+            param_list.with_active(["h", "unknown_param"])
+
+    def test_with_active_tracer_params(self, cosmology_params: CosmologyParams):
+        """with_active should work with tracer parameters."""
+        from corrtracers.params import Parameter
+
+        f_NL_param = Parameter(
+            name="f_NL",
+            value=0.0,
+            latex_label=r"$f_{\mathrm{NL}}$",
+        )
+        param_list = ParameterList(
+            cosmology_params=cosmology_params,
+            tracer_params=[f_NL_param],
+        )
+
+        new_list = param_list.with_active(["h", "f_NL"])
+        active = new_list.active_params()
+        active_names = [p.name for p in active]
+
+        assert "h" in active_names
+        assert "f_NL" in active_names
+        assert len(active_names) == 2
+
+
+class TestComputeFisherAnalysis:
+    """Tests for compute_fisher_analysis function."""
+
+    def test_parameter_shape_validation_success(self, cosmology_params: CosmologyParams):
+        """Test that validation passes when shapes match."""
+        n_ell = 20
+        n_obs = 2
+        n_params = 2
+
+        ells = np.arange(2, n_ell + 2)
+
+        # Create C_ell and derivatives
+        rng = np.random.default_rng(42)
+        A = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.5 * np.eye(n_obs)
+
+        cl_derivatives = np.zeros((n_params, n_ell, n_obs, n_obs))
+        for i in range(n_params):
+            d = rng.random((n_ell, n_obs, n_obs))
+            cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
+
+        # Create parameter list with 2 active parameters
+        param_list = ParameterList(cosmology_params=cosmology_params)
+        param_list = param_list.with_active(["h", "Omega_c"])
+
+        # Should not raise
+        result = compute_fisher_analysis(
+            cl_derivatives=cl_derivatives,
+            cl_matrix=cl_matrix,
+            ells=ells,
+            parameters=param_list,
+            f_sky=0.5,
+        )
+
+        assert result.n_params == 2
+        assert result.parameter_names == ["h", "Omega_c"]
+
+    def test_parameter_shape_validation_mismatch(self, cosmology_params: CosmologyParams):
+        """Test that validation raises ValueError when shapes don't match."""
+        n_ell = 20
+        n_obs = 2
+        n_params_derivatives = 3  # Wrong number!
+
+        ells = np.arange(2, n_ell + 2)
+
+        # Create C_ell and derivatives with WRONG shape
+        rng = np.random.default_rng(42)
+        A = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.5 * np.eye(n_obs)
+
+        # 3 parameters in derivatives
+        cl_derivatives = np.zeros((n_params_derivatives, n_ell, n_obs, n_obs))
+        for i in range(n_params_derivatives):
+            d = rng.random((n_ell, n_obs, n_obs))
+            cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
+
+        # But only 2 active parameters in param_list
+        param_list = ParameterList(cosmology_params=cosmology_params)
+        param_list = param_list.with_active(["h", "Omega_c"])
+
+        # Should raise ValueError with clear message
+        with pytest.raises(ValueError, match="Shape mismatch"):
+            compute_fisher_analysis(
+                cl_derivatives=cl_derivatives,
+                cl_matrix=cl_matrix,
+                ells=ells,
+                parameters=param_list,
+                f_sky=0.5,
+            )
+
+    def test_error_message_contains_parameter_info(
+        self, cosmology_params: CosmologyParams
+    ):
+        """Test that error message includes helpful parameter information."""
+        n_ell = 20
+        n_obs = 2
+
+        ells = np.arange(2, n_ell + 2)
+
+        rng = np.random.default_rng(42)
+        A = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.5 * np.eye(n_obs)
+
+        # 3 parameters in derivatives
+        cl_derivatives = np.zeros((3, n_ell, n_obs, n_obs))
+
+        # 2 active parameters
+        param_list = ParameterList(cosmology_params=cosmology_params)
+        param_list = param_list.with_active(["h", "n_s"])
+
+        # Check error message contains parameter names
+        with pytest.raises(ValueError) as exc_info:
+            compute_fisher_analysis(
+                cl_derivatives=cl_derivatives,
+                cl_matrix=cl_matrix,
+                ells=ells,
+                parameters=param_list,
+                f_sky=0.5,
+            )
+
+        error_msg = str(exc_info.value)
+        assert "3 parameters" in error_msg
+        assert "2 active parameters" in error_msg
+        assert "h" in error_msg
+        assert "n_s" in error_msg
+
