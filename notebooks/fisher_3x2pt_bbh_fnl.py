@@ -37,10 +37,7 @@ from corrtracers.observables import (
 )
 from corrtracers.params import CosmologyParams, Parameter, ParameterList
 from corrtracers.surveys import CMBLensingSurvey, GWSurvey, NumberCountsSurvey
-from corrtracers.utils import (
-    configure_logging,
-    multipole_damping_factor_from_sky_area_uncertainty,
-)
+from corrtracers.utils import configure_logging
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -197,7 +194,10 @@ png_kernel_b = DensityPNGKernel.from_survey(
 obs_g = GalaxyClustering(cosmology, survey, kernels=[density_kernel_g, png_kernel_g])
 obs_wl = WeakLensing(cosmology, survey, kernels=[wl_kernel], shape_noise=WL_SHAPE_NOISE)
 obs_b = BinaryBlackHoleClustering(
-    cosmology, bbh_survey, kernels=[density_kernel_b, png_kernel_b]
+    cosmology,
+    bbh_survey,
+    kernels=[density_kernel_b, png_kernel_b],
+    sky_area_uncertainty=(BBH_SKY_AREA_UNCERTAINTY_DEG2 if APPLY_BBH_DAMPING else None),
 )
 obs_k = CMBLensing(cosmology, cmb_survey)
 
@@ -207,11 +207,11 @@ obs_k = CMBLensing(cosmology, cmb_survey)
 # Apply a Gaussian beam damping to BBH spectra to account for sky localization uncertainty.
 
 # %%
-ell_dampen = multipole_damping_factor_from_sky_area_uncertainty(
-    BBH_SKY_AREA_UNCERTAINTY_DEG2, degrees=True
-)
-bbh_damping = np.exp(-ells * (ells + 1) / ell_dampen**2)
-logger.info("BBH damping: ell_dampen = %.2f", ell_dampen)
+if APPLY_BBH_DAMPING:
+    ell_dampen = BinaryBlackHoleClustering._ell_dampen_from_sky_area_uncertainty(
+        BBH_SKY_AREA_UNCERTAINTY_DEG2, degrees=True
+    )
+    logger.info("BBH damping: ell_dampen = %.2f", ell_dampen)
 
 # %% [markdown]
 # ## Compute Angular Power Spectra
@@ -227,9 +227,7 @@ cl_bb = compute_angular_cl(obs_b, obs_b, ells, k_arr)
 cl_bk = compute_angular_cl(obs_b, obs_k, ells, k_arr)
 cl_kk = compute_angular_cl(obs_k, obs_k, ells, k_arr)
 
-if APPLY_BBH_DAMPING:
-    cl_bb = cl_bb * bbh_damping**2
-    cl_bk = cl_bk * bbh_damping
+# BBH damping is applied via the observable prefactor.
 
 # %% [markdown]
 # ## Fisher Matrix Computation
@@ -394,15 +392,6 @@ cl_matrix_full_signal = compute_cl_matrix(
     pair_index_full, ells, k_arr, include_noise=False
 )
 
-if APPLY_BBH_DAMPING:
-    bbh_index = 2  # [obs_g, obs_wl, obs_b, obs_k]
-    cl_matrix_full_signal[:, bbh_index, bbh_index] *= bbh_damping**2
-    for idx in range(cl_matrix_full_signal.shape[1]):
-        if idx == bbh_index:
-            continue
-        cl_matrix_full_signal[:, bbh_index, idx] *= bbh_damping
-        cl_matrix_full_signal[:, idx, bbh_index] *= bbh_damping
-
 # Add noise to diagonal
 cl_matrix_full = cl_matrix_full_signal.copy()
 for idx, obs in enumerate(observables_full):
@@ -509,19 +498,7 @@ dcl_dbbh_full = compute_dcl_dtheta(
     include_noise=True,
 )
 
-if APPLY_BBH_DAMPING:
-    bbh_index = 2  # [obs_g, obs_wl, obs_b, obs_k]
-
-    def _apply_bbh_damping(matrix):
-        matrix[:, bbh_index, bbh_index] *= bbh_damping**2
-        for idx in range(matrix.shape[1]):
-            if idx == bbh_index:
-                continue
-            matrix[:, bbh_index, idx] *= bbh_damping
-            matrix[:, idx, bbh_index] *= bbh_damping
-
-    for dcl in (dcl_dfnl_full, dcl_dh_full, dcl_dbg_full, dcl_dbbh_full):
-        _apply_bbh_damping(dcl)
+# BBH damping is applied via the observable prefactor.
 
 cl_derivatives_full = {
     "h": dcl_dh_full,

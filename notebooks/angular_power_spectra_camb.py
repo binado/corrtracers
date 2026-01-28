@@ -120,7 +120,7 @@ bias_bbh = 1.0
 zmin_bbh = 1e-3
 zmax_bbh = 3
 n_events_bbh = 1e5  # Approximate number from GWTC
-sky_area_uncertainty = 200  # degrees^2
+sky_area_uncertainty = 200  # degrees^2 (set to None to disable damping)
 
 # Paths
 input_dir = Path("../inputs")
@@ -362,7 +362,10 @@ density_kernel_bbh = DensityKernel.from_survey(
 )
 
 tracer_b = BinaryBlackHoleClustering(
-    cosmology=cosmology_bbh, survey=survey_bbh, kernels=[density_kernel_bbh]
+    cosmology=cosmology_bbh,
+    survey=survey_bbh,
+    kernels=[density_kernel_bbh],
+    sky_area_uncertainty=sky_area_uncertainty,
 )
 
 shot_noise_b = tracer_b.shot_noise
@@ -650,22 +653,25 @@ print("Done!")
 
 
 # %%
-def multipole_damping_factor(sky_area_deg2: float) -> float:
-    """Compute characteristic damping multipole."""
-    sky_area_sr = sky_area_deg2 * (np.pi / 180) ** 2
-    return np.pi**0.75 / np.sqrt(sky_area_sr)
-
-
-ell_dampen = multipole_damping_factor(sky_area_uncertainty)
-damping_factor = np.exp(-ells * (ells + 1) / ell_dampen**2)
-
-print(f"BBH damping: ell_dampen = {ell_dampen:.1f}")
+if sky_area_uncertainty is None:
+    ell_dampen = None
+    damping_factor = tracer_b.ell_prefactor(ells)
+else:
+    ell_dampen = BinaryBlackHoleClustering._ell_dampen_from_sky_area_uncertainty(
+        sky_area_uncertainty, degrees=True
+    )
+    damping_factor = tracer_b.ell_prefactor(ells)
+    print(f"BBH damping: ell_dampen = {ell_dampen:.1f}")
 
 fig, ax = plt.subplots()
 ax.semilogy(
     ells[:10],
     damping_factor[:10],
-    label=rf"$\ell_{{\text{{dampen}}}} = {ell_dampen:.0f}$",
+    label=(
+        r"$\ell_{\text{dampen}} = N/A$"
+        if ell_dampen is None
+        else rf"$\ell_{{\text{{dampen}}}} = {ell_dampen:.0f}$"
+    ),
 )
 ax.set(xlabel=r"$\ell$", title="BBH localization uncertainty damping factor")
 ax.legend()
@@ -731,10 +737,10 @@ for survey, color in zip(surveys, [survey_colors[s] for s in surveys]):
     cl = cls[survey]
     ax_uu.plot(ells, cl["uu"] * ells**3, label=survey, c=color)
     ax_ug.plot(ells, cl["ug"] * ells**2, label=survey, c=color)
-    ax_ub.plot(ells, cl["ub"] * ells**2 * damping_factor, label=survey, c=color)
+    ax_ub.plot(ells, cl["ub"] * ells**2, label=survey, c=color)
     ax_uk.plot(ells, cl["uk"] * ells**2, label=survey, c=color)
     ax_gg.plot(ells, cl["gg"], label=survey, c=color)
-    ax_gb.plot(ells, cl["gb"] * damping_factor, label=survey, c=color)
+    ax_gb.plot(ells, cl["gb"], label=survey, c=color)
     ax_gk.plot(ells, cl["gk"], label=survey, c=color)
 
     # Limber (dashed lines)
@@ -746,7 +752,7 @@ for survey, color in zip(surveys, [survey_colors[s] for s in surveys]):
     # )
     # ax_uk.plot(ells, cl_limber["uk"] * ells**2, ls="--", alpha=0.7, c=color)
     ax_gg.plot(ells, cl_limber["gg"], ls="--", alpha=0.7, c=color)
-    ax_gb.plot(ells, cl_limber["gb"] * damping_factor, ls="--", alpha=0.7, c=color)
+    ax_gb.plot(ells, cl_limber["gb"], ls="--", alpha=0.7, c=color)
     ax_gk.plot(ells, cl_limber["gk"], ls="--", alpha=0.7, c=color)
 
     # Noise (dotted lines)
@@ -756,10 +762,10 @@ for survey, color in zip(surveys, [survey_colors[s] for s in surveys]):
     ax_gg.plot(ells, noise_g, ls=":", c=color)
 
 # BBH and CMB (same for all surveys)
-ax_bb.plot(ells, cls["bb"] * damping_factor**2, c="black", label="Full")
+ax_bb.plot(ells, cls["bb"], c="black", label="Full")
 ax_bb.plot(
     ells,
-    cls_limber["bb"] * damping_factor**2,
+    cls_limber["bb"],
     ls="--",
     alpha=0.7,
     c="black",
@@ -767,8 +773,8 @@ ax_bb.plot(
 )
 ax_bb.plot(ells, noise_spectra["bb"], ls=":", c="black", label="Noise")
 
-ax_bk.plot(ells, cls["bk"] * damping_factor, c="black")
-ax_bk.plot(ells, cls_limber["bk"] * damping_factor, ls="--", alpha=0.7, c="black")
+ax_bk.plot(ells, cls["bk"], c="black")
+ax_bk.plot(ells, cls_limber["bk"], ls="--", alpha=0.7, c="black")
 
 ax_kk.plot(ells, cls["kk"], c="black")
 ax_kk.plot(ells, cls_limber["kk"], ls="--", alpha=0.7, c="black")
@@ -825,17 +831,15 @@ noise_b = tracer_b.noise_spectrum(ells)
 # CMB Lensing (PLANCK)
 noise_k = tracer_k.noise_spectrum(ells)
 
-# 2. Prepare Damped Cls for Covariance Calculation
-# (Matching angular_power_spectra.py logic where damping is applied before covariance)
+# 2. Prepare Cls for Covariance Calculation
+# (BBH damping is already applied via the observable prefactor)
 cls_for_cov = {}
-cls_for_cov["bb"] = cls["bb"] * damping_factor**2
+cls_for_cov["bb"] = cls["bb"]
 cls_for_cov["kk"] = cls["kk"]
-cls_for_cov["bk"] = cls["bk"] * damping_factor
+cls_for_cov["bk"] = cls["bk"]
 
 for survey_name in surveys:
     cls_for_cov[survey_name] = cls[survey_name].copy()
-    cls_for_cov[survey_name]["ub"] = cls[survey_name]["ub"] * damping_factor
-    cls_for_cov[survey_name]["gb"] = cls[survey_name]["gb"] * damping_factor
 
 # 3. Compute Covariances
 for survey_name in surveys:

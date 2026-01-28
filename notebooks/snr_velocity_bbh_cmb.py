@@ -28,10 +28,7 @@ from corrtracers.observables import (
 )
 from corrtracers.params import CosmologyParams
 from corrtracers.surveys import CMBLensingSurvey, GWSurvey, NumberCountsSurvey
-from corrtracers.utils import (
-    configure_logging,
-    multipole_damping_factor_from_sky_area_uncertainty,
-)
+from corrtracers.utils import configure_logging
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -134,7 +131,12 @@ bias_b = get_bias(
 density_kernel_b = DensityKernel.from_survey(
     cosmology, bbh_survey, bias=bias_b, z=z_bbh
 )
-obs_b = BinaryBlackHoleClustering(cosmology, bbh_survey, kernels=[density_kernel_b])
+obs_b = BinaryBlackHoleClustering(
+    cosmology,
+    bbh_survey,
+    kernels=[density_kernel_b],
+    sky_area_uncertainty=(BBH_SKY_AREA_UNCERTAINTY_DEG2 if APPLY_BBH_DAMPING else None),
+)
 
 # CMB lensing
 cmb_survey = CMBLensingSurvey.from_noise_file(CMB_SURVEY, input_dir=INPUT_DIR)
@@ -144,11 +146,11 @@ obs_k = CMBLensing(cosmology, cmb_survey)
 # ## BBH Damping Factor
 
 # %%
-ell_dampen = multipole_damping_factor_from_sky_area_uncertainty(
-    BBH_SKY_AREA_UNCERTAINTY_DEG2, degrees=True
-)
-bbh_damping = np.exp(-ells * (ells + 1) / ell_dampen**2)
-logger.info("BBH damping: ell_dampen = %.2f", ell_dampen)
+if APPLY_BBH_DAMPING:
+    ell_dampen = BinaryBlackHoleClustering._ell_dampen_from_sky_area_uncertainty(
+        BBH_SKY_AREA_UNCERTAINTY_DEG2, degrees=True
+    )
+    logger.info("BBH damping: ell_dampen = %.2f", ell_dampen)
 
 # %% [markdown]
 # ## Compute Angular Power Spectra
@@ -166,11 +168,7 @@ cl_bb = compute_angular_cl(obs_b, obs_b, ells, k_arr)
 cl_bk = compute_angular_cl(obs_b, obs_k, ells, k_arr)
 cl_kk = compute_angular_cl(obs_k, obs_k, ells, k_arr)
 
-if APPLY_BBH_DAMPING:
-    cl_bb = cl_bb * bbh_damping**2
-    cl_bk = cl_bk * bbh_damping
-    for survey_name in VELOCITY_SURVEYS:
-        cl[survey_name]["ub"] = cl[survey_name]["ub"] * bbh_damping
+# BBH damping is applied via the observable prefactor.
 
 # %% [markdown]
 # ## Compute Noise Spectra and Covariances

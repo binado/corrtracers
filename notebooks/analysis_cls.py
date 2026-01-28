@@ -329,7 +329,7 @@ fig.tight_layout()
 # %% [markdown]
 # ## Angular power spectra
 #
-# We start by applying the damping factor to the power spectrum multipoles of binary black holes with other tracers:
+# We inspect the BBH damping factor saved with the run (the spectra already include it).
 
 # %%
 ells = cls_run_data["ells"]
@@ -352,11 +352,7 @@ ax.legend()
 fig.tight_layout()
 
 # %%
-for cls_dataset in cls_datasets:
-    if cls_dataset.tracer == "bb":
-        cls_dataset.data *= bbh_damping_factor_array**2
-    elif "b" in cls_dataset.tracer:
-        cls_dataset.data *= bbh_damping_factor_array
+# No extra damping is applied here; Cls are already damped in the computation pipeline.
 
 # %% [markdown]
 # Getting all tracers in the result file:
