@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
@@ -463,6 +464,8 @@ class NumberCountsKernel(Kernel):
         by the window function. The resulting n(z) is NOT renormalized, preserving
         the relative amplitude information needed for proper cross-correlations.
 
+        Uses shallow copy to preserve all subclass attributes automatically.
+
         Parameters
         ----------
         window : WindowFunction
@@ -479,8 +482,10 @@ class NumberCountsKernel(Kernel):
         >>> window = TopHatWindow(z_center=0.1, z_width=0.05)
         >>> binned_kernel = kernel.apply_window(window)
         """
-        nz_windowed = self.nz * window(self.z)
-        return self.__class__(self.cosmology, self.z, nz_windowed)
+        new_kernel = copy.copy(self)
+        new_kernel.nz = self.nz * window(self.z)
+        new_kernel._kernel = None
+        return new_kernel
 
 
 class DensityKernel(NumberCountsKernel):
@@ -636,25 +641,6 @@ class DensityKernel(NumberCountsKernel):
         # W^density(chi) = b(z) * dn/dchi
         return bias * dn_dchi
 
-    def apply_window(self, window: "WindowFunction") -> "DensityKernel":
-        """
-        Apply a redshift window function to create a binned kernel.
-
-        Returns a new DensityKernel with windowed n(z), preserving bias.
-
-        Parameters
-        ----------
-        window : WindowFunction
-            Window function to apply.
-
-        Returns
-        -------
-        DensityKernel
-            New kernel instance with windowed n(z) and same bias.
-        """
-        nz_windowed = self.nz * window(self.z)
-        return self.__class__(self.cosmology, self.z, nz_windowed, self.bias)
-
 
 class DensityPNGKernel(DensityKernel):
     """
@@ -781,27 +767,6 @@ class DensityPNGKernel(DensityKernel):
             Ell prefactor values
         """
         return -1 * np.ones_like(ells)
-
-    def apply_window(self, window: "WindowFunction") -> "DensityPNGKernel":
-        """
-        Apply a redshift window function to create a binned kernel.
-
-        Returns a new DensityPNGKernel with windowed n(z), preserving bias, f_NL, and p.
-
-        Parameters
-        ----------
-        window : WindowFunction
-            Window function to apply.
-
-        Returns
-        -------
-        DensityPNGKernel
-            New kernel instance with windowed n(z) and same parameters.
-        """
-        nz_windowed = self.nz * window(self.z)
-        return self.__class__(
-            self.cosmology, self.z, nz_windowed, self.bias, self.f_NL, self.p
-        )
 
 
 class CMBLensingKernel(Kernel):

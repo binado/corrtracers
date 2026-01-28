@@ -5,6 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from corrtracers.cosmology import CAMBCosmology
+from corrtracers.kernel import DensityKernel, DensityPNGKernel, PeculiarVelocityKernel
+from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.windows import GaussianWindow, TopHatWindow, WindowFunction
 
 
@@ -117,3 +120,84 @@ class TestWindowFunctionInterface:
         result = window(np.array(0.1))
         assert result.shape == ()
         assert result == 1.0
+
+
+class TestApplyWindow:
+    """Tests for kernel apply_window method."""
+
+    def test_density_kernel_preserves_bias(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        """Test DensityKernel.apply_window preserves bias."""
+        bias = 1.5
+        kernel = DensityKernel.from_survey(cosmology, survey, bias=bias)
+        window = TopHatWindow(z_center=0.5, z_width=0.2)
+
+        binned = kernel.apply_window(window)
+
+        assert isinstance(binned, DensityKernel)
+        np.testing.assert_array_equal(binned.bias, kernel.bias)
+        assert binned is not kernel
+
+    def test_density_png_kernel_preserves_params(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        """Test DensityPNGKernel.apply_window preserves f_NL and p."""
+        kernel = DensityPNGKernel.from_survey(
+            cosmology, survey, bias=1.5, f_NL=10.0, p=1.6
+        )
+        window = GaussianWindow(z_center=0.5, sigma=0.1)
+
+        binned = kernel.apply_window(window)
+
+        assert isinstance(binned, DensityPNGKernel)
+        assert binned.f_NL == kernel.f_NL
+        assert binned.p == kernel.p
+        np.testing.assert_array_equal(binned.bias, kernel.bias)
+
+    def test_peculiar_velocity_kernel_apply_window(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        """Test PeculiarVelocityKernel.apply_window works."""
+        kernel = PeculiarVelocityKernel.from_survey(cosmology, survey)
+        window = TopHatWindow(z_center=0.5, z_width=0.2)
+
+        binned = kernel.apply_window(window)
+
+        assert isinstance(binned, PeculiarVelocityKernel)
+        assert binned is not kernel
+
+    def test_apply_window_modifies_nz(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        """Test apply_window correctly modifies n(z)."""
+        kernel = DensityKernel.from_survey(cosmology, survey, bias=1.0)
+        window = TopHatWindow(z_center=0.5, z_width=0.2)
+
+        binned = kernel.apply_window(window)
+
+        expected_nz = kernel.nz * window(kernel.z)
+        np.testing.assert_array_almost_equal(binned.nz, expected_nz)
+
+    def test_apply_window_clears_cache(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        """Test apply_window clears the kernel cache."""
+        kernel = DensityKernel.from_survey(cosmology, survey, bias=1.0)
+        window = TopHatWindow(z_center=0.5, z_width=0.2)
+
+        binned = kernel.apply_window(window)
+
+        assert binned._kernel is None
+
+    def test_original_kernel_unchanged(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        """Test apply_window doesn't modify original kernel."""
+        kernel = DensityKernel.from_survey(cosmology, survey, bias=1.0)
+        original_nz = kernel.nz.copy()
+        window = TopHatWindow(z_center=0.5, z_width=0.2)
+
+        _ = kernel.apply_window(window)
+
+        np.testing.assert_array_equal(kernel.nz, original_nz)

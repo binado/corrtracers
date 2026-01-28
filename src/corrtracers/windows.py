@@ -147,7 +147,7 @@ class GaussianWindow(WindowFunction):
     z_center : float
         Central redshift (mean of Gaussian).
     sigma : float
-        Standard deviation of the Gaussian.
+        Standard deviation of the Gaussian. Must be positive.
 
     Notes
     -----
@@ -162,6 +162,10 @@ class GaussianWindow(WindowFunction):
     """
 
     sigma: float
+
+    def __post_init__(self):
+        if self.sigma <= 0:
+            raise ValueError("Gaussian window `sigma` must be positive.")
 
     def __call__(self, z: npt.NDArray) -> npt.NDArray:
         """
