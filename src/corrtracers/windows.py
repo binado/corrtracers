@@ -102,6 +102,10 @@ class TopHatWindow(WindowFunction):
 
     z_width: float
 
+    def __post_init__(self) -> None:
+        """Validate that the bin width is positive."""
+        if self.z_width <= 0.0:
+            raise ValueError(f"z_width must be positive, got {self.z_width}")
     @property
     def z_min(self) -> float:
         """Lower edge of the bin."""
