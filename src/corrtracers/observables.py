@@ -412,7 +412,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
             Updated number counts observable
         """
         kernel = DensityPNGKernel.from_survey(
-            self.cosmology, self.survey, bias, f_NL, p
+            self.cosmology, self.survey, bias=bias, f_NL=f_NL, p=p
         )
         self.kernels.append(kernel)
         return self
