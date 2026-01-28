@@ -12,15 +12,15 @@ from corrtracers.surveys import NumberCountsSurvey
 class TestWeakLensingKernel:
     """Tests for WeakLensingKernel class."""
 
-    def test_ell_prefactor(self):
+    def test_ell_prefactor(self, cosmology: CAMBCosmology, survey: NumberCountsSurvey):
         """Test that ell prefactor computes sqrt((ell+2)!/(ell-2)!)."""
         ells = np.array([2, 3, 10, 100])
         kernel_prefactor = np.sqrt((ells + 2) * (ells + 1) * ells * (ells - 1))
 
-        # For ell=2: sqrt(4*3*2*1) = sqrt(24)
-        assert np.isclose(kernel_prefactor[0], np.sqrt(24))
-        # For ell=3: sqrt(5*4*3*2) = sqrt(120)
-        assert np.isclose(kernel_prefactor[1], np.sqrt(120))
+        kernel = WeakLensingKernel.from_survey(cosmology, survey)
+        computed_prefactor = kernel.ell_prefactor(ells)
+
+        np.testing.assert_allclose(computed_prefactor, -kernel_prefactor)
 
     def test_window_function_shape(
         self,
