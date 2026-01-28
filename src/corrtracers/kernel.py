@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import copy
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Final
+from typing import TYPE_CHECKING, Final, Self
 
 import numpy as np
 import numpy.typing as npt
@@ -13,6 +14,9 @@ from corrtracers.cosmology import BaseCosmology, CAMBCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import safe_interpolate
+
+if TYPE_CHECKING:
+    from corrtracers.windows import WindowFunction
 
 SPHERICAL_COLLAPSE_THRESHOLD: Final[float] = 1.686  # Critical density for collapse
 
@@ -451,6 +455,38 @@ class NumberCountsKernel(Kernel):
         nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
         hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
         return nz_chi * hubble_parameter
+
+    def apply_window(self, window: "WindowFunction") -> Self:
+        """
+        Apply a redshift window function to create a binned kernel.
+
+        Returns a new kernel instance with the number density n(z) multiplied
+        by the window function. The resulting n(z) is NOT renormalized, preserving
+        the relative amplitude information needed for proper cross-correlations.
+
+        Uses shallow copy to preserve all subclass attributes automatically.
+
+        Parameters
+        ----------
+        window : WindowFunction
+            Window function to apply (e.g., TopHatWindow, GaussianWindow).
+
+        Returns
+        -------
+        Self
+            New kernel instance with windowed n(z). Returns the same type as the
+            instance (e.g., DensityKernel if called on DensityKernel instance).
+
+        Examples
+        --------
+        >>> from corrtracers.windows import TopHatWindow
+        >>> window = TopHatWindow(z_center=0.1, z_width=0.05)
+        >>> binned_kernel = kernel.apply_window(window)
+        """
+        new_kernel = copy.copy(self)
+        new_kernel.nz = self.nz * window(self.z)
+        new_kernel._kernel = None
+        return new_kernel
 
 
 class DensityKernel(NumberCountsKernel):
