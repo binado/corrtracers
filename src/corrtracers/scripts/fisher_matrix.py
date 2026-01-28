@@ -14,19 +14,16 @@ to include in the Fisher analysis.
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List
+from typing import Callable, List
 
 import numpy as np
+import numpy.typing as npt
 
 from corrtracers.bias import get_bias
 from corrtracers.config import AppSettings
 from corrtracers.cosmology import CAMBCosmology
-from corrtracers.derivatives import (
-    ObservablePairIndex,
-    compute_all_derivatives,
-    compute_cl_matrix,
-)
-from corrtracers.fisher import FisherResult, compute_fisher_analysis
+from corrtracers.derivatives import compute_cl_derivatives, compute_cl_matrix
+from corrtracers.fisher import FisherResult
 from corrtracers.kernel import DensityKernel, DensityPNGKernel, PeculiarVelocityKernel
 from corrtracers.observables import (
     CMBLensing,
@@ -47,84 +44,45 @@ configure_logging()
 logger = logging.getLogger(__name__)
 
 
+# Allowed base parameters for Fisher analysis
+ALLOWED_COSMOLOGY_PARAMS = frozenset(CosmologyParams.param_names())
+
+# Derived parameters that require chain rule (not yet supported)
+DERIVED_PARAMS = frozenset({"H0", "Omega_m", "Omega_b_h2", "Omega_c_h2", "Omega_m_h2"})
+
+
 @dataclass
 class FisherParams:
     """Fisher matrix computation parameters."""
 
-    cosmology_params: List[str]  # e.g., ["h", "Omega_c"]
+    cosmology_params: List[str]
     include_f_NL: bool = False
     include_bias: bool = False
     delta: float = 1e-3
     relative: bool = True
 
 
-class ObservableUpdater:
+def _validate_cosmology_params(param_names: List[str]) -> None:
     """
-    Updates observables when parameters change for Fisher matrix computation.
+    Validate that requested cosmology parameters are allowed.
 
-    This class encapsulates the logic for updating cosmology and kernel parameters,
-    providing a cleaner interface than a closure with mutable state.
-
-    Parameters
-    ----------
-    observables : List[Observable]
-        List of observables to update
-    cosmology_params : CosmologyParams
-        Current cosmology parameters
-    integration_params : IntegrationParams
-        Integration parameters
+    Raises ValueError for derived parameters or unknown parameters.
     """
-
-    def __init__(
-        self,
-        observables: List[Observable],
-        cosmology_params: CosmologyParams,
-        integration_params: IntegrationParams,
-    ):
-        self.observables = observables
-        self.cosmology_params = cosmology_params
-        self.integration_params = integration_params
-
-    def __call__(self, param_name: str, new_value: float) -> None:
-        """Update all observables for parameter change."""
-        if param_name in CosmologyParams.param_names():
-            self._update_cosmology(param_name, new_value)
-        elif param_name == "f_NL":
-            self._update_fnl(new_value)
-        elif param_name.startswith("bias_"):
-            logger.warning(
-                f"Bias parameter updates not yet fully implemented: {param_name}"
+    for name in param_names:
+        if name in DERIVED_PARAMS:
+            raise ValueError(
+                f"Derived parameter '{name}' is not supported for Fisher analysis. "
+                f"Use base parameters instead. For H0, use 'h'. "
+                f"For Omega_m, vary 'Omega_b' and 'Omega_c' separately."
             )
-            raise NotImplementedError(
-                f"Fisher derivatives with respect to bias parameters are not "
-                f"implemented (parameter: {param_name})."
+        if name not in ALLOWED_COSMOLOGY_PARAMS:
+            raise ValueError(
+                f"Unknown cosmology parameter '{name}'. "
+                f"Valid parameters: {sorted(ALLOWED_COSMOLOGY_PARAMS)}"
             )
 
-    def _update_cosmology(self, param_name: str, new_value: float) -> None:
-        """Update cosmology parameter and propagate to observables."""
-        current_value = getattr(self.cosmology_params, param_name).value
-        delta = new_value - current_value
-        new_cosmo_params = self.cosmology_params.with_perturbed_parameter(
-            param_name, delta=delta, relative=False
-        )
-        new_cosmology = create_cosmology(new_cosmo_params, self.integration_params)
 
-        for obs in self.observables:
-            obs.cosmology = new_cosmology
-            for kernel in obs.kernels:
-                kernel.cosmology = new_cosmology
-            obs.clear_cache()
-
-    def _update_fnl(self, new_value: float) -> None:
-        """Update f_NL in PNG kernels."""
-        for obs in self.observables:
-            for kernel in obs.kernels:
-                if isinstance(kernel, DensityPNGKernel):
-                    kernel.f_NL = new_value
-            obs.clear_cache()
-
-
-def setup_fisher_observables(
+def create_observables(
     cosmology_params: CosmologyParams,
     integration_params: IntegrationParams,
     survey_names: List[str],
@@ -138,7 +96,7 @@ def setup_fisher_observables(
     f_NL: float = 0.0,
 ) -> tuple[List[Observable], CAMBCosmology, float]:
     """
-    Set up observables for Fisher matrix computation.
+    Create observables for a given cosmology.
 
     Parameters
     ----------
@@ -161,7 +119,7 @@ def setup_fisher_observables(
     tracers : List[str]
         Tracer types to include: "u", "g", "b", "k"
     f_NL : float
-        Primordial non-Gaussianity parameter (from cosmology config)
+        Primordial non-Gaussianity parameter
 
     Returns
     -------
@@ -186,7 +144,6 @@ def setup_fisher_observables(
     observables: List[Observable] = []
 
     for survey_name in survey_names:
-        logger.info(f"Setting up observables for {survey_name}")
         survey = NumberCountsSurvey.from_file(
             survey_name, cosmology, input_dir=input_dir
         )
@@ -216,8 +173,8 @@ def setup_fisher_observables(
 
     # BBH clustering
     if "b" in tracers:
-        from corrtracers.surveys import GWSurvey
         from corrtracers.observables import BinaryBlackHoleClustering
+        from corrtracers.surveys import GWSurvey
 
         gw_survey = GWSurvey.from_gwtc_file(cosmology, n_events=50, input_dir=input_dir)
         z_bbh = np.linspace(
@@ -268,11 +225,103 @@ def setup_fisher_observables(
         f_sky_values.append(f_sky)
 
     min_f_sky = min(f_sky_values) if f_sky_values else 1.0
-    logger.info(
-        f"Using f_sky = {min_f_sky:.4f} (minimum of {len(f_sky_values)} observables)"
-    )
 
     return observables, cosmology, min_f_sky
+
+
+def make_cl_evaluator(
+    base_cosmology_params: CosmologyParams,
+    integration_params: IntegrationParams,
+    survey_names: List[str],
+    input_dir: Path,
+    alpha: float,
+    galaxy_bias: BiasParams,
+    bbh_bias: BiasParams,
+    bbh_sky_area_uncertainty: float | None,
+    cmb_survey: str,
+    tracers: List[str],
+    ells: npt.NDArray,
+    k: npt.NDArray,
+    f_NL: float = 0.0,
+) -> Callable[[str, float], npt.NDArray]:
+    """
+    Create a C_ell evaluator function for parameter variations.
+
+    This function returns a callable that computes the C_ell matrix
+    for a given parameter value, rebuilding cosmology and observables
+    as needed.
+
+    Parameters
+    ----------
+    base_cosmology_params : CosmologyParams
+        Fiducial cosmology parameters
+    integration_params : IntegrationParams
+        Integration parameters
+    survey_names : List[str]
+        Survey names
+    input_dir : Path
+        Input directory
+    alpha : float
+        Velocity uncertainty
+    galaxy_bias : BiasParams
+        Galaxy bias
+    bbh_sky_area_uncertainty : float | None
+        BBH sky area uncertainty
+    cmb_survey : str
+        CMB survey name
+    tracers : List[str]
+        Tracers to include
+    ells : npt.NDArray
+        Multipole array
+    k : npt.NDArray
+        Wavenumber array
+    f_NL : float
+        Fiducial f_NL value
+
+    Returns
+    -------
+    Callable[[str, float], npt.NDArray]
+        Function that takes (param_name, param_value) and returns C_ell matrix
+    """
+
+    def evaluate(param_name: str, param_value: float) -> npt.NDArray:
+        # Determine which parameter to vary
+        if param_name in CosmologyParams.param_names():
+            # Compute delta from fiducial
+            fiducial = getattr(base_cosmology_params, param_name).value
+            delta = param_value - fiducial
+            new_cosmo_params = base_cosmology_params.with_perturbed_parameter(
+                param_name, delta=delta, relative=False
+            )
+            current_f_NL = f_NL
+        elif param_name == "f_NL":
+            new_cosmo_params = base_cosmology_params
+            current_f_NL = param_value
+        else:
+            raise ValueError(f"Unknown parameter for evaluation: {param_name}")
+
+        # Rebuild observables with new cosmology
+        observables, _, _ = create_observables(
+            cosmology_params=new_cosmo_params,
+            integration_params=integration_params,
+            survey_names=survey_names,
+            input_dir=input_dir,
+            alpha=alpha,
+            galaxy_bias=galaxy_bias,
+            bbh_bias=bbh_bias,
+            bbh_sky_area_uncertainty=bbh_sky_area_uncertainty,
+            cmb_survey=cmb_survey,
+            tracers=tracers,
+            f_NL=current_f_NL,
+        )
+
+        # Compute kernels and C_ell matrix
+        for obs in observables:
+            obs.compute_kernel(ells, k)
+
+        return compute_cl_matrix(observables, ells, k, include_noise=True)
+
+    return evaluate
 
 
 def compute_fisher(
@@ -309,7 +358,7 @@ def compute_fisher(
     galaxy_bias : BiasParams
         Galaxy bias
     bbh_sky_area_uncertainty : float | None
-        BBH sky area uncertainty in deg^2 (None disables damping)
+        BBH sky area uncertainty in deg^2
     cmb_survey : str
         CMB survey name
     tracers : List[str]
@@ -322,9 +371,13 @@ def compute_fisher(
     FisherResult
         Fisher matrix result
     """
+    # Validate cosmology parameters
+    _validate_cosmology_params(fisher_params.cosmology_params)
+
     logger.info("Setting up observables for Fisher matrix computation")
 
-    observables, cosmology, f_sky = setup_fisher_observables(
+    # Create fiducial observables to get f_sky and n_observables
+    observables, _, f_sky = create_observables(
         cosmology_params=cosmology_params,
         integration_params=integration_params,
         survey_names=survey_names,
@@ -338,9 +391,8 @@ def compute_fisher(
         f_NL=f_NL,
     )
 
-    # Create pair index
-    pair_index = ObservablePairIndex(observables=observables)
-    logger.info(f"Fisher matrix will use {pair_index.n_observables} observables")
+    logger.info(f"Fisher matrix will use {len(observables)} observables")
+    logger.info(f"Using f_sky = {f_sky:.4f}")
 
     # Set up grids
     ells = np.arange(integration_params.lmin, integration_params.lmax + 1)
@@ -350,87 +402,69 @@ def compute_fisher(
         integration_params.npoints,
     )
 
-    # Pre-compute kernels
-    logger.info("Pre-computing kernels...")
+    # Pre-compute fiducial kernels and C_ell
+    logger.info("Computing fiducial C_ell matrix")
     for obs in observables:
         obs.compute_kernel(ells, k)
+    cl_matrix = compute_cl_matrix(observables, ells, k, include_noise=True)
 
-    # Compute fiducial C_ell matrix
-    logger.info("Computing fiducial C_ell matrix")
-    cl_matrix = compute_cl_matrix(pair_index, ells, k, include_noise=True)
-
-    # Build parameter list
-    # Map derived parameter names to underlying Parameter fields
-    derived_to_base = {
-        "H0": "h",  # H0 = 100 * h
-        "Omega_m": None,  # Omega_m = Omega_b + Omega_c (needs special handling)
-    }
-
-    active_params: List[Parameter] = []
-    for param_name in fisher_params.cosmology_params:
-        if param_name in derived_to_base:
-            base_name = derived_to_base[param_name]
-            if base_name is None:
-                # Omega_m requires varying both Omega_b and Omega_c together
-                # For now, we'll vary Omega_c as proxy for Omega_m
-                logger.warning(
-                    f"Parameter '{param_name}' is derived. Using 'Omega_c' as proxy."
-                )
-                param = cosmology_params.Omega_c
-            else:
-                param = getattr(cosmology_params, base_name)
-        else:
-            attr = getattr(cosmology_params, param_name, None)
-            if not isinstance(attr, Parameter):
-                raise ValueError(
-                    f"Unknown parameter '{param_name}'. Valid cosmology parameters: "
-                    "h, Omega_b, Omega_c, A_s, n_s, Neff, m_nu, Omega_k, w0, wa"
-                )
-            param = attr
-        param.is_active = True
-        active_params.append(param)
+    # Build parameter list using functional approach
+    active_param_names = list(fisher_params.cosmology_params)
+    tracer_params: List[Parameter] = []
 
     if fisher_params.include_f_NL:
         f_NL_param = Parameter(
             name="f_NL",
-            value=f_NL,  # Use f_NL from function parameter (cosmology config)
+            value=f_NL,
             latex_label=r"$f_{\mathrm{NL}}$",
             is_active=True,
         )
-        active_params.append(f_NL_param)
+        tracer_params.append(f_NL_param)
+        active_param_names.append("f_NL")
 
-    parameter_list = ParameterList(
+    # Create parameter list and mark active parameters
+    base_param_list = ParameterList(
         cosmology_params=cosmology_params,
-        tracer_params=[p for p in active_params if p.name == "f_NL"],
+        tracer_params=tracer_params,
     )
+    parameter_list = base_param_list.with_active(active_param_names)
+    active_params = parameter_list.active_params()
 
-    # Create updater
-    updater = ObservableUpdater(
-        observables=observables,
-        cosmology_params=cosmology_params,
+    # Create evaluator function
+    cl_evaluator = make_cl_evaluator(
+        base_cosmology_params=cosmology_params,
         integration_params=integration_params,
+        survey_names=survey_names,
+        input_dir=input_dir,
+        alpha=alpha,
+        galaxy_bias=galaxy_bias,
+        bbh_bias=bbh_bias,
+        bbh_sky_area_uncertainty=bbh_sky_area_uncertainty,
+        cmb_survey=cmb_survey,
+        tracers=tracers,
+        ells=ells,
+        k=k,
+        f_NL=f_NL,
     )
 
     # Compute derivatives
     logger.info(f"Computing derivatives for {len(active_params)} parameters")
-    cl_derivatives = compute_all_derivatives(
+    param_names, cl_derivatives = compute_cl_derivatives(
         parameters=active_params,
-        pair_index=pair_index,
-        observable_updater=updater,
-        ells=ells,
-        k=k,
+        cl_evaluator=cl_evaluator,
         delta=fisher_params.delta,
         relative=fisher_params.relative,
-        include_noise=True,
     )
 
     # Compute Fisher matrix
     logger.info("Computing Fisher matrix")
-    result = compute_fisher_analysis(
+    param_values = [p.value for p in active_params]
+    result = FisherResult.from_derivatives(
         cl_derivatives=cl_derivatives,
         cl_matrix=cl_matrix,
+        parameter_names=param_names,
+        parameter_values=param_values,
         ells=ells,
-        parameters=parameter_list,
         f_sky=f_sky,
     )
 
@@ -463,7 +497,7 @@ def main():
         type=gb.type,
         const=gb.const,
         exponent=gb.exponent,
-        f_NL=0.0,  # f_NL is read from cosmology section
+        f_NL=0.0,
         p=gb.p,
     )
 
@@ -472,7 +506,7 @@ def main():
         type=bb.type,
         const=bb.const,
         exponent=bb.exponent,
-        f_NL=0.0,  # f_NL is read from cosmology section
+        f_NL=0.0,
         p=bb.p,
     )
 

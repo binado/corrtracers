@@ -19,8 +19,10 @@ class FisherResult:
     ----------
     matrix : npt.NDArray
         Fisher matrix with shape (n_params, n_params)
-    parameters : ParameterList
-        Parameter list containing names, values, and metadata
+    parameter_names : List[str]
+        Names of parameters in order
+    parameter_values : List[float]
+        Fiducial values of parameters in order
     ells : npt.NDArray
         Multipole array used in calculation
     f_sky : float
@@ -28,24 +30,15 @@ class FisherResult:
     """
 
     matrix: npt.NDArray
-    parameters: ParameterList
+    parameter_names: List[str]
+    parameter_values: List[float]
     ells: npt.NDArray
     f_sky: float
 
     @property
     def n_params(self) -> int:
-        """Number of active parameters."""
-        return len(self.parameters.active_params())
-
-    @property
-    def parameter_names(self) -> List[str]:
-        """Names of active parameters."""
-        return [p.name for p in self.parameters.active_params()]
-
-    @property
-    def parameter_values(self) -> List[float]:
-        """Fiducial values of active parameters."""
-        return [p.value for p in self.parameters.active_params()]
+        """Number of parameters."""
+        return len(self.parameter_names)
 
     def covariance(self) -> npt.NDArray:
         """
@@ -72,8 +65,8 @@ class FisherResult:
         """
         cov = self.covariance()
         return {
-            p.name: float(np.sqrt(cov[i, i]))
-            for i, p in enumerate(self.parameters.active_params())
+            name: float(np.sqrt(cov[i, i]))
+            for i, name in enumerate(self.parameter_names)
         }
 
     def conditional_errors(self) -> Dict[str, float]:
@@ -89,8 +82,8 @@ class FisherResult:
             Parameter name to conditional 1-sigma error
         """
         return {
-            p.name: float(1.0 / np.sqrt(self.matrix[i, i]))
-            for i, p in enumerate(self.parameters.active_params())
+            name: float(1.0 / np.sqrt(self.matrix[i, i]))
+            for i, name in enumerate(self.parameter_names)
         }
 
     def to_file(self, path: Path) -> None:
@@ -112,7 +105,7 @@ class FisherResult:
         )
 
     @classmethod
-    def from_file(cls, path: Path, parameters: ParameterList) -> "FisherResult":
+    def from_file(cls, path: Path) -> "FisherResult":
         """
         Load Fisher result from .npz file.
 
@@ -120,8 +113,6 @@ class FisherResult:
         ----------
         path : Path
             Input file path
-        parameters : ParameterList
-            Parameter list (must match saved parameters)
 
         Returns
         -------
@@ -131,14 +122,57 @@ class FisherResult:
         data = np.load(path)
         return cls(
             matrix=data["matrix"],
-            parameters=parameters,
+            parameter_names=list(data["parameter_names"]),
+            parameter_values=list(data["parameter_values"]),
             ells=data["ells"],
             f_sky=float(data["f_sky"]),
         )
 
+    @classmethod
+    def from_derivatives(
+        cls,
+        cl_derivatives: npt.NDArray,
+        cl_matrix: npt.NDArray,
+        parameter_names: List[str],
+        parameter_values: List[float],
+        ells: npt.NDArray,
+        f_sky: float = 1.0,
+    ) -> "FisherResult":
+        """
+        Compute Fisher result from C_ell derivatives.
+
+        Parameters
+        ----------
+        cl_derivatives : npt.NDArray
+            Derivative array with shape (n_params, n_ell, n_obs, n_obs)
+        cl_matrix : npt.NDArray
+            C_ell matrix with shape (n_ell, n_obs, n_obs)
+        parameter_names : List[str]
+            Parameter names in order
+        parameter_values : List[float]
+            Fiducial parameter values in order
+        ells : npt.NDArray
+            Multipole array
+        f_sky : float
+            Sky fraction
+
+        Returns
+        -------
+        FisherResult
+            Complete Fisher result
+        """
+        fisher_matrix = compute_fisher_matrix(cl_derivatives, cl_matrix, ells, f_sky)
+        return cls(
+            matrix=fisher_matrix,
+            parameter_names=parameter_names,
+            parameter_values=parameter_values,
+            ells=ells,
+            f_sky=f_sky,
+        )
+
 
 def compute_fisher_matrix(
-    cl_derivatives: Dict[str, npt.NDArray],
+    cl_derivatives: npt.NDArray,
     cl_matrix: npt.NDArray,
     ells: npt.NDArray,
     f_sky: float = 1.0,
@@ -159,9 +193,8 @@ def compute_fisher_matrix(
 
     Parameters
     ----------
-    cl_derivatives : Dict[str, npt.NDArray]
-        Dictionary mapping parameter names to derivative matrices.
-        Each derivative has shape (n_ell, n_obs, n_obs).
+    cl_derivatives : npt.NDArray
+        Derivative array with shape (n_params, n_ell, n_obs, n_obs)
     cl_matrix : npt.NDArray
         C_ell matrix with shape (n_ell, n_obs, n_obs).
         Should include noise on the diagonal.
@@ -176,10 +209,9 @@ def compute_fisher_matrix(
         Fisher matrix with shape (n_params, n_params)
     """
     n_ell, n_obs, _ = cl_matrix.shape
-    param_names = list(cl_derivatives.keys())
 
-    # Stack derivatives: (n_params, n_ell, n_obs, n_obs)
-    dC = np.stack([cl_derivatives[name] for name in param_names], axis=0)
+    # cl_derivatives already stacked: (n_params, n_ell, n_obs, n_obs)
+    dC = cl_derivatives
 
     # Batched Cholesky decomposition
     L = np.linalg.cholesky(cl_matrix)  # (n_ell, n_obs, n_obs)
@@ -202,22 +234,22 @@ def compute_fisher_matrix(
 
 
 def compute_fisher_analysis(
-    cl_derivatives: Dict[str, npt.NDArray],
+    cl_derivatives: npt.NDArray,
     cl_matrix: npt.NDArray,
     ells: npt.NDArray,
     parameters: ParameterList,
     f_sky: float = 1.0,
 ) -> FisherResult:
     """
-    Compute complete Fisher analysis.
+    Compute complete Fisher analysis from ParameterList.
 
     Convenience function that computes the Fisher matrix and packages
     results into a FisherResult object.
 
     Parameters
     ----------
-    cl_derivatives : Dict[str, npt.NDArray]
-        Dictionary mapping parameter names to derivative matrices
+    cl_derivatives : npt.NDArray
+        Derivative array with shape (n_params, n_ell, n_obs, n_obs)
     cl_matrix : npt.NDArray
         C_ell matrix with shape (n_ell, n_obs, n_obs)
     ells : npt.NDArray
@@ -231,39 +263,16 @@ def compute_fisher_analysis(
     -------
     FisherResult
         Complete Fisher analysis result
-
-    Raises
-    ------
-    ValueError
-        If cl_derivatives keys do not match active parameter names
     """
-    # Get active parameter names in canonical order
     active_params = parameters.active_params()
-    active_names = {p.name for p in active_params}
-    derivative_names = set(cl_derivatives.keys())
+    names = [p.name for p in active_params]
+    values = [p.value for p in active_params]
 
-    # Validate that derivative keys match active parameters exactly
-    if derivative_names != active_names:
-        missing = active_names - derivative_names
-        extra = derivative_names - active_names
-        msg_parts = []
-        if missing:
-            msg_parts.append(f"missing parameters: {sorted(missing)}")
-        if extra:
-            msg_parts.append(f"extra parameters: {sorted(extra)}")
-        raise ValueError(
-            f"cl_derivatives keys do not match active parameters. "
-            f"{'; '.join(msg_parts)}"
-        )
-
-    # Reorder cl_derivatives to match parameters.active_params() ordering
-    ordered_derivatives = {p.name: cl_derivatives[p.name] for p in active_params}
-
-    fisher_matrix = compute_fisher_matrix(ordered_derivatives, cl_matrix, ells, f_sky)
-
-    return FisherResult(
-        matrix=fisher_matrix,
-        parameters=parameters,
+    return FisherResult.from_derivatives(
+        cl_derivatives=cl_derivatives,
+        cl_matrix=cl_matrix,
+        parameter_names=names,
+        parameter_values=values,
         ells=ells,
         f_sky=f_sky,
     )
