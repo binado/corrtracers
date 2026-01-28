@@ -150,7 +150,6 @@ obs_bbh = BinaryBlackHoleClustering(
     cosmology,
     gw_survey,
     [density_kernel, png_kernel],
-    BBH_SKY_AREA_UNCERTAINTY,  # noqa: F821
 )
 
 # %%
