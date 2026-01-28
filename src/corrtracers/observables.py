@@ -17,6 +17,7 @@ from corrtracers.kernel import (
     Kernel,
     KernelInterpolator,
     PeculiarVelocityKernel,
+    WeakLensingKernel,
 )
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey, Survey
 from corrtracers.tracers import TracerType
@@ -411,7 +412,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
             Updated number counts observable
         """
         kernel = DensityPNGKernel.from_survey(
-            self.cosmology, self.survey, bias, f_NL, p
+            self.cosmology, self.survey, bias=bias, f_NL=f_NL, p=p
         )
         self.kernels.append(kernel)
         return self
@@ -646,3 +647,124 @@ class CMBLensing(Observable[CMBLensingSurvey]):
 
     def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
         return self.survey.noise_spectrum(ells)
+
+
+class WeakLensing(Observable[NumberCountsSurvey]):
+    """
+    Weak gravitational lensing (cosmic shear) observable.
+
+    This observable represents the coherent distortion of background galaxy
+    shapes due to gravitational lensing by intervening large-scale structure.
+
+    Shot noise for weak lensing is dominated by shape noise:
+
+    .. math::
+
+        N_\\ell = \\frac{\\sigma_\\epsilon^2}{\\bar{n}_{\\mathrm{angular}}}
+
+    where :math:`\\sigma_\\epsilon` is the intrinsic ellipticity dispersion
+    (typically ~0.3) and :math:`\\bar{n}_{\\mathrm{angular}}` is the angular
+    number density of source galaxies.
+
+    Parameters
+    ----------
+    cosmology : CAMBCosmology
+        Cosmology instance (must be CAMBCosmology for Weyl potential access)
+    survey : NumberCountsSurvey
+        Survey with source galaxy redshift distribution
+    kernels : list[Kernel], optional
+        Kernel contributions to sum. If None, creates default WeakLensingKernel.
+    shape_noise : float, optional
+        Intrinsic ellipticity dispersion per component, by default 0.3
+
+    Examples
+    --------
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey
+    >>> cosmology = CAMBCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("LSST", cosmology)
+    >>> weak_lensing = WeakLensing(cosmology, survey, shape_noise=0.26)
+    >>> ells = np.arange(2, 1001)
+    >>> kernel = weak_lensing.compute_kernel(ells)
+
+    References
+    ----------
+    .. [1] https://arxiv.org/pdf/1812.05995 Eqs. (28), (29)
+    """
+
+    tracer_type = TracerType.WEAK_LENSING
+
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        survey: NumberCountsSurvey,
+        kernels: list[Kernel] | None = None,
+        shape_noise: float = 0.3,
+    ):
+        """
+        Initialize weak lensing observable.
+
+        Parameters
+        ----------
+        cosmology : CAMBCosmology
+            Cosmology instance
+        survey : NumberCountsSurvey
+            Survey with source galaxy redshift distribution
+        kernels : list[Kernel], optional
+            Kernel contributions to sum. If None, creates default WeakLensingKernel.
+        shape_noise : float, optional
+            Intrinsic ellipticity dispersion per component, by default 0.3
+        """
+        if not isinstance(cosmology, CAMBCosmology):
+            raise ValueError("WeakLensing observable requires CAMBCosmology instance.")
+
+        self.shape_noise = shape_noise
+
+        if kernels is None:
+            kernel = WeakLensingKernel.from_survey(cosmology, survey)
+            kernels = [kernel]
+
+        super().__init__(cosmology, survey, kernels)
+
+    @property
+    def weak_lensing_kernel(self) -> WeakLensingKernel:
+        """Get the WeakLensingKernel from the kernel list."""
+        for kernel in self.kernels:
+            if isinstance(kernel, WeakLensingKernel):
+                return kernel
+        raise ValueError("No WeakLensingKernel found in kernels.")
+
+    def _compute_noise(self) -> float:
+        """
+        Compute shape noise for weak lensing.
+
+        .. math::
+
+            N = \\frac{\\sigma_\\epsilon^2}{\\bar{n}_{\\mathrm{angular}}}
+
+        Returns
+        -------
+        float
+            Shape noise value
+        """
+        angular_number_density = self.survey.total_number / self.survey.sky_area
+        return self.shape_noise**2 / angular_number_density
+
+    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+        """
+        Compute noise power spectrum for weak lensing observable.
+
+        Returns the shape noise as an array with the same shape as ells.
+
+        Parameters
+        ----------
+        ells : array_like
+            Multipole moments
+
+        Returns
+        -------
+        ndarray
+            Noise power spectrum
+        """
+        ells = np.asarray(ells)
+        return self._compute_noise() * np.ones_like(ells)

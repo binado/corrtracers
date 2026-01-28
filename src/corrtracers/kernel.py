@@ -391,7 +391,69 @@ class Kernel(ABC):
         return self._kernel
 
 
-class DensityKernel(Kernel):
+class NumberCountsKernel(Kernel):
+    """
+    Base class for kernels that use a number density distribution n(z).
+
+    This class provides common functionality for kernels that depend on
+    a galaxy/source redshift distribution, including normalization and
+    conversion from dn/dz to dn/dchi.
+
+    Parameters
+    ----------
+    cosmology : BaseCosmology
+        Cosmology instance
+    z : array_like
+        Redshift array
+    nz : array_like
+        Number density dn/dz (will be normalized internally)
+
+    Attributes
+    ----------
+    nz : npt.NDArray
+        Normalized number density, shape matching z
+    """
+
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        z: npt.ArrayLike,
+        nz: npt.ArrayLike,
+    ):
+        super().__init__(cosmology, z)
+        self.nz = np.asarray(nz)
+
+        if self.nz.shape != self.z.shape:
+            raise ValueError(
+                f"Number density array shape {self.nz.shape} does not match "
+                f"redshift shape {self.z.shape}"
+            )
+
+        nz_norm = np.trapezoid(self.nz, self.z)
+        if nz_norm > 0:
+            self.nz = self.nz / nz_norm
+
+    def _normalized_dn_dchi(self, chi: npt.NDArray) -> npt.NDArray:
+        """
+        Compute normalized comoving number density dn/dchi.
+
+        Parameters
+        ----------
+        chi : npt.NDArray
+            Comoving distance array in Mpc
+
+        Returns
+        -------
+        npt.NDArray
+            Normalized dn/dchi values at input chi
+        """
+        z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
+        nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
+        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
+        return nz_chi * hubble_parameter
+
+
+class DensityKernel(NumberCountsKernel):
     """
     Density contrast kernel with galaxy bias b(z).
 
@@ -462,21 +524,8 @@ class DensityKernel(Kernel):
         nz: npt.ArrayLike,
         bias: npt.ArrayLike = 1.0,
     ):
-        super().__init__(cosmology, z)
-        self.nz = np.asarray(nz)
+        super().__init__(cosmology, z, nz)
         self.bias = np.asarray(bias)
-
-        # Validate nz array shape
-        if self.nz.shape != self.z.shape:
-            raise ValueError(
-                f"Number density array shape {self.nz.shape} does not match "
-                f"redshift shape {self.z.shape}"
-            )
-
-        # Normalize nz
-        nz_norm = np.trapezoid(self.nz, self.z)
-        if nz_norm > 0:
-            self.nz = self.nz / nz_norm
 
         # Expand scalar bias to z-dependent array
         if self.bias.ndim == 0:
@@ -521,33 +570,6 @@ class DensityKernel(Kernel):
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
             return cls(cosmology, z_new, nz_new, bias)
         return cls(cosmology, survey.z, survey.normalized_nz, bias)
-
-    def _normalized_dn_dchi(self, chi: npt.NDArray) -> npt.NDArray:
-        """
-        Compute normalized comoving number density dn/dchi.
-
-        Parameters
-        ----------
-        chi : npt.NDArray
-            Comoving distance array in Mpc
-
-        Returns
-        -------
-        npt.NDArray
-            Normalized dn/dchi values at input chi
-        """
-        z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
-
-        # Interpolate normalized n(z) to chi grid
-        nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
-
-        # Get Hubble parameter for dn/dz -> dn/dchi conversion
-        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
-
-        # Convert dn/dz to dn/dchi: dn/dchi = dn/dz * dz/dchi = dn/dz * H(z)
-        dn_dchi = nz_chi * hubble_parameter
-
-        return dn_dchi
 
     def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
         """
@@ -830,7 +852,167 @@ class CMBLensingKernel(Kernel):
         return -ells * (ells + 1)
 
 
-class PeculiarVelocityKernel(Kernel):
+class WeakLensingKernel(NumberCountsKernel):
+    """
+    Weak gravitational lensing kernel contribution.
+
+    This kernel describes cosmic shear from background source galaxies,
+    which traces the Weyl potential integrated along the line of sight.
+
+    Window function:
+
+    .. math::
+
+        W^{\\mathrm{weak\\ lensing}}(\\chi) = \\frac{dn}{d\\chi} \\frac{\\chi_* - \\chi}{\\chi_* \\chi}
+
+    where:
+        - dn/dchi is the normalized source galaxy distribution
+        - chi_* is the comoving distance to the maximum source redshift
+
+    Kernel:
+
+    .. math::
+
+        \\Delta_\\ell(k) = \\sqrt{\\frac{(\\ell+2)!}{(\\ell-2)!}} \\int d\\chi\\, W(\\chi)\\, \\mathcal{T}_{\\phi+\\psi}(k,\\chi)\\, j_\\ell(k\\chi)
+
+    Note: CAMB's Weyl transfer function already includes the factor of -1/2.
+
+    Transfer function type: WEYL_POTENTIAL
+
+    Parameters
+    ----------
+    cosmology : CAMBCosmology
+        Cosmology instance (must be CAMBCosmology for Weyl potential access)
+    z : array_like
+        Redshift array of source galaxies
+    nz : array_like
+        Source galaxy distribution dn/dz (will be normalized internally)
+
+    References
+    ----------
+    .. [1] https://arxiv.org/pdf/1812.05995 Eqs. (28), (29)
+    """
+
+    derivative_order = 0  # Standard Bessel functions
+    transfer_function_type = TransferFunction.WEYL_POTENTIAL
+
+    def __init__(
+        self,
+        cosmology: CAMBCosmology,
+        z: npt.ArrayLike,
+        nz: npt.ArrayLike,
+    ):
+        """
+        Initialize weak lensing kernel.
+
+        Parameters
+        ----------
+        cosmology : CAMBCosmology
+            Cosmology instance
+        z : array_like
+            Redshift array of source galaxies
+        nz : array_like
+            Source galaxy distribution dn/dz (will be normalized internally)
+        """
+        super().__init__(cosmology, z, nz)
+
+        # chi_star is the maximum source distance (from survey's zmax)
+        self.z_star = float(self.z[-1])
+        self.chi_star = float(cosmology.comoving_radial_distance(self.z_star))
+
+    @classmethod
+    def from_survey(
+        cls,
+        cosmology: CAMBCosmology,
+        survey: NumberCountsSurvey,
+        z: npt.ArrayLike | None = None,
+    ) -> "WeakLensingKernel":
+        """
+        Create WeakLensingKernel from a Survey instance.
+
+        Parameters
+        ----------
+        cosmology : CAMBCosmology
+            Cosmology instance
+        survey : NumberCountsSurvey
+            Survey with source galaxy redshift distribution
+        z : array_like, optional
+            Redshift array to interpolate to. If None, uses survey's z grid.
+
+        Returns
+        -------
+        WeakLensingKernel
+            Kernel instance constructed from survey data
+        """
+        if z is not None:
+            z_new = np.asarray(z)
+            nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
+            return cls(cosmology, z_new, nz_new)
+        return cls(cosmology, survey.z, survey.normalized_nz)
+
+    def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
+        """
+        Compute weak lensing window function with proper source integration.
+
+        For an extended source distribution n(chi), the lensing efficiency at
+        each lens distance chi requires integrating over all sources behind it:
+
+        .. math::
+
+            W^{\\mathrm{weak\\ lensing}}(\\chi) = \\frac{\\chi}{a(\\chi)}
+            \\int_{\\chi}^{\\chi_*} d\\chi' \\, n(\\chi') \\frac{\\chi' - \\chi}{\\chi'}
+
+        where n(chi') is the normalized source distribution (dn/dchi).
+
+        Parameters
+        ----------
+        chi : npt.NDArray, optional
+            Comoving distance array in Mpc. If None, uses self.chi from survey.
+
+        Returns
+        -------
+        npt.NDArray
+            Window function values W(chi)
+        """
+        if chi is None:
+            chi = self.chi
+
+        dn_dchi = self._normalized_dn_dchi(chi)
+
+        chi_lens = chi[:, np.newaxis]
+        chi_source = chi[np.newaxis, :]
+
+        with np.errstate(divide="ignore", invalid="ignore"):
+            integrand = dn_dchi * (chi_source - chi_lens) / (chi_source * chi_lens)
+            integrand = np.where(chi_source > chi_lens, integrand, 0.0)
+
+        lensing_efficiency = np.trapezoid(integrand, chi, axis=1)
+
+        return lensing_efficiency  # type: ignore
+
+    def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
+        """
+        Compute ell-dependent prefactor for weak lensing.
+
+        .. math::
+
+            \\sqrt{\\frac{(\\ell+2)!}{(\\ell-2)!}} = \\sqrt{(\\ell+2)(\\ell+1)\\ell(\\ell-1)}
+
+        Parameters
+        ----------
+        ells : npt.NDArray
+            Multipole moments
+
+        Returns
+        -------
+        npt.NDArray
+            Prefactor values
+        """
+        # sqrt((ell+2)! / (ell-2)!) = sqrt((ell+2)(ell+1)*ell*(ell-1))
+        return -np.sqrt((ells + 2) * (ells + 1) * ells * (ells - 1))
+
+
+class PeculiarVelocityKernel(NumberCountsKernel):
     """
     Peculiar velocity kernel contribution.
 
@@ -869,39 +1051,6 @@ class PeculiarVelocityKernel(Kernel):
     derivative_order = 1  # First derivative of Bessel functions for velocity
     transfer_function_type = TransferFunction.DENSITY_CONTRAST
 
-    def __init__(
-        self,
-        cosmology: BaseCosmology,
-        z: npt.ArrayLike,
-        nz: npt.ArrayLike,
-    ):
-        """
-        Initialize peculiar velocity kernel.
-
-        Parameters
-        ----------
-        cosmology : BaseCosmology
-            Cosmology instance
-        z : array_like
-            Redshift array
-        nz : array_like
-            Number density dn/dz (will be normalized internally)
-        """
-        super().__init__(cosmology, z)
-        self.nz = np.asarray(nz)
-
-        # Validate nz array shape
-        if self.nz.shape != self.z.shape:
-            raise ValueError(
-                f"Number density array shape {self.nz.shape} does not match "
-                f"redshift shape {self.z.shape}"
-            )
-
-        # Normalize nz
-        nz_norm = np.trapezoid(self.nz, self.z)
-        if nz_norm > 0:
-            self.nz = self.nz / nz_norm
-
     @classmethod
     def from_survey(
         cls,
@@ -931,33 +1080,6 @@ class PeculiarVelocityKernel(Kernel):
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
             return cls(cosmology, z_new, nz_new)
         return cls(cosmology, survey.z, survey.normalized_nz)
-
-    def _normalized_dn_dchi(self, chi: npt.NDArray) -> npt.NDArray:
-        """
-        Compute normalized comoving number density dn/dchi.
-
-        Parameters
-        ----------
-        chi : npt.NDArray
-            Comoving distance array in Mpc
-
-        Returns
-        -------
-        npt.NDArray
-            Normalized dn/dchi values at input chi
-        """
-        z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
-
-        # Interpolate normalized n(z) to chi grid
-        nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
-
-        # Get Hubble parameter for dn/dz -> dn/dchi conversion
-        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
-
-        # Convert dn/dz to dn/dchi: dn/dchi = dn/dz * dz/dchi = dn/dz * H(z)
-        dn_dchi = nz_chi * hubble_parameter
-
-        return dn_dchi
 
     def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
         """
