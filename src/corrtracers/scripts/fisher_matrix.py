@@ -132,6 +132,7 @@ def setup_fisher_observables(
     alpha: float,
     galaxy_bias: BiasParams,
     bbh_bias: BiasParams,
+    bbh_sky_area_uncertainty: float | None,
     cmb_survey: str,
     tracers: List[str],
     f_NL: float = 0.0,
@@ -153,6 +154,8 @@ def setup_fisher_observables(
         Velocity uncertainty
     galaxy_bias : BiasParams
         Galaxy bias parameters
+    bbh_sky_area_uncertainty : float | None
+        BBH sky area uncertainty in deg^2 (None disables damping)
     cmb_survey : str
         CMB survey name
     tracers : List[str]
@@ -242,7 +245,12 @@ def setup_fisher_observables(
                     p=bbh_bias.p,
                 )
             )
-        obs_b = BinaryBlackHoleClustering(cosmology, gw_survey, kernels=bbh_kernels)
+        obs_b = BinaryBlackHoleClustering(
+            cosmology,
+            gw_survey,
+            kernels=bbh_kernels,
+            sky_area_uncertainty=bbh_sky_area_uncertainty,
+        )
         observables.append(obs_b)
 
     if "k" in tracers:
@@ -276,6 +284,7 @@ def compute_fisher(
     alpha: float,
     galaxy_bias: BiasParams,
     bbh_bias: BiasParams,
+    bbh_sky_area_uncertainty: float | None,
     cmb_survey: str,
     tracers: List[str],
     f_NL: float = 0.0,
@@ -299,6 +308,8 @@ def compute_fisher(
         Velocity uncertainty
     galaxy_bias : BiasParams
         Galaxy bias
+    bbh_sky_area_uncertainty : float | None
+        BBH sky area uncertainty in deg^2 (None disables damping)
     cmb_survey : str
         CMB survey name
     tracers : List[str]
@@ -321,6 +332,7 @@ def compute_fisher(
         alpha=alpha,
         galaxy_bias=galaxy_bias,
         bbh_bias=bbh_bias,
+        bbh_sky_area_uncertainty=bbh_sky_area_uncertainty,
         cmb_survey=cmb_survey,
         tracers=tracers,
         f_NL=f_NL,
@@ -485,6 +497,9 @@ def main():
         alpha=settings.tracers.peculiar_velocity.alpha,
         galaxy_bias=galaxy_bias,
         bbh_bias=bbh_bias,
+        bbh_sky_area_uncertainty=(
+            settings.tracers.binary_black_holes.sky_area_uncertainty
+        ),
         cmb_survey=settings.tracers.cmb_lensing.survey,
         tracers=fisher_cfg.tracers,
         f_NL=f_NL,

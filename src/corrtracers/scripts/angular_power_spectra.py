@@ -54,7 +54,6 @@ from corrtracers.tracers import TracerType
 from corrtracers.utils import (
     configure_logging,
     create_array,
-    multipole_damping_factor_from_sky_area_uncertainty,
 )
 
 configure_logging()
@@ -222,6 +221,7 @@ def create_bbh_observable(
     input_dir: Path,
     n_events: int,
     bias: BiasParams,
+    sky_area_uncertainty: float | None,
 ) -> BinaryBlackHoleClustering:
     """Create BBH clustering observable.
 
@@ -237,6 +237,8 @@ def create_bbh_observable(
         Number of BBH events
     bias : BiasParams
         BBH bias model parameters
+    sky_area_uncertainty : float | None
+        BBH sky area uncertainty in deg^2 (None disables damping)
 
     Returns
     -------
@@ -270,7 +272,12 @@ def create_bbh_observable(
                 p=bias.p,
             )
         )
-    obs_b = BinaryBlackHoleClustering(cosmology, gw_survey, kernels=bbh_kernels)
+    obs_b = BinaryBlackHoleClustering(
+        cosmology,
+        gw_survey,
+        kernels=bbh_kernels,
+        sky_area_uncertainty=sky_area_uncertainty,
+    )
 
     logger.info(f"  BBH: shot_noise={obs_b.shot_noise:.2e}")
     return obs_b
@@ -312,6 +319,7 @@ def setup_observables(
     galaxy_bias: BiasParams,
     bbh_n_events: int,
     bbh_bias: BiasParams,
+    bbh_sky_area_uncertainty: float | None,
     cmb_survey: str,
 ) -> SetupResult:
     """Initialize cosmology and all observables.
@@ -334,6 +342,8 @@ def setup_observables(
         Number of BBH events
     bbh_bias : BiasParams
         BBH bias model parameters
+    bbh_sky_area_uncertainty : float | None
+        BBH sky area uncertainty in deg^2 (None disables damping)
     cmb_survey : str
         CMB survey name
 
@@ -370,6 +380,7 @@ def setup_observables(
         input_dir=input_dir,
         n_events=bbh_n_events,
         bias=bbh_bias,
+        sky_area_uncertainty=bbh_sky_area_uncertainty,
     )
 
     obs_k = create_cmb_observable(
@@ -396,8 +407,6 @@ def compute_spectrum_for_pair(
     k_arr: npt.NDArray,
     z_arr: npt.NDArray,
     methods: list[str],
-    damping_factor: npt.NDArray | None = None,
-    apply_damping: bool = True,
     survey_label: str | None = None,
 ) -> list[AngularPowerSpectrum]:
     """Compute angular power spectra for a pair of observables.
@@ -418,10 +427,6 @@ def compute_spectrum_for_pair(
         Redshift array for Limber integration
     methods : list[str]
         Integration methods to use (e.g., ["fftlog", "limber"])
-    damping_factor : npt.NDArray, optional
-        BBH damping factor array
-    apply_damping : bool, default=True
-        Whether to apply BBH damping
     survey_label : str, optional
         Survey label for output naming
 
@@ -435,9 +440,6 @@ def compute_spectrum_for_pair(
     type_i = obs_i.tracer_type
     type_j = obs_j.tracer_type
 
-    is_bbh_i = type_i == TracerType.BBH_CLUSTERING
-    is_bbh_j = type_j == TracerType.BBH_CLUSTERING
-
     for method in methods:
         cl = None
         if method == "limber":
@@ -447,13 +449,6 @@ def compute_spectrum_for_pair(
         else:
             logger.warning(f"Unknown method: {method}")
             continue
-
-        # Apply BBH damping
-        if apply_damping and damping_factor is not None:
-            if is_bbh_i and is_bbh_j:
-                cl = cl * damping_factor**2
-            elif is_bbh_i or is_bbh_j:
-                cl = cl * damping_factor
 
         # Type narrowing: at this point method is guaranteed to be "limber" or "fftlog"
         method_literal = cast(Literal["fftlog", "limber"], method)
@@ -778,6 +773,9 @@ def get_angular_power_spectra(
         galaxy_bias=galaxy_bias,
         bbh_n_events=bbh_n_events,
         bbh_bias=bbh_bias,
+        bbh_sky_area_uncertainty=(
+            bbh_sky_area_uncertainty if apply_bbh_damping else None
+        ),
         cmb_survey=cmb_survey,
     )
 
@@ -797,11 +795,14 @@ def get_angular_power_spectra(
     chi_arr = cosmology.comoving_radial_distance(z_arr)
 
     # BBH Damping
-    ell_dampen = multipole_damping_factor_from_sky_area_uncertainty(
-        bbh_sky_area_uncertainty, degrees=True
-    )
-    damping_factor = np.exp(-ells * (ells + 1) / ell_dampen**2)
-    logger.info(f"BBH damping: ell_dampen = {ell_dampen:.1f}")
+    if apply_bbh_damping:
+        ell_dampen = BinaryBlackHoleClustering._ell_dampen_from_sky_area_uncertainty(
+            bbh_sky_area_uncertainty, degrees=True
+        )
+        logger.info(f"BBH damping: ell_dampen = {ell_dampen:.1f}")
+        damping_factor = obs_b.ell_prefactor(ells)
+    else:
+        damping_factor = None
 
     # Pre-compute kernels
     logger.info("Pre-computing kernels...")
@@ -856,8 +857,6 @@ def get_angular_power_spectra(
                 k_arr=k_arr,
                 z_arr=_zarr,
                 methods=methods,
-                damping_factor=damping_factor,
-                apply_damping=apply_bbh_damping,
                 survey_label=survey,
             )
             all_spectra.extend(specs)
@@ -875,8 +874,6 @@ def get_angular_power_spectra(
             k_arr=k_arr,
             z_arr=_zarr,
             methods=methods,
-            damping_factor=damping_factor,
-            apply_damping=apply_bbh_damping,
             survey_label=None,
         )
         all_spectra.extend(specs)
