@@ -391,7 +391,69 @@ class Kernel(ABC):
         return self._kernel
 
 
-class DensityKernel(Kernel):
+class NumberCountsKernel(Kernel):
+    """
+    Base class for kernels that use a number density distribution n(z).
+
+    This class provides common functionality for kernels that depend on
+    a galaxy/source redshift distribution, including normalization and
+    conversion from dn/dz to dn/dchi.
+
+    Parameters
+    ----------
+    cosmology : BaseCosmology
+        Cosmology instance
+    z : array_like
+        Redshift array
+    nz : array_like
+        Number density dn/dz (will be normalized internally)
+
+    Attributes
+    ----------
+    nz : npt.NDArray
+        Normalized number density, shape matching z
+    """
+
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        z: npt.ArrayLike,
+        nz: npt.ArrayLike,
+    ):
+        super().__init__(cosmology, z)
+        self.nz = np.asarray(nz)
+
+        if self.nz.shape != self.z.shape:
+            raise ValueError(
+                f"Number density array shape {self.nz.shape} does not match "
+                f"redshift shape {self.z.shape}"
+            )
+
+        nz_norm = np.trapezoid(self.nz, self.z)
+        if nz_norm > 0:
+            self.nz = self.nz / nz_norm
+
+    def _normalized_dn_dchi(self, chi: npt.NDArray) -> npt.NDArray:
+        """
+        Compute normalized comoving number density dn/dchi.
+
+        Parameters
+        ----------
+        chi : npt.NDArray
+            Comoving distance array in Mpc
+
+        Returns
+        -------
+        npt.NDArray
+            Normalized dn/dchi values at input chi
+        """
+        z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
+        nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
+        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
+        return nz_chi * hubble_parameter
+
+
+class DensityKernel(NumberCountsKernel):
     """
     Density contrast kernel with galaxy bias b(z).
 
@@ -462,21 +524,8 @@ class DensityKernel(Kernel):
         nz: npt.ArrayLike,
         bias: npt.ArrayLike = 1.0,
     ):
-        super().__init__(cosmology, z)
-        self.nz = np.asarray(nz)
+        super().__init__(cosmology, z, nz)
         self.bias = np.asarray(bias)
-
-        # Validate nz array shape
-        if self.nz.shape != self.z.shape:
-            raise ValueError(
-                f"Number density array shape {self.nz.shape} does not match "
-                f"redshift shape {self.z.shape}"
-            )
-
-        # Normalize nz
-        nz_norm = np.trapezoid(self.nz, self.z)
-        if nz_norm > 0:
-            self.nz = self.nz / nz_norm
 
         # Expand scalar bias to z-dependent array
         if self.bias.ndim == 0:
@@ -521,33 +570,6 @@ class DensityKernel(Kernel):
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
             return cls(cosmology, z_new, nz_new, bias)
         return cls(cosmology, survey.z, survey.normalized_nz, bias)
-
-    def _normalized_dn_dchi(self, chi: npt.NDArray) -> npt.NDArray:
-        """
-        Compute normalized comoving number density dn/dchi.
-
-        Parameters
-        ----------
-        chi : npt.NDArray
-            Comoving distance array in Mpc
-
-        Returns
-        -------
-        npt.NDArray
-            Normalized dn/dchi values at input chi
-        """
-        z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
-
-        # Interpolate normalized n(z) to chi grid
-        nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
-
-        # Get Hubble parameter for dn/dz -> dn/dchi conversion
-        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
-
-        # Convert dn/dz to dn/dchi: dn/dchi = dn/dz * dz/dchi = dn/dz * H(z)
-        dn_dchi = nz_chi * hubble_parameter
-
-        return dn_dchi
 
     def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
         """
@@ -830,7 +852,7 @@ class CMBLensingKernel(Kernel):
         return -ells * (ells + 1)
 
 
-class WeakLensingKernel(Kernel):
+class WeakLensingKernel(NumberCountsKernel):
     """
     Weak gravitational lensing kernel contribution.
 
@@ -892,20 +914,7 @@ class WeakLensingKernel(Kernel):
         nz : array_like
             Source galaxy distribution dn/dz (will be normalized internally)
         """
-        super().__init__(cosmology, z)
-        self.nz = np.asarray(nz)
-
-        # Validate nz array shape
-        if self.nz.shape != self.z.shape:
-            raise ValueError(
-                f"Number density array shape {self.nz.shape} does not match "
-                f"redshift shape {self.z.shape}"
-            )
-
-        # Normalize nz
-        nz_norm = np.trapezoid(self.nz, self.z)
-        if nz_norm > 0:
-            self.nz = self.nz / nz_norm
+        super().__init__(cosmology, z, nz)
 
         # chi_star is the maximum source distance (from survey's zmax)
         self.z_star = float(self.z[-1])
@@ -940,33 +949,6 @@ class WeakLensingKernel(Kernel):
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
             return cls(cosmology, z_new, nz_new)
         return cls(cosmology, survey.z, survey.normalized_nz)
-
-    def _normalized_dn_dchi(self, chi: npt.NDArray) -> npt.NDArray:
-        """
-        Compute normalized comoving number density dn/dchi.
-
-        Parameters
-        ----------
-        chi : npt.NDArray
-            Comoving distance array in Mpc
-
-        Returns
-        -------
-        npt.NDArray
-            Normalized dn/dchi values at input chi
-        """
-        z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
-
-        # Interpolate normalized n(z) to chi grid
-        nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
-
-        # Get Hubble parameter for dn/dz -> dn/dchi conversion
-        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
-
-        # Convert dn/dz to dn/dchi: dn/dchi = dn/dz * dz/dchi = dn/dz * H(z)
-        dn_dchi = nz_chi * hubble_parameter
-
-        return dn_dchi
 
     def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
         """
@@ -1021,7 +1003,7 @@ class WeakLensingKernel(Kernel):
         return np.sqrt((ells + 2) * (ells + 1) * ells * (ells - 1))
 
 
-class PeculiarVelocityKernel(Kernel):
+class PeculiarVelocityKernel(NumberCountsKernel):
     """
     Peculiar velocity kernel contribution.
 
@@ -1060,39 +1042,6 @@ class PeculiarVelocityKernel(Kernel):
     derivative_order = 1  # First derivative of Bessel functions for velocity
     transfer_function_type = TransferFunction.DENSITY_CONTRAST
 
-    def __init__(
-        self,
-        cosmology: BaseCosmology,
-        z: npt.ArrayLike,
-        nz: npt.ArrayLike,
-    ):
-        """
-        Initialize peculiar velocity kernel.
-
-        Parameters
-        ----------
-        cosmology : BaseCosmology
-            Cosmology instance
-        z : array_like
-            Redshift array
-        nz : array_like
-            Number density dn/dz (will be normalized internally)
-        """
-        super().__init__(cosmology, z)
-        self.nz = np.asarray(nz)
-
-        # Validate nz array shape
-        if self.nz.shape != self.z.shape:
-            raise ValueError(
-                f"Number density array shape {self.nz.shape} does not match "
-                f"redshift shape {self.z.shape}"
-            )
-
-        # Normalize nz
-        nz_norm = np.trapezoid(self.nz, self.z)
-        if nz_norm > 0:
-            self.nz = self.nz / nz_norm
-
     @classmethod
     def from_survey(
         cls,
@@ -1122,33 +1071,6 @@ class PeculiarVelocityKernel(Kernel):
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
             return cls(cosmology, z_new, nz_new)
         return cls(cosmology, survey.z, survey.normalized_nz)
-
-    def _normalized_dn_dchi(self, chi: npt.NDArray) -> npt.NDArray:
-        """
-        Compute normalized comoving number density dn/dchi.
-
-        Parameters
-        ----------
-        chi : npt.NDArray
-            Comoving distance array in Mpc
-
-        Returns
-        -------
-        npt.NDArray
-            Normalized dn/dchi values at input chi
-        """
-        z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
-
-        # Interpolate normalized n(z) to chi grid
-        nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
-
-        # Get Hubble parameter for dn/dz -> dn/dchi conversion
-        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
-
-        # Convert dn/dz to dn/dchi: dn/dchi = dn/dz * dz/dchi = dn/dz * H(z)
-        dn_dchi = nz_chi * hubble_parameter
-
-        return dn_dchi
 
     def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
         """
