@@ -50,6 +50,7 @@ nb-clean = ">=4.0.1,<5"
 pytest = ">=9.0.2,<10"
 nbconvert = ">=7.16.6,<8"
 ty = ">=0.0.13,<0.0.14"
+jupytext = ">=1.16.0,<2"
 
 [tool.pixi.feature.dev.tasks]
 test = "pytest"
@@ -63,6 +64,8 @@ check-all = [
 ]
 run-notebook = "bash scripts/run-notebook.sh"
 clear-notebook = "bash scripts/run-notebook.sh --clear"
+notebook-sync = "jupytext --sync notebooks/*.py"
+notebook-to-py = "jupytext --to py:percent notebooks/*.ipynb"
 
 [tool.pixi.environments]
 dev = ["dev", "class"]

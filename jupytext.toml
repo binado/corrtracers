@@ -1,0 +1,6 @@
+# Jupytext configuration for corrtracers notebooks
+# Store notebooks as Python percent-format scripts
+
+formats = "py:percent"
+notebook_metadata_filter = "-all"
+cell_metadata_filter = "-all"

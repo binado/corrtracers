@@ -23,6 +23,12 @@ repos:
         args:
         - --remove-empty-cells
         - --remove-all-notebook-metadata
+  - repo: https://github.com/mwouts/jupytext
+    rev: v1.16.6
+    hooks:
+      - id: jupytext
+        args: [--sync]
+        files: ^notebooks/.*\.(py|ipynb)$
   - repo: https://github.com/commitizen-tools/commitizen
     rev: v4.10.0
     hooks:
