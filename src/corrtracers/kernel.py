@@ -1009,7 +1009,7 @@ class WeakLensingKernel(NumberCountsKernel):
             Prefactor values
         """
         # sqrt((ell+2)! / (ell-2)!) = sqrt((ell+2)(ell+1)*ell*(ell-1))
-        return np.sqrt((ells + 2) * (ells + 1) * ells * (ells - 1))
+        return -np.sqrt((ells + 2) * (ells + 1) * ells * (ells - 1))
 
 
 class PeculiarVelocityKernel(NumberCountsKernel):
