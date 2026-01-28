@@ -152,15 +152,6 @@ def decompose_separable_batched(f: npt.NDArray) -> tuple[npt.NDArray, npt.NDArra
     return g, h
 
 
-def multipole_damping_factor_from_sky_area_uncertainty(
-    sky_area_uncertainty: float, degrees: bool = False
-) -> float:
-    if degrees:
-        sky_area_uncertainty *= (np.pi / 180) ** 2
-
-    return np.pi**0.75 / np.sqrt(sky_area_uncertainty)
-
-
 def create_array(
     xmin: float,
     xmax: float,

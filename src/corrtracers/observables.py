@@ -160,6 +160,15 @@ class Observable(ABC, Generic[S]):
         """
         pass
 
+    def ell_prefactor(self, ells: npt.ArrayLike) -> npt.NDArray:
+        """
+        Compute ell-dependent multiplicative prefactor for this observable.
+
+        By default, no prefactor is applied (returns ones).
+        """
+        ells = np.asarray(ells)
+        return np.ones_like(ells, dtype=float)
+
     def _compute_kernel_interpolators(
         self,
         ells: npt.ArrayLike,
@@ -466,6 +475,34 @@ class GalaxyClustering(NumberCounts):
 
 class BinaryBlackHoleClustering(NumberCounts):
     tracer_type = TracerType.BBH_CLUSTERING
+
+    def __init__(
+        self,
+        cosmology: BaseCosmology,
+        survey: NumberCountsSurvey,
+        kernels: list[Kernel],
+        sky_area_uncertainty: float | None = None,
+    ):
+        super().__init__(cosmology, survey, kernels)
+        self._ell_dampen: float | None = None
+        if sky_area_uncertainty is not None:
+            self._ell_dampen = self._ell_dampen_from_sky_area_uncertainty(
+                sky_area_uncertainty, degrees=True
+            )
+
+    @staticmethod
+    def _ell_dampen_from_sky_area_uncertainty(
+        sky_area_uncertainty: float, degrees: bool = False
+    ) -> float:
+        if degrees:
+            sky_area_uncertainty *= (np.pi / 180) ** 2
+        return np.pi**0.75 / np.sqrt(sky_area_uncertainty)
+
+    def ell_prefactor(self, ells: npt.ArrayLike) -> npt.NDArray:
+        ells = np.asarray(ells)
+        if self._ell_dampen is None:
+            return np.ones_like(ells, dtype=float)
+        return np.exp(-ells * (ells + 1) / self._ell_dampen**2)
 
 
 class PeculiarVelocity(Observable[NumberCountsSurvey]):

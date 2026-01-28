@@ -329,7 +329,8 @@ def compute_angular_cl(
     # Integrate over logk for each ell
     c_ells = FOUR_PI * np.trapezoid(integrand, x=logk, axis=-1)
 
-    return c_ells
+    prefactor = obs_i.ell_prefactor(ells) * obs_j.ell_prefactor(ells)
+    return c_ells * prefactor
 
 
 def compute_angular_cl_limber(
@@ -418,4 +419,5 @@ def compute_angular_cl_limber(
     pk = cosmology.primordial_power_spectrum(k_limber) / (k_limber**3 / (2 * np.pi**2))
     integrand = w_i * w_j * pk / chi_arr**2
     res = np.trapezoid(integrand, x=chi_arr, axis=-1)
-    return res
+    prefactor = tracer_i.ell_prefactor(ells) * tracer_j.ell_prefactor(ells)
+    return res * prefactor
