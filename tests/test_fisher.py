@@ -3,7 +3,11 @@
 import numpy as np
 import pytest
 
-from corrtracers.fisher import FisherResult, compute_fisher_matrix
+from corrtracers.fisher import (
+    FisherResult,
+    compute_fisher_analysis,
+    compute_fisher_matrix,
+)
 from corrtracers.params import CosmologyParams, ParameterList
 
 
@@ -299,3 +303,111 @@ class TestParameterListWithActive:
         assert "h" in active_names
         assert "f_NL" in active_names
         assert len(active_names) == 2
+
+
+class TestComputeFisherAnalysis:
+    """Tests for compute_fisher_analysis function."""
+
+    def test_parameter_shape_validation_success(self, cosmology_params: CosmologyParams):
+        """Test that validation passes when shapes match."""
+        n_ell = 20
+        n_obs = 2
+        n_params = 2
+
+        ells = np.arange(2, n_ell + 2)
+
+        # Create C_ell and derivatives
+        rng = np.random.default_rng(42)
+        A = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.5 * np.eye(n_obs)
+
+        cl_derivatives = np.zeros((n_params, n_ell, n_obs, n_obs))
+        for i in range(n_params):
+            d = rng.random((n_ell, n_obs, n_obs))
+            cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
+
+        # Create parameter list with 2 active parameters
+        param_list = ParameterList(cosmology_params=cosmology_params)
+        param_list = param_list.with_active(["h", "Omega_c"])
+
+        # Should not raise
+        result = compute_fisher_analysis(
+            cl_derivatives=cl_derivatives,
+            cl_matrix=cl_matrix,
+            ells=ells,
+            parameters=param_list,
+            f_sky=0.5,
+        )
+
+        assert result.n_params == 2
+        assert result.parameter_names == ["h", "Omega_c"]
+
+    def test_parameter_shape_validation_mismatch(self, cosmology_params: CosmologyParams):
+        """Test that validation raises ValueError when shapes don't match."""
+        n_ell = 20
+        n_obs = 2
+        n_params_derivatives = 3  # Wrong number!
+
+        ells = np.arange(2, n_ell + 2)
+
+        # Create C_ell and derivatives with WRONG shape
+        rng = np.random.default_rng(42)
+        A = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.5 * np.eye(n_obs)
+
+        # 3 parameters in derivatives
+        cl_derivatives = np.zeros((n_params_derivatives, n_ell, n_obs, n_obs))
+        for i in range(n_params_derivatives):
+            d = rng.random((n_ell, n_obs, n_obs))
+            cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
+
+        # But only 2 active parameters in param_list
+        param_list = ParameterList(cosmology_params=cosmology_params)
+        param_list = param_list.with_active(["h", "Omega_c"])
+
+        # Should raise ValueError with clear message
+        with pytest.raises(ValueError, match="Shape mismatch"):
+            compute_fisher_analysis(
+                cl_derivatives=cl_derivatives,
+                cl_matrix=cl_matrix,
+                ells=ells,
+                parameters=param_list,
+                f_sky=0.5,
+            )
+
+    def test_error_message_contains_parameter_info(
+        self, cosmology_params: CosmologyParams
+    ):
+        """Test that error message includes helpful parameter information."""
+        n_ell = 20
+        n_obs = 2
+
+        ells = np.arange(2, n_ell + 2)
+
+        rng = np.random.default_rng(42)
+        A = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.5 * np.eye(n_obs)
+
+        # 3 parameters in derivatives
+        cl_derivatives = np.zeros((3, n_ell, n_obs, n_obs))
+
+        # 2 active parameters
+        param_list = ParameterList(cosmology_params=cosmology_params)
+        param_list = param_list.with_active(["h", "n_s"])
+
+        # Check error message contains parameter names
+        with pytest.raises(ValueError) as exc_info:
+            compute_fisher_analysis(
+                cl_derivatives=cl_derivatives,
+                cl_matrix=cl_matrix,
+                ells=ells,
+                parameters=param_list,
+                f_sky=0.5,
+            )
+
+        error_msg = str(exc_info.value)
+        assert "3 parameters" in error_msg
+        assert "2 active parameters" in error_msg
+        assert "h" in error_msg
+        assert "n_s" in error_msg
+

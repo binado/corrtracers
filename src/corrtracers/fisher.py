@@ -263,10 +263,27 @@ def compute_fisher_analysis(
     -------
     FisherResult
         Complete Fisher analysis result
+
+    Raises
+    ------
+    ValueError
+        If the first dimension of cl_derivatives does not match the number
+        of active parameters
     """
     active_params = parameters.active_params()
     names = [p.name for p in active_params]
     values = [p.value for p in active_params]
+
+    # Validate that cl_derivatives shape matches active parameters
+    n_params_expected = len(active_params)
+    n_params_provided = cl_derivatives.shape[0]
+
+    if n_params_provided != n_params_expected:
+        raise ValueError(
+            f"Shape mismatch: cl_derivatives has {n_params_provided} parameters "
+            f"in first dimension, but {n_params_expected} active parameters "
+            f"provided in ParameterList. Active parameters: {names}"
+        )
 
     return FisherResult.from_derivatives(
         cl_derivatives=cl_derivatives,
