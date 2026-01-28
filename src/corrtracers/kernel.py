@@ -952,11 +952,17 @@ class WeakLensingKernel(NumberCountsKernel):
 
     def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
         """
-        Compute weak lensing window function.
+        Compute weak lensing window function with proper source integration.
+
+        For an extended source distribution n(chi), the lensing efficiency at
+        each lens distance chi requires integrating over all sources behind it:
 
         .. math::
 
-            W^{\\mathrm{weak\\ lensing}}(\\chi) = \\frac{dn}{d\\chi} \\frac{\\chi_* - \\chi}{\\chi_* \\chi}
+            W^{\\mathrm{weak\\ lensing}}(\\chi) = \\frac{\\chi}{a(\\chi)}
+            \\int_{\\chi}^{\\chi_*} d\\chi' \\, n(\\chi') \\frac{\\chi' - \\chi}{\\chi'}
+
+        where n(chi') is the normalized source distribution (dn/dchi).
 
         Parameters
         ----------
@@ -971,15 +977,18 @@ class WeakLensingKernel(NumberCountsKernel):
         if chi is None:
             chi = self.chi
 
-        # Get dn/dchi
         dn_dchi = self._normalized_dn_dchi(chi)
 
-        # Lensing efficiency: (chi_star - chi) / (chi_star * chi)
-        # Apply Heaviside to ensure chi <= chi_star
-        heaviside = (chi <= self.chi_star).astype(chi.dtype)
-        lensing_efficiency = (self.chi_star - chi) / (self.chi_star * chi) * heaviside
+        chi_lens = chi[:, np.newaxis]
+        chi_source = chi[np.newaxis, :]
 
-        return dn_dchi * lensing_efficiency
+        with np.errstate(divide="ignore", invalid="ignore"):
+            integrand = dn_dchi * (chi_source - chi_lens) / (chi_source * chi_lens)
+            integrand = np.where(chi_source > chi_lens, integrand, 0.0)
+
+        lensing_efficiency = np.trapezoid(integrand, chi, axis=1)
+
+        return lensing_efficiency  # type: ignore
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
