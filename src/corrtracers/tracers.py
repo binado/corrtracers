@@ -8,3 +8,4 @@ class TracerType(Enum):
     GALAXY_CLUSTERING = "g"
     BBH_CLUSTERING = "b"
     CMB_LENSING = "k"
+    WEAK_LENSING = "wl"

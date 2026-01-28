@@ -830,6 +830,197 @@ class CMBLensingKernel(Kernel):
         return -ells * (ells + 1)
 
 
+class WeakLensingKernel(Kernel):
+    """
+    Weak gravitational lensing kernel contribution.
+
+    This kernel describes cosmic shear from background source galaxies,
+    which traces the Weyl potential integrated along the line of sight.
+
+    Window function:
+
+    .. math::
+
+        W^{\\mathrm{weak\\ lensing}}(\\chi) = \\frac{dn}{d\\chi} \\frac{\\chi_* - \\chi}{\\chi_* \\chi}
+
+    where:
+        - dn/dchi is the normalized source galaxy distribution
+        - chi_* is the comoving distance to the maximum source redshift
+
+    Kernel:
+
+    .. math::
+
+        \\Delta_\\ell(k) = \\sqrt{\\frac{(\\ell+2)!}{(\\ell-2)!}} \\int d\\chi\\, W(\\chi)\\, \\mathcal{T}_{\\phi+\\psi}(k,\\chi)\\, j_\\ell(k\\chi)
+
+    Note: CAMB's Weyl transfer function already includes the factor of -1/2.
+
+    Transfer function type: WEYL_POTENTIAL
+
+    Parameters
+    ----------
+    cosmology : CAMBCosmology
+        Cosmology instance (must be CAMBCosmology for Weyl potential access)
+    z : array_like
+        Redshift array of source galaxies
+    nz : array_like
+        Source galaxy distribution dn/dz (will be normalized internally)
+
+    References
+    ----------
+    .. [1] https://arxiv.org/pdf/1812.05995 Eqs. (28), (29)
+    """
+
+    derivative_order = 0  # Standard Bessel functions
+    transfer_function_type = TransferFunction.WEYL_POTENTIAL
+
+    def __init__(
+        self,
+        cosmology: CAMBCosmology,
+        z: npt.ArrayLike,
+        nz: npt.ArrayLike,
+    ):
+        """
+        Initialize weak lensing kernel.
+
+        Parameters
+        ----------
+        cosmology : CAMBCosmology
+            Cosmology instance
+        z : array_like
+            Redshift array of source galaxies
+        nz : array_like
+            Source galaxy distribution dn/dz (will be normalized internally)
+        """
+        super().__init__(cosmology, z)
+        self.nz = np.asarray(nz)
+
+        # Validate nz array shape
+        if self.nz.shape != self.z.shape:
+            raise ValueError(
+                f"Number density array shape {self.nz.shape} does not match "
+                f"redshift shape {self.z.shape}"
+            )
+
+        # Normalize nz
+        nz_norm = np.trapezoid(self.nz, self.z)
+        if nz_norm > 0:
+            self.nz = self.nz / nz_norm
+
+        # chi_star is the maximum source distance (from survey's zmax)
+        self.z_star = float(self.z[-1])
+        self.chi_star = float(cosmology.comoving_radial_distance(self.z_star))
+
+    @classmethod
+    def from_survey(
+        cls,
+        cosmology: CAMBCosmology,
+        survey: NumberCountsSurvey,
+        z: npt.ArrayLike | None = None,
+    ) -> "WeakLensingKernel":
+        """
+        Create WeakLensingKernel from a Survey instance.
+
+        Parameters
+        ----------
+        cosmology : CAMBCosmology
+            Cosmology instance
+        survey : NumberCountsSurvey
+            Survey with source galaxy redshift distribution
+        z : array_like, optional
+            Redshift array to interpolate to. If None, uses survey's z grid.
+
+        Returns
+        -------
+        WeakLensingKernel
+            Kernel instance constructed from survey data
+        """
+        if z is not None:
+            z_new = np.asarray(z)
+            nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
+            return cls(cosmology, z_new, nz_new)
+        return cls(cosmology, survey.z, survey.normalized_nz)
+
+    def _normalized_dn_dchi(self, chi: npt.NDArray) -> npt.NDArray:
+        """
+        Compute normalized comoving number density dn/dchi.
+
+        Parameters
+        ----------
+        chi : npt.NDArray
+            Comoving distance array in Mpc
+
+        Returns
+        -------
+        npt.NDArray
+            Normalized dn/dchi values at input chi
+        """
+        z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
+
+        # Interpolate normalized n(z) to chi grid
+        nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
+
+        # Get Hubble parameter for dn/dz -> dn/dchi conversion
+        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
+
+        # Convert dn/dz to dn/dchi: dn/dchi = dn/dz * dz/dchi = dn/dz * H(z)
+        dn_dchi = nz_chi * hubble_parameter
+
+        return dn_dchi
+
+    def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
+        """
+        Compute weak lensing window function.
+
+        .. math::
+
+            W^{\\mathrm{weak\\ lensing}}(\\chi) = \\frac{dn}{d\\chi} \\frac{\\chi_* - \\chi}{\\chi_* \\chi}
+
+        Parameters
+        ----------
+        chi : npt.NDArray, optional
+            Comoving distance array in Mpc. If None, uses self.chi from survey.
+
+        Returns
+        -------
+        npt.NDArray
+            Window function values W(chi)
+        """
+        if chi is None:
+            chi = self.chi
+
+        # Get dn/dchi
+        dn_dchi = self._normalized_dn_dchi(chi)
+
+        # Lensing efficiency: (chi_star - chi) / (chi_star * chi)
+        # Apply Heaviside to ensure chi <= chi_star
+        heaviside = (chi <= self.chi_star).astype(chi.dtype)
+        lensing_efficiency = (self.chi_star - chi) / (self.chi_star * chi) * heaviside
+
+        return dn_dchi * lensing_efficiency
+
+    def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
+        """
+        Compute ell-dependent prefactor for weak lensing.
+
+        .. math::
+
+            \\sqrt{\\frac{(\\ell+2)!}{(\\ell-2)!}} = \\sqrt{(\\ell+2)(\\ell+1)\\ell(\\ell-1)}
+
+        Parameters
+        ----------
+        ells : npt.NDArray
+            Multipole moments
+
+        Returns
+        -------
+        npt.NDArray
+            Prefactor values
+        """
+        # sqrt((ell+2)! / (ell-2)!) = sqrt((ell+2)(ell+1)*ell*(ell-1))
+        return np.sqrt((ells + 2) * (ells + 1) * ells * (ells - 1))
+
+
 class PeculiarVelocityKernel(Kernel):
     """
     Peculiar velocity kernel contribution.
