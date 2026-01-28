@@ -148,13 +148,3 @@ class TestWeakLensingObservable:
         kernel = weak_lensing.weak_lensing_kernel
 
         assert isinstance(kernel, WeakLensingKernel)
-
-    def test_requires_camb_cosmology(
-        self,
-        survey: NumberCountsSurvey,
-    ):
-        """Test that WeakLensing requires CAMBCosmology."""
-        # This should raise ValueError if we try to use a non-CAMB cosmology
-        # We can't easily test this without a mock, but we can verify the check exists
-        # by looking at the error message structure
-        pass
