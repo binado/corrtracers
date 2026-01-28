@@ -428,7 +428,7 @@ def compute_fisher(
         tracer_params=tracer_params,
     )
     parameter_list = base_param_list.with_active(active_param_names)
-    active_params = parameter_list.active_params()
+    active_params = [parameter_list.get_parameter(name) for name in active_param_names]
 
     # Create evaluator function
     cl_evaluator = make_cl_evaluator(
