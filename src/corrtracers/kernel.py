@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Self
 
 import numpy as np
 import numpy.typing as npt
@@ -456,7 +456,7 @@ class NumberCountsKernel(Kernel):
         hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
         return nz_chi * hubble_parameter
 
-    def apply_window(self, window: "WindowFunction") -> "NumberCountsKernel":
+    def apply_window(self, window: "WindowFunction") -> Self:
         """
         Apply a redshift window function to create a binned kernel.
 
@@ -473,8 +473,9 @@ class NumberCountsKernel(Kernel):
 
         Returns
         -------
-        NumberCountsKernel
-            New kernel instance with windowed n(z).
+        Self
+            New kernel instance with windowed n(z). Returns the same type as the
+            instance (e.g., DensityKernel if called on DensityKernel instance).
 
         Examples
         --------
