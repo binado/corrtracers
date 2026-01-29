@@ -176,18 +176,17 @@ class TestConvolveMethod:
 
         assert result.shape == nz.shape
 
-    def test_convolve_modifies_array_inplace(self):
-        """Test that convolve modifies the pdf array in-place when normalizing."""
+    def test_convolve_does_not_modify_input(self):
+        """Test that convolve does not modify the input nz array."""
         window = TopHatWindow(z_center=0.1, z_width=0.05)
         z = np.linspace(0, 0.2, 100)
-        nz = np.ones(100)
+        nz_original = np.ones(100)
+        nz = nz_original.copy()
 
-        # When normalize=True, the method should modify pdf in-place
-        result = window.convolve(nz, z, normalize=True)
+        _ = window.convolve(nz, z, normalize=True)
 
-        # Result should be the same object (in-place modification via np.divide out parameter)
-        # This is an implementation detail but important for memory efficiency
-        assert result is not None
+        # Input nz should remain unchanged
+        np.testing.assert_array_equal(nz, nz_original)
 
 
 class TestTopHatWindow:
