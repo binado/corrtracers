@@ -66,14 +66,14 @@ class WindowFunction(ABC):
         pass
 
     def convolve(
-        self, n_z: npt.NDArray, z: npt.NDArray, normalize: bool = True
+        self, nz: npt.NDArray, z: npt.NDArray, normalize: bool = True
     ) -> npt.NDArray:
         """
         Convolve window function with number density n(z).
 
         Parameters
         ----------
-        n_z : npt.NDArray
+        nz : npt.NDArray
             Number density array corresponding to redshifts z.
         z : npt.NDArray
             Redshift array.
@@ -84,10 +84,15 @@ class WindowFunction(ABC):
         npt.NDArray
             Convolved number density: n(z) * window(z).
         """
-        pdf = n_z * self(z)
+        pdf = nz * self(z)
         if normalize:
-            integral = np.trapzezoid(pdf, z)
-            np.divide(pdf, integral, out=pdf, where=integral > 0)
+            integral = np.trapezoid(pdf, z)
+            if integral > 0:
+                np.divide(pdf, integral, out=pdf)
+            else:
+                raise ValueError(
+                    "Cannot normalize windowed n(z): integral is zero or negative."
+                )
         return pdf
 
     @property
