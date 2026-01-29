@@ -14,7 +14,7 @@ to include in the Fisher analysis.
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List
+from typing import List, Mapping
 
 import numpy as np
 import numpy.typing as npt
@@ -22,7 +22,11 @@ import numpy.typing as npt
 from corrtracers.bias import get_bias
 from corrtracers.config import AppSettings
 from corrtracers.cosmology import CAMBCosmology
-from corrtracers.derivatives import compute_cl_derivatives, compute_cl_matrix
+from corrtracers.derivatives import (
+    CLEvaluator,
+    compute_cl_derivatives,
+    compute_cl_matrix,
+)
 from corrtracers.fisher import FisherResult
 from corrtracers.kernel import DensityKernel, DensityPNGKernel, PeculiarVelocityKernel
 from corrtracers.observables import (
@@ -229,99 +233,74 @@ def create_observables(
     return observables, cosmology, min_f_sky
 
 
-def make_cl_evaluator(
-    base_cosmology_params: CosmologyParams,
-    integration_params: IntegrationParams,
-    survey_names: List[str],
-    input_dir: Path,
-    alpha: float,
-    galaxy_bias: BiasParams,
-    bbh_bias: BiasParams,
-    bbh_sky_area_uncertainty: float | None,
-    cmb_survey: str,
-    tracers: List[str],
-    ells: npt.NDArray,
-    k: npt.NDArray,
-    f_NL: float = 0.0,
-) -> Callable[[str, float], npt.NDArray]:
-    """
-    Create a C_ell evaluator function for parameter variations.
+class CLMatrixEvaluator:
+    """C_ell evaluator for parameter variations."""
 
-    This function returns a callable that computes the C_ell matrix
-    for a given parameter value, rebuilding cosmology and observables
-    as needed.
+    def __init__(
+        self,
+        base_cosmology_params: CosmologyParams,
+        integration_params: IntegrationParams,
+        survey_names: List[str],
+        input_dir: Path,
+        alpha: float,
+        galaxy_bias: BiasParams,
+        bbh_bias: BiasParams,
+        bbh_sky_area_uncertainty: float | None,
+        cmb_survey: str,
+        tracers: List[str],
+        ells: npt.NDArray,
+        k: npt.NDArray,
+        f_NL: float = 0.0,
+    ) -> None:
+        self.base_cosmology_params = base_cosmology_params
+        self.integration_params = integration_params
+        self.survey_names = survey_names
+        self.input_dir = input_dir
+        self.alpha = alpha
+        self.galaxy_bias = galaxy_bias
+        self.bbh_bias = bbh_bias
+        self.bbh_sky_area_uncertainty = bbh_sky_area_uncertainty
+        self.cmb_survey = cmb_survey
+        self.tracers = tracers
+        self.ells = ells
+        self.k = k
+        self.f_NL = f_NL
 
-    Parameters
-    ----------
-    base_cosmology_params : CosmologyParams
-        Fiducial cosmology parameters
-    integration_params : IntegrationParams
-        Integration parameters
-    survey_names : List[str]
-        Survey names
-    input_dir : Path
-        Input directory
-    alpha : float
-        Velocity uncertainty
-    galaxy_bias : BiasParams
-        Galaxy bias
-    bbh_sky_area_uncertainty : float | None
-        BBH sky area uncertainty
-    cmb_survey : str
-        CMB survey name
-    tracers : List[str]
-        Tracers to include
-    ells : npt.NDArray
-        Multipole array
-    k : npt.NDArray
-        Wavenumber array
-    f_NL : float
-        Fiducial f_NL value
+    def __call__(self, params: Mapping[str, float]) -> npt.NDArray:
+        allowed = set(CosmologyParams.param_names()) | {"f_NL"}
+        unknown = set(params) - allowed
+        if unknown:
+            raise ValueError(f"Unknown parameter(s) for evaluation: {sorted(unknown)}")
 
-    Returns
-    -------
-    Callable[[str, float], npt.NDArray]
-        Function that takes (param_name, param_value) and returns C_ell matrix
-    """
+        new_cosmo_params = self.base_cosmology_params
+        for name in CosmologyParams.param_names():
+            if name in params:
+                fiducial = getattr(self.base_cosmology_params, name).value
+                delta = params[name] - fiducial
+                new_cosmo_params = new_cosmo_params.with_perturbed_parameter(
+                    name, delta=delta, relative=False
+                )
 
-    def evaluate(param_name: str, param_value: float) -> npt.NDArray:
-        # Determine which parameter to vary
-        if param_name in CosmologyParams.param_names():
-            # Compute delta from fiducial
-            fiducial = getattr(base_cosmology_params, param_name).value
-            delta = param_value - fiducial
-            new_cosmo_params = base_cosmology_params.with_perturbed_parameter(
-                param_name, delta=delta, relative=False
-            )
-            current_f_NL = f_NL
-        elif param_name == "f_NL":
-            new_cosmo_params = base_cosmology_params
-            current_f_NL = param_value
-        else:
-            raise ValueError(f"Unknown parameter for evaluation: {param_name}")
+        current_f_NL = params.get("f_NL", self.f_NL)
 
-        # Rebuild observables with new cosmology
         observables, _, _ = create_observables(
             cosmology_params=new_cosmo_params,
-            integration_params=integration_params,
-            survey_names=survey_names,
-            input_dir=input_dir,
-            alpha=alpha,
-            galaxy_bias=galaxy_bias,
-            bbh_bias=bbh_bias,
-            bbh_sky_area_uncertainty=bbh_sky_area_uncertainty,
-            cmb_survey=cmb_survey,
-            tracers=tracers,
+            integration_params=self.integration_params,
+            survey_names=self.survey_names,
+            input_dir=self.input_dir,
+            alpha=self.alpha,
+            galaxy_bias=self.galaxy_bias,
+            bbh_bias=self.bbh_bias,
+            bbh_sky_area_uncertainty=self.bbh_sky_area_uncertainty,
+            cmb_survey=self.cmb_survey,
+            tracers=self.tracers,
             f_NL=current_f_NL,
         )
 
-        # Compute kernels and C_ell matrix
         for obs in observables:
-            obs.compute_kernel(ells, k)
+            obs.compute_kernel(self.ells, self.k)
 
-        return compute_cl_matrix(observables, ells, k, include_noise=True)
-
-    return evaluate
+        return compute_cl_matrix(observables, self.ells, self.k, include_noise=True)
 
 
 def compute_fisher(
@@ -431,7 +410,7 @@ def compute_fisher(
     active_params = [parameter_list.get_parameter(name) for name in active_param_names]
 
     # Create evaluator function
-    cl_evaluator = make_cl_evaluator(
+    cl_evaluator: CLEvaluator = CLMatrixEvaluator(
         base_cosmology_params=cosmology_params,
         integration_params=integration_params,
         survey_names=survey_names,

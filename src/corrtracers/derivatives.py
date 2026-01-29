@@ -1,7 +1,7 @@
 """Numerical derivatives of angular power spectra for Fisher matrix calculation."""
 
 import logging
-from typing import Callable, List, Tuple
+from typing import List, Mapping, Protocol, Tuple
 
 import numpy as np
 import numpy.typing as npt
@@ -11,6 +11,10 @@ from corrtracers.observables import Observable
 from corrtracers.params import Parameter
 
 logger = logging.getLogger(__name__)
+
+
+class CLEvaluator(Protocol):
+    def __call__(self, params: Mapping[str, float]) -> npt.NDArray: ...
 
 
 def compute_cl_matrix(
@@ -80,7 +84,7 @@ def _compute_step(parameter: Parameter, delta: float, relative: bool) -> float:
 
 def compute_cl_derivatives(
     parameters: List[Parameter],
-    cl_evaluator: Callable[[str, float], npt.NDArray],
+    cl_evaluator: CLEvaluator,
     delta: float = 1e-3,
     relative: bool = True,
 ) -> Tuple[List[str], npt.NDArray]:
@@ -97,9 +101,9 @@ def compute_cl_derivatives(
     ----------
     parameters : List[Parameter]
         List of parameters to differentiate
-    cl_evaluator : Callable[[str, float], npt.NDArray]
-        Function that evaluates C_ell matrix for a given parameter value.
-        Signature: evaluator(param_name, param_value) -> cl_matrix
+    cl_evaluator : CLEvaluator
+        Function that evaluates C_ell matrix for a given set of parameters.
+        Signature: evaluator(params: Mapping[str, float]) -> cl_matrix
         Should return shape (n_ell, n_obs, n_obs).
     delta : float
         Step size for finite differences
@@ -117,14 +121,19 @@ def compute_cl_derivatives(
 
     names = [p.name for p in parameters]
     derivatives_list = []
+    base_params = {p.name: p.value for p in parameters}
 
     for param in parameters:
         step = _compute_step(param, delta, relative)
         fiducial = param.value
 
         # Central difference: (C(θ+δ) - C(θ-δ)) / 2δ
-        cl_plus = cl_evaluator(param.name, fiducial + step)
-        cl_minus = cl_evaluator(param.name, fiducial - step)
+        params_plus = dict(base_params)
+        params_plus[param.name] = fiducial + step
+        params_minus = dict(base_params)
+        params_minus[param.name] = fiducial - step
+        cl_plus = cl_evaluator(params_plus)
+        cl_minus = cl_evaluator(params_minus)
         dcl = (cl_plus - cl_minus) / (2 * step)
 
         derivatives_list.append(dcl)
