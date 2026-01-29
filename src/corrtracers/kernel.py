@@ -662,8 +662,8 @@ class DensityPNGKernel(DensityKernel):
     p : float, default=1.0
         Universal relation parameter for PNG bias
     bphi : float or array_like, optional
-        PNG bias coefficient b_φ(z). If provided, bypasses the universal
-        relation b_φ = 2(b-p)δc. Can be a scalar or array matching z shape.
+        PNG bias coefficient b_phi(z). If provided, bypasses the universal
+        relation b_phi = 2(b-p)delta_c. Can be a scalar or array matching z shape.
     """
 
     transfer_function_type = TransferFunction.WEYL_POTENTIAL
@@ -725,8 +725,8 @@ class DensityPNGKernel(DensityKernel):
         p : float, default=1.0
             Universal relation parameter for PNG bias
         bphi : float or array_like, optional
-            PNG bias coefficient b_φ(z). If provided, bypasses the
-            universal relation b_φ = 2(b-p)δc.
+            PNG bias coefficient b_phi(z). If provided, bypasses the
+            universal relation b_phi = 2(b-p)delta_c.
 
         Returns
         -------
@@ -763,8 +763,8 @@ class DensityPNGKernel(DensityKernel):
         p : float, default=1.0
             Universal relation parameter for PNG bias
         bphi : float or array_like, optional
-            PNG bias coefficient b_φ(z). If provided, bypasses the
-            universal relation b_φ = 2(b-p)δc.
+            PNG bias coefficient b_phi(z). If provided, bypasses the
+            universal relation b_phi = 2(b-p)delta_c.
 
         Returns
         -------
@@ -781,7 +781,7 @@ class DensityPNGKernel(DensityKernel):
         ...     density, f_NL=10.0, p=1.0
         ... )
         >>>
-        >>> # Or with explicit b_φ
+        >>> # Or with explicit b_phi
         >>> png_custom = DensityPNGKernel.from_density_kernel(
         ...     density, f_NL=10.0, bphi=2.5
         ... )
@@ -803,9 +803,9 @@ class DensityPNGKernel(DensityKernel):
         If bphi is provided, uses that directly. Otherwise, assumes the
         universal relation for the local PNG bias coefficient:
 
-            b_φ = 2(b - p)δc
+            b_phi = 2(b - p) * delta_c
 
-        where δc ≈ 1.686 is the spherical collapse threshold.
+        where delta_c approx. 1.686 is the spherical collapse threshold.
 
         .. math::
 
