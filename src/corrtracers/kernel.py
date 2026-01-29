@@ -661,6 +661,9 @@ class DensityPNGKernel(DensityKernel):
         Local-type primordial non-Gaussianity parameter
     p : float, default=1.0
         Universal relation parameter for PNG bias
+    bphi : float or array_like, optional
+        PNG bias coefficient b_phi(z). If provided, bypasses the universal
+        relation b_phi = 2(b-p)delta_c. Can be a scalar or array matching z shape.
     """
 
     transfer_function_type = TransferFunction.WEYL_POTENTIAL
@@ -673,10 +676,25 @@ class DensityPNGKernel(DensityKernel):
         bias: npt.ArrayLike = 1.0,
         f_NL: float = 0.0,
         p: float = 1.0,
+        bphi: float | npt.ArrayLike | None = None,
     ):
         super().__init__(cosmology, z, nz, bias)
         self.f_NL = f_NL
         self.p = p
+
+        # Store bphi and validate shape if array
+        if bphi is not None:
+            self.bphi = np.asarray(bphi)
+            if self.bphi.ndim == 0:
+                # Scalar case: broadcast to match z array
+                self.bphi = self.bphi * np.ones_like(self.z)
+            if self.bphi.shape != self.z.shape:
+                raise ValueError(
+                    f"bphi array shape {self.bphi.shape} does not match "
+                    f"redshift shape {self.z.shape}"
+                )
+        else:
+            self.bphi = None
 
     @classmethod
     def from_survey(
@@ -687,6 +705,7 @@ class DensityPNGKernel(DensityKernel):
         z: npt.ArrayLike | None = None,
         f_NL: float = 0.0,
         p: float = 1.0,
+        bphi: float | npt.ArrayLike | None = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from a Survey instance.
@@ -705,6 +724,9 @@ class DensityPNGKernel(DensityKernel):
             Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
+        bphi : float or array_like, optional
+            PNG bias coefficient b_phi(z). If provided, bypasses the
+            universal relation b_phi = 2(b-p)delta_c.
 
         Returns
         -------
@@ -714,23 +736,86 @@ class DensityPNGKernel(DensityKernel):
         if z is not None:
             z_new = np.asarray(z)
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
-            return cls(cosmology, z_new, nz_new, bias, f_NL, p)
-        return cls(cosmology, survey.z, survey.normalized_nz, bias, f_NL, p)
+            return cls(cosmology, z_new, nz_new, bias, f_NL, p, bphi)
+        return cls(cosmology, survey.z, survey.normalized_nz, bias, f_NL, p, bphi)
+
+    @classmethod
+    def from_density_kernel(
+        cls,
+        density_kernel: DensityKernel,
+        f_NL: float = 0.0,
+        p: float = 1.0,
+        bphi: float | npt.ArrayLike | None = None,
+    ) -> "DensityPNGKernel":
+        """
+        Create DensityPNGKernel from an existing DensityKernel.
+
+        This factory method is useful when you already have a DensityKernel
+        instance and want to add PNG corrections with the same cosmology,
+        redshift grid, number density, and bias.
+
+        Parameters
+        ----------
+        density_kernel : DensityKernel
+            Existing density kernel to copy parameters from
+        f_NL : float, default=0.0
+            Local-type primordial non-Gaussianity parameter
+        p : float, default=1.0
+            Universal relation parameter for PNG bias
+        bphi : float or array_like, optional
+            PNG bias coefficient b_phi(z). If provided, bypasses the
+            universal relation b_phi = 2(b-p)delta_c.
+
+        Returns
+        -------
+        DensityPNGKernel
+            PNG kernel with parameters copied from density_kernel
+
+        Examples
+        --------
+        >>> # Create standard density kernel
+        >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+        >>>
+        >>> # Create companion PNG kernel with same setup
+        >>> png = DensityPNGKernel.from_density_kernel(
+        ...     density, f_NL=10.0, p=1.0
+        ... )
+        >>>
+        >>> # Or with explicit b_phi
+        >>> png_custom = DensityPNGKernel.from_density_kernel(
+        ...     density, f_NL=10.0, bphi=2.5
+        ... )
+        """
+        return cls(
+            cosmology=density_kernel.cosmology,
+            z=density_kernel.z,
+            nz=density_kernel.nz,
+            bias=density_kernel.bias,
+            f_NL=f_NL,
+            p=p,
+            bphi=bphi,
+        )
 
     def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
         """
         Compute density window function with PNG correction.
-        Assumes the universal relation for the local PNG bias coefficient.
+
+        If bphi is provided, uses that directly. Otherwise, assumes the
+        universal relation for the local PNG bias coefficient:
+
+            b_phi = 2(b - p) * delta_c
+
+        where delta_c approx. 1.686 is the spherical collapse threshold.
 
         .. math::
 
-            W^{\\mathrm{density}}(\\chi) = \\left[b(z) + \\Delta b_{\\mathrm{PNG}}(k, z)\\right] \\times \\frac{dn}{d\\chi}
+            W^{\\mathrm{PNG}}(\\chi) = b_\\phi f_{\\mathrm{NL}} \\frac{dn}{d\\chi}
 
-        where the PNG bias correction is:
+        The full PNG bias correction in Fourier space is:
 
         .. math::
 
-            \\Delta b_{\\mathrm{PNG}}(k, z) = 3 f_{\\mathrm{NL}} (b(z) - p) \\delta_c \\frac{\\Omega_m H_0^2}{k^2 T(k) D(z)}
+            \\Delta b_{\\mathrm{PNG}}(k, z) = 3 b_\\phi f_{\\mathrm{NL}} \\frac{\\Omega_m H_0^2}{k^2 T(k) D(z)}
 
         Parameters
         ----------
@@ -742,16 +827,29 @@ class DensityPNGKernel(DensityKernel):
         npt.NDArray
             Window function values, same shape as input chi (or self.chi)
         """
+        # Early exit if no PNG signal
+        if self.f_NL == 0.0:
+            return np.zeros_like(chi if chi is not None else self.chi)
+
         if chi is None:
             # Use survey's native grid
             chi = self.chi
             bias = self.bias
+            bphi = self.bphi
         else:
             bias = safe_interpolate(self.chi, self.bias, chi, fill_value=1.0)
+            if self.bphi is not None:
+                bphi = safe_interpolate(self.chi, self.bphi, chi, fill_value=0.0)
+            else:
+                bphi = None
 
         dn_dchi = self._normalized_dn_dchi(chi)
-        b_phi = 2 * (bias - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
-        return b_phi * self.f_NL * dn_dchi
+
+        # Conditional b_phi calculation: use provided value or universal relation
+        if bphi is None:
+            bphi = 2 * (bias - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
+
+        return bphi * self.f_NL * dn_dchi
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
