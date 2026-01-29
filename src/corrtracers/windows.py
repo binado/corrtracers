@@ -142,7 +142,7 @@ class TopHatWindow(WindowFunction):
 @dataclass
 class GaussianWindow(WindowFunction):
     """
-    Gaussian window function.
+    Gaussian window function with normalized PDF.
 
     Applies Gaussian weighting centered at z_center with standard deviation sigma.
     Useful for smooth tomographic bins that reduce edge effects.
@@ -156,14 +156,15 @@ class GaussianWindow(WindowFunction):
 
     Notes
     -----
-    The window is not normalized; normalization happens when applied
-    to n(z) in the kernel's apply_window() method.
+    The window returns a normalized Gaussian probability density function (PDF).
+    This is relevant when applying Gaussian windows manually to custom number
+    densities.
 
     Examples
     --------
     >>> window = GaussianWindow(z_center=0.1, sigma=0.02)
     >>> z = np.linspace(0, 0.2, 100)
-    >>> w = window(z)  # Gaussian peaked at z=0.1
+    >>> w = window(z)  # Normalized Gaussian PDF peaked at z=0.1
     """
 
     sigma: float
@@ -174,7 +175,7 @@ class GaussianWindow(WindowFunction):
 
     def __call__(self, z: npt.NDArray) -> npt.NDArray:
         """
-        Evaluate Gaussian window.
+        Evaluate normalized Gaussian window (PDF).
 
         Parameters
         ----------
@@ -184,10 +185,11 @@ class GaussianWindow(WindowFunction):
         Returns
         -------
         npt.NDArray
-            Gaussian weights exp(-0.5 * ((z - z_center) / sigma)^2).
+            Normalized Gaussian PDF: (1 / (sigma * sqrt(2*pi))) * exp(-0.5 * ((z - z_center) / sigma)^2).
         """
         z = np.asarray(z)
-        return np.exp(-0.5 * ((z - self.z_center) / self.sigma) ** 2)
+        normalization = 1.0 / (self.sigma * np.sqrt(2.0 * np.pi))
+        return normalization * np.exp(-0.5 * ((z - self.z_center) / self.sigma) ** 2)
 
     @property
     def name(self) -> str:
