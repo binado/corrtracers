@@ -827,6 +827,10 @@ class DensityPNGKernel(DensityKernel):
         npt.NDArray
             Window function values, same shape as input chi (or self.chi)
         """
+        # Early exit if no PNG signal
+        if self.f_NL == 0.0:
+            return np.zeros_like(chi if chi is not None else self.chi)
+
         if chi is None:
             # Use survey's native grid
             chi = self.chi
