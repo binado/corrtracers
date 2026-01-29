@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import warnings
 
 import numpy as np
 import numpy.typing as npt
@@ -100,24 +101,37 @@ class WindowFunction(ABC):
         pdf = nz * self(z)
         if normalize:
             integral = np.trapezoid(pdf, z)
-            if not np.isfinite(integral):
+            # Handle both scalar and array integrals
+            integral_scalar = np.asarray(integral)
+            
+            if not np.all(np.isfinite(integral_scalar)):
                 raise ValueError(
                     "Cannot normalize windowed n(z): integral is non-finite (NaN or inf)."
                 )
-            if integral < 0:
+            if np.any(integral_scalar < 0):
                 raise ValueError(
                     "Cannot normalize windowed n(z): integral is negative."
                 )
-            if integral == 0:
-                import warnings
-
+            
+            # Check for zero integrals
+            near_zero = np.abs(integral_scalar) < np.finfo(float).eps * 10
+            if np.any(near_zero):
                 warnings.warn(
                     "Cannot normalize windowed n(z): integral is zero. Returning unnormalized result.",
                     UserWarning,
                     stacklevel=2,
                 )
             else:
-                np.divide(pdf, integral, out=pdf)
+                # Normalize using the integral (broadcasting if needed)
+                # For multidimensional arrays, we need to reshape integral for broadcasting
+                if integral_scalar.ndim > 0:
+                    # Add dimensions to match pdf shape for broadcasting
+                    integral_broadcast = integral_scalar.reshape(
+                        integral_scalar.shape + (1,) * (pdf.ndim - integral_scalar.ndim)
+                    )
+                    np.divide(pdf, integral_broadcast, out=pdf)
+                else:
+                    np.divide(pdf, integral, out=pdf)
         return pdf
 
     @property

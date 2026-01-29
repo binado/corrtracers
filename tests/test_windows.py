@@ -85,9 +85,10 @@ class TestConvolveMethod:
 
         with pytest.warns(UserWarning, match="integral is zero"):
             result = window.convolve(nz, z, normalize=True)
-            # Should return unnormalized result
-            expected = nz * window(z)
-            np.testing.assert_array_almost_equal(result, expected)
+
+        # Should return unnormalized result
+        expected = nz * window(z)
+        np.testing.assert_array_almost_equal(result, expected)
 
     def test_error_on_negative_integral(self):
         """Test error is raised when integral is negative."""
@@ -135,16 +136,17 @@ class TestConvolveMethod:
         """Test convolve with multidimensional nz that broadcasts with z."""
         window = TopHatWindow(z_center=0.1, z_width=0.05)
         z = np.linspace(0, 0.2, 100)
-        # Create 2D nz that broadcasts with 1D z
-        nz = np.ones_like(z).reshape(1, -1)
+        # Create 2D nz (3 rows) that broadcasts with 1D z
+        nz = np.ones((3, len(z)))
 
         result = window.convolve(nz, z, normalize=True)
 
         # Result should have same shape as nz
         assert result.shape == nz.shape
-        # Result should integrate to 1
-        integral = np.trapezoid(result[0], z)
-        assert integral == pytest.approx(1.0, rel=1e-3)
+        # All rows should integrate to 1
+        for i in range(result.shape[0]):
+            integral = np.trapezoid(result[i], z)
+            assert integral == pytest.approx(1.0, rel=1e-3)
 
     def test_convolve_does_not_modify_input(self):
         """Test that convolve does not modify the input nz array."""
