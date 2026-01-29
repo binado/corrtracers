@@ -20,7 +20,7 @@ import numpy as np
 import numpy.typing as npt
 
 from corrtracers.bias import get_bias
-from corrtracers.config import AppSettings
+from corrtracers.config import AppSettings, IntegrationMethod, LimberZMaxStrategy
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.derivatives import compute_cl_derivatives, compute_cl_matrix
 from corrtracers.fisher import FisherResult
@@ -60,6 +60,8 @@ class FisherParams:
     include_bias: bool = False
     delta: float = 1e-3
     relative: bool = True
+    integration_method: IntegrationMethod = "fftlog"
+    zmax_bound_strategy: LimberZMaxStrategy = "min"
 
 
 def _validate_cosmology_params(param_names: List[str]) -> None:
@@ -243,6 +245,8 @@ def make_cl_evaluator(
     ells: npt.NDArray,
     k: npt.NDArray,
     f_NL: float = 0.0,
+    integration_method: IntegrationMethod = "fftlog",
+    zmax_bound_strategy: LimberZMaxStrategy = "min",
 ) -> Callable[[str, float], npt.NDArray]:
     """
     Create a C_ell evaluator function for parameter variations.
@@ -277,6 +281,10 @@ def make_cl_evaluator(
         Wavenumber array
     f_NL : float
         Fiducial f_NL value
+    integration_method : {"fftlog", "limber"}
+        Integration method for C_ell evaluation
+    zmax_bound_strategy : {"min", "max"}
+        Strategy for Limber z_max bound. "min" uses overlap, "max" uses union.
 
     Returns
     -------
@@ -319,7 +327,14 @@ def make_cl_evaluator(
         for obs in observables:
             obs.compute_kernel(ells, k)
 
-        return compute_cl_matrix(observables, ells, k, include_noise=True)
+        return compute_cl_matrix(
+            observables,
+            ells,
+            k,
+            include_noise=True,
+            integration_method=integration_method,
+            zmax_bound_strategy=zmax_bound_strategy,
+        )
 
     return evaluate
 
@@ -406,7 +421,14 @@ def compute_fisher(
     logger.info("Computing fiducial C_ell matrix")
     for obs in observables:
         obs.compute_kernel(ells, k)
-    cl_matrix = compute_cl_matrix(observables, ells, k, include_noise=True)
+    cl_matrix = compute_cl_matrix(
+        observables,
+        ells,
+        k,
+        include_noise=True,
+        integration_method=fisher_params.integration_method,
+        zmax_bound_strategy=fisher_params.zmax_bound_strategy,
+    )
 
     # Build parameter list using functional approach
     active_param_names = list(fisher_params.cosmology_params)
@@ -445,6 +467,8 @@ def compute_fisher(
         ells=ells,
         k=k,
         f_NL=f_NL,
+        integration_method=fisher_params.integration_method,
+        zmax_bound_strategy=fisher_params.zmax_bound_strategy,
     )
 
     # Compute derivatives
@@ -520,6 +544,8 @@ def main():
         include_bias=fisher_cfg.include_bias,
         delta=fisher_cfg.delta,
         relative=fisher_cfg.relative,
+        integration_method=fisher_cfg.integration_method,
+        zmax_bound_strategy=fisher_cfg.zmax_bound_strategy,
     )
 
     result = compute_fisher(

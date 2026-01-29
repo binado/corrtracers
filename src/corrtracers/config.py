@@ -19,6 +19,7 @@ SpacingType = Literal["linear", "geometric"]
 PowerSpectrumType = Literal["linear", "nonlinear"]
 BiasType = Literal["constant", "power_law"]
 IntegrationMethod = Literal["fftlog", "limber"]
+LimberZMaxStrategy = Literal["min", "max"]
 
 
 # --- Nested configuration models ---
@@ -220,6 +221,8 @@ class FisherSettings(BaseModel):
     delta: Annotated[float, Field(gt=0)] = 1e-3
     relative: bool = True
     tracers: list[str] = Field(default_factory=lambda: ["u", "g", "k"])
+    integration_method: IntegrationMethod = "fftlog"
+    zmax_bound_strategy: LimberZMaxStrategy = "min"
 
 
 class PlotColorsSettings(BaseModel):

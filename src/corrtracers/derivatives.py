@@ -1,16 +1,76 @@
 """Numerical derivatives of angular power spectra for Fisher matrix calculation."""
 
 import logging
-from typing import Callable, List, Tuple
+from typing import Callable, List, Literal, Tuple
 
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.correlations import compute_angular_cl
+from corrtracers.correlations import compute_angular_cl, compute_angular_cl_limber
 from corrtracers.observables import Observable
 from corrtracers.params import Parameter
+from corrtracers.utils import create_array
 
 logger = logging.getLogger(__name__)
+
+
+def _get_observable_z_bounds(observable: Observable) -> tuple[float, float]:
+    """Return (zmin, zmax) bounds inferred from observable kernels."""
+    if not observable.kernels:
+        raise ValueError(
+            f"Observable {observable.__class__.__name__} has no kernels. "
+            "Limber integration requires kernels with defined redshift grids."
+        )
+
+    zmins = []
+    zmaxs = []
+    for kernel in observable.kernels:
+        z = np.asarray(kernel.z)
+        if z.size == 0:
+            continue
+        zmins.append(np.nanmin(z))
+        zmaxs.append(np.nanmax(z))
+
+    if not zmins or not zmaxs:
+        raise ValueError(
+            f"Observable {observable.__class__.__name__} has empty kernel z grids."
+        )
+
+    return float(np.min(zmins)), float(np.max(zmaxs))
+
+
+def _get_limber_z_array(
+    obs_i: Observable,
+    obs_j: Observable,
+    npoints: int,
+    zmax_bound_strategy: Literal["min", "max"],
+) -> npt.NDArray:
+    """Build a redshift array for Limber integration based on observable support."""
+    zmin_i, zmax_i = _get_observable_z_bounds(obs_i)
+    zmin_j, zmax_j = _get_observable_z_bounds(obs_j)
+
+    if zmax_bound_strategy == "min":
+        zmin_pair = max(zmin_i, zmin_j)
+        zmax_pair = min(zmax_i, zmax_j)
+    elif zmax_bound_strategy == "max":
+        zmin_pair = min(zmin_i, zmin_j)
+        zmax_pair = max(zmax_i, zmax_j)
+    else:
+        raise ValueError(
+            f"zmax_bound_strategy must be 'min' or 'max', got '{zmax_bound_strategy}'."
+        )
+
+    if not np.isfinite([zmin_pair, zmax_pair]).all() or zmax_pair <= zmin_pair:
+        raise ValueError(
+            f"Invalid Limber z bounds: zmin={zmin_pair}, zmax={zmax_pair}."
+        )
+
+    # TODO: refine z-grid heuristic for limber integration.
+    spacing = "geometric" if zmax_pair > 100.0 else "linear"
+    if spacing == "geometric" and zmin_pair <= 0.0:
+        zmin_pair = 1e-6
+
+    return create_array(zmin_pair, zmax_pair, npoints, spacing=spacing)
 
 
 def compute_cl_matrix(
@@ -18,6 +78,8 @@ def compute_cl_matrix(
     ells: npt.NDArray,
     k: npt.NDArray,
     include_noise: bool = True,
+    integration_method: Literal["fftlog", "limber"] = "fftlog",
+    zmax_bound_strategy: Literal["min", "max"] = "min",
 ) -> npt.NDArray:
     """
     Compute the C_ell matrix at each multipole.
@@ -32,6 +94,10 @@ def compute_cl_matrix(
         Wavenumber array for FFTLog integration
     include_noise : bool
         If True, add noise to diagonal (auto-spectra)
+    integration_method : {"fftlog", "limber"}
+        Integration method to compute C_ell
+    zmax_bound_strategy : {"min", "max"}
+        Strategy for Limber z_max bound. "min" uses overlap, "max" uses union.
 
     Returns
     -------
@@ -48,7 +114,23 @@ def compute_cl_matrix(
             obs_j = observables[j]
 
             # Compute C_ell
-            cl = compute_angular_cl(obs_i, obs_j, ells, k)
+            if integration_method == "limber":
+                z_arr = _get_limber_z_array(
+                    obs_i,
+                    obs_j,
+                    npoints=len(k),
+                    zmax_bound_strategy=zmax_bound_strategy,
+                )
+                cl = compute_angular_cl_limber(
+                    obs_i, obs_j, obs_i.cosmology, ells, z_arr
+                )
+            elif integration_method == "fftlog":
+                cl = compute_angular_cl(obs_i, obs_j, ells, k)
+            else:
+                raise ValueError(
+                    "integration_method must be 'fftlog' or 'limber', "
+                    f"got '{integration_method}'."
+                )
             cl_matrix[:, i, j] = cl
 
             # Add noise for auto-spectra
