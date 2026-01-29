@@ -65,6 +65,31 @@ class WindowFunction(ABC):
         """
         pass
 
+    def convolve(
+        self, n_z: npt.NDArray, z: npt.NDArray, normalize: bool = True
+    ) -> npt.NDArray:
+        """
+        Convolve window function with number density n(z).
+
+        Parameters
+        ----------
+        n_z : npt.NDArray
+            Number density array corresponding to redshifts z.
+        z : npt.NDArray
+            Redshift array.
+        normalize : bool, optional
+
+        Returns
+        -------
+        npt.NDArray
+            Convolved number density: n(z) * window(z).
+        """
+        pdf = n_z * self(z)
+        if normalize:
+            integral = np.trapzezoid(pdf, z)
+            np.divide(pdf, integral, out=pdf, where=integral > 0)
+        return pdf
+
     @property
     def name(self) -> str:
         """Return descriptive name for the window."""
@@ -106,6 +131,7 @@ class TopHatWindow(WindowFunction):
         """Validate that the bin width is positive."""
         if self.z_width <= 0.0:
             raise ValueError(f"z_width must be positive, got {self.z_width}")
+
     @property
     def z_min(self) -> float:
         """Lower edge of the bin."""

@@ -11,6 +11,7 @@ from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.windows import GaussianWindow, TopHatWindow, WindowFunction
 
 
+# TODO: add tests on convolution behavior
 class TestTopHatWindow:
     """Tests for TopHatWindow class."""
 
@@ -51,6 +52,7 @@ class TestTopHatWindow:
         assert "0.125" in window.name
 
 
+# TODO: add tests on convolution behavior
 class TestGaussianWindow:
     """Tests for GaussianWindow class."""
 
