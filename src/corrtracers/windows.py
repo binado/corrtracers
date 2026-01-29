@@ -78,6 +78,8 @@ class WindowFunction(ABC):
         z : npt.NDArray
             Redshift array.
         normalize : bool, optional
+            If True, normalize the convolved distribution so that its integral
+            over z is 1. Default is True.
 
         Returns
         -------
