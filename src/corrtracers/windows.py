@@ -89,12 +89,11 @@ class WindowFunction(ABC):
         pdf = nz * self(z)
         if normalize:
             integral = np.trapezoid(pdf, z)
-            if integral > 0:
-                np.divide(pdf, integral, out=pdf)
-            else:
+            if not np.isfinite(integral) or integral <= 0:
                 raise ValueError(
-                    "Cannot normalize windowed n(z): integral is zero or negative."
+                    "Cannot normalize windowed n(z): integral is non-finite, zero, or negative."
                 )
+            np.divide(pdf, integral, out=pdf)
         return pdf
 
     @property
