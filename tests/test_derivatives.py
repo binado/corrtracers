@@ -1,3 +1,5 @@
+from typing import Mapping
+
 import numpy as np
 
 from corrtracers.derivatives import compute_cl_derivatives
@@ -10,7 +12,7 @@ def test_compute_cl_derivatives_with_mapping_evaluator() -> None:
         Parameter(name="p2", value=2.0, latex_label="p2"),
     ]
 
-    def evaluator(values: dict[str, float]) -> np.ndarray:
+    def evaluator(values: Mapping[str, float]) -> np.ndarray:
         return np.array([[[values["p1"] + 2.0 * values["p2"]]]])
 
     names, derivatives = compute_cl_derivatives(
