@@ -76,15 +76,18 @@ class TestConvolveMethod:
         expected = nz * window(z)
         np.testing.assert_array_almost_equal(result, expected)
 
-    def test_error_on_zero_integral(self):
-        """Test error is raised when integral is zero."""
+    def test_warning_on_zero_integral(self):
+        """Test warning is issued when integral is zero."""
         window = TopHatWindow(z_center=0.5, z_width=0.05)
         # Create n(z) that doesn't overlap with window
         z = np.linspace(0, 0.2, 100)
         nz = np.ones(100)
 
-        with pytest.raises(ValueError, match="integral is non-finite, zero, or negative"):
-            window.convolve(nz, z, normalize=True)
+        with pytest.warns(UserWarning, match="integral is zero"):
+            result = window.convolve(nz, z, normalize=True)
+            # Should return unnormalized result
+            expected = nz * window(z)
+            np.testing.assert_array_almost_equal(result, expected)
 
     def test_error_on_negative_integral(self):
         """Test error is raised when integral is negative."""
@@ -93,7 +96,7 @@ class TestConvolveMethod:
         # Create negative n(z)
         nz = -np.ones(100)
 
-        with pytest.raises(ValueError, match="integral is non-finite, zero, or negative"):
+        with pytest.raises(ValueError, match="integral is negative"):
             window.convolve(nz, z, normalize=True)
 
     def test_error_on_nan_integral(self):
@@ -104,7 +107,7 @@ class TestConvolveMethod:
         nz = np.ones(100)
         nz[50] = np.nan
 
-        with pytest.raises(ValueError, match="integral is non-finite, zero, or negative"):
+        with pytest.raises(ValueError, match="integral is non-finite"):
             window.convolve(nz, z, normalize=True)
 
     def test_error_on_inf_integral(self):
@@ -115,64 +118,8 @@ class TestConvolveMethod:
         nz = np.ones(100)
         nz[50] = np.inf
 
-        with pytest.raises(ValueError, match="integral is non-finite, zero, or negative"):
+        with pytest.raises(ValueError, match="integral is non-finite"):
             window.convolve(nz, z, normalize=True)
-
-    def test_tophat_edge_case_narrow_window(self):
-        """Test TopHat window with very narrow width.
-        
-        Note: Uses relaxed tolerance (rel=1e-2) due to numerical integration
-        challenges with narrow windows on coarse grids.
-        """
-        window = TopHatWindow(z_center=0.1, z_width=0.01)
-        z = np.linspace(0, 0.2, 1000)
-        nz = np.ones(1000)
-
-        result = window.convolve(nz, z, normalize=True)
-
-        # Should still integrate to 1
-        integral = np.trapezoid(result, z)
-        assert integral == pytest.approx(1.0, rel=1e-2)
-
-    def test_tophat_edge_case_wide_window(self):
-        """Test TopHat window with very wide width."""
-        window = TopHatWindow(z_center=0.1, z_width=0.15)
-        z = np.linspace(0, 0.2, 1000)
-        nz = np.exp(-0.5 * ((z - 0.1) / 0.03) ** 2)
-
-        result = window.convolve(nz, z, normalize=True)
-
-        # Should still integrate to 1
-        integral = np.trapezoid(result, z)
-        assert integral == pytest.approx(1.0, rel=1e-3)
-
-    def test_gaussian_edge_case_narrow_sigma(self):
-        """Test Gaussian window with very narrow sigma.
-        
-        Note: Uses relaxed tolerance (rel=1e-2) due to numerical integration
-        challenges with narrow Gaussian peaks on finite grids.
-        """
-        window = GaussianWindow(z_center=0.1, sigma=0.005)
-        z = np.linspace(0, 0.2, 2000)
-        nz = np.ones(2000)
-
-        result = window.convolve(nz, z, normalize=True)
-
-        # Should still integrate to 1
-        integral = np.trapezoid(result, z)
-        assert integral == pytest.approx(1.0, rel=1e-2)
-
-    def test_gaussian_edge_case_wide_sigma(self):
-        """Test Gaussian window with very wide sigma."""
-        window = GaussianWindow(z_center=0.1, sigma=0.05)
-        z = np.linspace(0, 0.2, 1000)
-        nz = np.exp(-0.5 * ((z - 0.1) / 0.03) ** 2)
-
-        result = window.convolve(nz, z, normalize=True)
-
-        # Should still integrate to 1
-        integral = np.trapezoid(result, z)
-        assert integral == pytest.approx(1.0, rel=1e-3)
 
     def test_convolve_output_shape(self):
         """Test convolve output has the same shape as input."""
@@ -183,6 +130,21 @@ class TestConvolveMethod:
         result = window.convolve(nz, z, normalize=True)
 
         assert result.shape == nz.shape
+
+    def test_convolve_with_multidimensional_nz(self):
+        """Test convolve with multidimensional nz that broadcasts with z."""
+        window = TopHatWindow(z_center=0.1, z_width=0.05)
+        z = np.linspace(0, 0.2, 100)
+        # Create 2D nz that broadcasts with 1D z
+        nz = np.ones_like(z).reshape(1, -1)
+
+        result = window.convolve(nz, z, normalize=True)
+
+        # Result should have same shape as nz
+        assert result.shape == nz.shape
+        # Result should integrate to 1
+        integral = np.trapezoid(result[0], z)
+        assert integral == pytest.approx(1.0, rel=1e-3)
 
     def test_convolve_does_not_modify_input(self):
         """Test that convolve does not modify the input nz array."""

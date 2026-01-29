@@ -85,15 +85,39 @@ class WindowFunction(ABC):
         -------
         npt.NDArray
             Convolved number density: n(z) * window(z).
+
+        Warns
+        -----
+        UserWarning
+            If normalization is requested but integral is zero, normalization
+            is skipped and a warning is issued.
+
+        Raises
+        ------
+        ValueError
+            If integral is non-finite (NaN or inf) or negative when normalize=True.
         """
         pdf = nz * self(z)
         if normalize:
             integral = np.trapezoid(pdf, z)
-            if not np.isfinite(integral) or integral <= 0:
+            if not np.isfinite(integral):
                 raise ValueError(
-                    "Cannot normalize windowed n(z): integral is non-finite, zero, or negative."
+                    "Cannot normalize windowed n(z): integral is non-finite (NaN or inf)."
                 )
-            np.divide(pdf, integral, out=pdf)
+            if integral < 0:
+                raise ValueError(
+                    "Cannot normalize windowed n(z): integral is negative."
+                )
+            if integral == 0:
+                import warnings
+
+                warnings.warn(
+                    "Cannot normalize windowed n(z): integral is zero. Returning unnormalized result.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            else:
+                np.divide(pdf, integral, out=pdf)
         return pdf
 
     @property
