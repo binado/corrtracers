@@ -61,10 +61,12 @@ class TestGaussianWindow:
         assert window.sigma == 0.02
 
     def test_gaussian_peak_at_center(self):
-        """Test GaussianWindow peaks at z_center with value 1.0."""
+        """Test GaussianWindow peaks at z_center with normalized value."""
         window = GaussianWindow(z_center=0.1, sigma=0.02)
         result = window(np.array([0.1]))
-        assert result[0] == pytest.approx(1.0)
+        # Normalized Gaussian PDF peak value is 1 / (sigma * sqrt(2*pi))
+        expected_peak = 1.0 / (0.02 * np.sqrt(2.0 * np.pi))
+        assert result[0] == pytest.approx(expected_peak)
 
     def test_gaussian_symmetry(self):
         """Test GaussianWindow is symmetric around z_center."""
@@ -84,8 +86,21 @@ class TestGaussianWindow:
         """Test GaussianWindow value at one sigma."""
         window = GaussianWindow(z_center=0.1, sigma=0.02)
         z_one_sigma = np.array([0.1 + 0.02])
-        expected = np.exp(-0.5)
+        # At one sigma, value is peak * exp(-0.5)
+        expected_peak = 1.0 / (0.02 * np.sqrt(2.0 * np.pi))
+        expected = expected_peak * np.exp(-0.5)
         assert window(z_one_sigma)[0] == pytest.approx(expected)
+
+    def test_gaussian_normalization(self):
+        """Test GaussianWindow integrates to approximately 1 (normalized PDF)."""
+        window = GaussianWindow(z_center=0.1, sigma=0.02)
+        # Use fine grid from z_center - 5*sigma to z_center + 5*sigma
+        z = np.linspace(0.1 - 5 * 0.02, 0.1 + 5 * 0.02, 10000)
+        w = window(z)
+        # Numerical integration using trapezoidal rule
+        integral = np.trapezoid(w, z)
+        # Should integrate to 1 for normalized PDF
+        assert integral == pytest.approx(1.0, rel=1e-3)
 
     def test_gaussian_name(self):
         """Test GaussianWindow name property."""
