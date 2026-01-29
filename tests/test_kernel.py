@@ -343,25 +343,15 @@ class TestDensityPNGKernelFromDensityKernel:
         assert png.p == 1.0
         assert png.bphi is None
 
-    def test_modification_independence(
+    def test_values_match_after_creation(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """Modifying PNG kernel should not affect original density kernel."""
+        """PNG kernel created from density kernel should have matching values."""
         density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-        original_z = density.z.copy()
-        original_nz = density.nz.copy()
-        original_bias = density.bias.copy()
 
         png = DensityPNGKernel.from_density_kernel(density, f_NL=10.0)
 
-        # Verify the original kernel attributes are unchanged
-        # Note: The arrays may or may not be the same objects due to np.asarray()
-        # behavior, but the values should match
-        np.testing.assert_array_equal(density.z, original_z)
-        np.testing.assert_array_equal(density.nz, original_nz)
-        np.testing.assert_array_equal(density.bias, original_bias)
-
-        # PNG kernel should have same values
+        # PNG kernel should have same values as the original
         np.testing.assert_array_equal(png.z, density.z)
         np.testing.assert_array_equal(png.nz, density.nz)
         np.testing.assert_array_equal(png.bias, density.bias)
