@@ -9,8 +9,8 @@ import numpy as np
 import numpy.typing as npt
 from numba import njit, prange
 
-from corrtracers.cosmology.camb import N_POINTS_DEFAULT_CAMB
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology, TransferFunction
+from corrtracers.cosmology.camb import N_POINTS_DEFAULT_CAMB
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import safe_interpolate
@@ -484,7 +484,7 @@ class NumberCountsKernel(Kernel):
         >>> binned_kernel = kernel.apply_window(window)
         """
         new_kernel = copy.copy(self)
-        new_kernel.nz = self.nz * window(self.z)
+        new_kernel.nz = window.convolve(new_kernel.nz, new_kernel.z, normalize=True)
         new_kernel._kernel = None
         return new_kernel
 
