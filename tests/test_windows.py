@@ -11,7 +11,156 @@ from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.windows import GaussianWindow, TopHatWindow, WindowFunction
 
 
-# TODO: add tests on convolution behavior
+class TestConvolveMethod:
+    """Tests for WindowFunction.convolve method."""
+
+    def test_basic_convolution_tophat(self):
+        """Test basic convolution behavior with TopHat window."""
+        window = TopHatWindow(z_center=0.1, z_width=0.05)
+        z = np.linspace(0, 0.2, 100)
+        nz = np.ones(100)
+
+        result = window.convolve(nz, z, normalize=False)
+
+        # Result should be nz * window(z)
+        expected = nz * window(z)
+        np.testing.assert_array_almost_equal(result, expected)
+
+    def test_basic_convolution_gaussian(self):
+        """Test basic convolution behavior with Gaussian window."""
+        window = GaussianWindow(z_center=0.1, sigma=0.02)
+        z = np.linspace(0, 0.2, 100)
+        nz = np.ones(100)
+
+        result = window.convolve(nz, z, normalize=False)
+
+        # Result should be nz * window(z)
+        expected = nz * window(z)
+        np.testing.assert_array_almost_equal(result, expected)
+
+    def test_normalization_tophat(self):
+        """Test normalization when normalize=True with TopHat window."""
+        window = TopHatWindow(z_center=0.1, z_width=0.05)
+        z = np.linspace(0, 0.2, 1000)
+        # Use a non-trivial n(z) - Gaussian-like distribution
+        nz = np.exp(-0.5 * ((z - 0.1) / 0.03) ** 2)
+
+        result = window.convolve(nz, z, normalize=True)
+
+        # Result should integrate to 1
+        integral = np.trapezoid(result, z)
+        assert integral == pytest.approx(1.0, rel=1e-3)
+
+    def test_normalization_gaussian(self):
+        """Test normalization when normalize=True with Gaussian window."""
+        window = GaussianWindow(z_center=0.1, sigma=0.02)
+        z = np.linspace(0, 0.2, 1000)
+        # Use a non-trivial n(z) - step function
+        nz = np.where(z < 0.15, 1.0, 0.5)
+
+        result = window.convolve(nz, z, normalize=True)
+
+        # Result should integrate to 1
+        integral = np.trapezoid(result, z)
+        assert integral == pytest.approx(1.0, rel=1e-3)
+
+    def test_no_normalization_preserves_multiplication(self):
+        """Test normalize=False preserves exact nz * window(z) multiplication."""
+        window = TopHatWindow(z_center=0.1, z_width=0.05)
+        z = np.linspace(0, 0.2, 100)
+        nz = np.exp(-0.5 * ((z - 0.1) / 0.03) ** 2)
+
+        result = window.convolve(nz, z, normalize=False)
+
+        # Result should exactly equal nz * window(z)
+        expected = nz * window(z)
+        np.testing.assert_array_almost_equal(result, expected)
+
+    def test_warning_on_zero_integral(self):
+        """Test warning is issued when integral is zero."""
+        window = TopHatWindow(z_center=0.5, z_width=0.05)
+        # Create n(z) that doesn't overlap with window
+        z = np.linspace(0, 0.2, 100)
+        nz = np.ones(100)
+
+        with pytest.warns(UserWarning, match="integral is zero"):
+            result = window.convolve(nz, z, normalize=True)
+
+        # Should return unnormalized result
+        expected = nz * window(z)
+        np.testing.assert_array_almost_equal(result, expected)
+
+    def test_error_on_negative_integral(self):
+        """Test error is raised when integral is negative."""
+        window = TopHatWindow(z_center=0.1, z_width=0.05)
+        z = np.linspace(0, 0.2, 100)
+        # Create negative n(z)
+        nz = -np.ones(100)
+
+        with pytest.raises(ValueError, match="integral is negative"):
+            window.convolve(nz, z, normalize=True)
+
+    def test_error_on_nan_integral(self):
+        """Test error is raised when integral is NaN."""
+        window = GaussianWindow(z_center=0.1, sigma=0.02)
+        z = np.linspace(0, 0.2, 100)
+        # Create n(z) with NaN values
+        nz = np.ones(100)
+        nz[50] = np.nan
+
+        with pytest.raises(ValueError, match="integral is non-finite"):
+            window.convolve(nz, z, normalize=True)
+
+    def test_error_on_inf_integral(self):
+        """Test error is raised when integral is infinite."""
+        window = TopHatWindow(z_center=0.1, z_width=0.05)
+        z = np.linspace(0, 0.2, 100)
+        # Create n(z) with inf values
+        nz = np.ones(100)
+        nz[50] = np.inf
+
+        with pytest.raises(ValueError, match="integral is non-finite"):
+            window.convolve(nz, z, normalize=True)
+
+    def test_convolve_output_shape(self):
+        """Test convolve output has the same shape as input."""
+        window = TopHatWindow(z_center=0.1, z_width=0.05)
+        z = np.linspace(0, 0.2, 100)
+        nz = np.ones(100)
+
+        result = window.convolve(nz, z, normalize=True)
+
+        assert result.shape == nz.shape
+
+    def test_convolve_with_multidimensional_nz(self):
+        """Test convolve with multidimensional nz that broadcasts with z."""
+        window = TopHatWindow(z_center=0.1, z_width=0.05)
+        z = np.linspace(0, 0.2, 100)
+        # Create 2D nz (3 rows) that broadcasts with 1D z
+        nz = np.ones((3, len(z)))
+
+        result = window.convolve(nz, z, normalize=True)
+
+        # Result should have same shape as nz
+        assert result.shape == nz.shape
+        # All rows should integrate to 1
+        for i in range(result.shape[0]):
+            integral = np.trapezoid(result[i], z)
+            assert integral == pytest.approx(1.0, rel=1e-3)
+
+    def test_convolve_does_not_modify_input(self):
+        """Test that convolve does not modify the input nz array."""
+        window = TopHatWindow(z_center=0.1, z_width=0.05)
+        z = np.linspace(0, 0.2, 100)
+        nz_original = np.ones(100)
+        nz = nz_original.copy()
+
+        _ = window.convolve(nz, z, normalize=True)
+
+        # Input nz should remain unchanged
+        np.testing.assert_array_equal(nz, nz_original)
+
+
 class TestTopHatWindow:
     """Tests for TopHatWindow class."""
 
@@ -52,7 +201,6 @@ class TestTopHatWindow:
         assert "0.125" in window.name
 
 
-# TODO: add tests on convolution behavior
 class TestGaussianWindow:
     """Tests for GaussianWindow class."""
 
@@ -187,13 +335,14 @@ class TestApplyWindow:
     def test_apply_window_modifies_nz(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """Test apply_window correctly modifies n(z)."""
+        """Test apply_window correctly modifies n(z) with normalization."""
         kernel = DensityKernel.from_survey(cosmology, survey, bias=1.0)
         window = TopHatWindow(z_center=0.5, z_width=0.2)
 
         binned = kernel.apply_window(window)
 
-        expected_nz = kernel.nz * window(kernel.z)
+        # apply_window uses normalize=True, so we need to compute expected with normalization
+        expected_nz = window.convolve(kernel.nz, kernel.z, normalize=True)
         np.testing.assert_array_almost_equal(binned.nz, expected_nz)
 
     def test_apply_window_clears_cache(

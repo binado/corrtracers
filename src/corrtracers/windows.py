@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import warnings
 
 import numpy as np
 import numpy.typing as npt
@@ -85,15 +86,52 @@ class WindowFunction(ABC):
         -------
         npt.NDArray
             Convolved number density: n(z) * window(z).
+
+        Warns
+        -----
+        UserWarning
+            If normalization is requested but integral is zero, normalization
+            is skipped and a warning is issued.
+
+        Raises
+        ------
+        ValueError
+            If integral is non-finite (NaN or inf) or negative when normalize=True.
         """
         pdf = nz * self(z)
         if normalize:
             integral = np.trapezoid(pdf, z)
-            if not np.isfinite(integral) or integral <= 0:
+            # Handle both scalar and array integrals
+            integral_scalar = np.asarray(integral)
+            
+            if not np.all(np.isfinite(integral_scalar)):
                 raise ValueError(
-                    "Cannot normalize windowed n(z): integral is non-finite, zero, or negative."
+                    "Cannot normalize windowed n(z): integral is non-finite (NaN or inf)."
                 )
-            np.divide(pdf, integral, out=pdf)
+            if np.any(integral_scalar < 0):
+                raise ValueError(
+                    "Cannot normalize windowed n(z): integral is negative."
+                )
+            
+            # Check for zero integrals
+            near_zero = np.abs(integral_scalar) < np.finfo(float).eps * 10
+            if np.any(near_zero):
+                warnings.warn(
+                    "Cannot normalize windowed n(z): integral is zero. Returning unnormalized result.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            else:
+                # Normalize using the integral (broadcasting if needed)
+                # For multidimensional arrays, we need to reshape integral for broadcasting
+                if integral_scalar.ndim > 0:
+                    # Add dimensions to match pdf shape for broadcasting
+                    integral_broadcast = integral_scalar.reshape(
+                        integral_scalar.shape + (1,) * (pdf.ndim - integral_scalar.ndim)
+                    )
+                    np.divide(pdf, integral_broadcast, out=pdf)
+                else:
+                    np.divide(pdf, integral, out=pdf)
         return pdf
 
     @property
