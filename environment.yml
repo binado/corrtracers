@@ -13,5 +13,5 @@ dependencies:
 - pip:
   - -e .
   - tomli>=2.2.1, <3
-  - fftloggin>0.2.0
+  - fftloggin>=0.3.0, <0.4
   - pydantic-settings>=2.9.1, <3
