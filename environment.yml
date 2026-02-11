@@ -3,7 +3,7 @@ channels:
 - conda-forge
 - nodefaults
 dependencies:
-- numpy >=2.3.2,<3
+- numpy >=2,<2.4
 - matplotlib *
 - h5py >=3.14.0,<4
 - numba >=0.62.1,<0.63

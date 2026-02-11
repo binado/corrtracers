@@ -1634,7 +1634,7 @@ packages:
 - pypi: ./
   name: corrtracers
   version: 0.1.0
-  sha256: 99cc22d87be0032842285d2f7d04dcefb7231c694bf64901989b024425ff50ef
+  sha256: 6dc6720c77decb6d25bdd264cb257921bd6ef6f6dbea1f366ac63662e32de8ef
   requires_dist:
   - tomli>=2.2.1,<3
   - fftloggin>=0.3.0,<0.4
