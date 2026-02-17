@@ -7,6 +7,7 @@ from typing import Dict, List
 import numpy as np
 import numpy.typing as npt
 
+from corrtracers.lowlevel_numba import compute_fisher_matrix_masked_lowlevel
 from corrtracers.params import ParameterList
 
 
@@ -231,6 +232,33 @@ def compute_fisher_matrix(
     fisher = np.einsum("l,plik,qlki->pq", prefactor, A, A)
 
     return fisher
+
+
+def compute_fisher_matrix_masked(
+    cl_derivatives: npt.NDArray,
+    cl_matrix: npt.NDArray,
+    ells: npt.NDArray,
+    obs_ell_min: npt.NDArray,
+    obs_ell_max: npt.NDArray,
+    f_sky: float = 1.0,
+) -> npt.NDArray:
+    """Compute Fisher Matrix with per-observable multipole cuts.
+
+    This is the masked equivalent of :func:`compute_fisher_matrix`. For each
+    multipole ell, only observables satisfying:
+
+        obs_ell_min[i] <= ell <= obs_ell_max[i]
+
+    contribute to the trace term.
+    """
+    return compute_fisher_matrix_masked_lowlevel(
+        cl_derivatives=cl_derivatives,
+        cl_matrix=cl_matrix,
+        ells=ells,
+        obs_ell_min=obs_ell_min,
+        obs_ell_max=obs_ell_max,
+        f_sky=f_sky,
+    )
 
 
 def compute_fisher_analysis(
