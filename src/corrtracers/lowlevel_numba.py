@@ -98,7 +98,7 @@ def build_active_obs_mask(
             )
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, parallel=True, fastmath=True)
 def integrate_pairs_trapz(
     delta_obs_ell_x: npt.NDArray,
     source_ell_x: npt.NDArray,
@@ -134,29 +134,29 @@ def integrate_pairs_trapz(
     """
     n_obs, n_ell, n_x = delta_obs_ell_x.shape
     source_rows = source_ell_x.shape[0]
+    n_pair = n_obs * (n_obs + 1) // 2
 
-    pair_idx = 0
-    for i in range(n_obs):
-        for j in range(i, n_obs):
-            for ell_idx in range(n_ell):
-                src_l = 0 if source_rows == 1 else ell_idx
-                integral = 0.0
-                for x_idx in range(n_x - 1):
-                    y0 = (
-                        delta_obs_ell_x[i, ell_idx, x_idx]
-                        * delta_obs_ell_x[j, ell_idx, x_idx]
-                        * source_ell_x[src_l, x_idx]
-                    )
-                    y1 = (
-                        delta_obs_ell_x[i, ell_idx, x_idx + 1]
-                        * delta_obs_ell_x[j, ell_idx, x_idx + 1]
-                        * source_ell_x[src_l, x_idx + 1]
-                    )
-                    integral += 0.5 * (y0 + y1) * dx[x_idx]
-                out_pair_cl[pair_idx, ell_idx] = (
-                    pair_pref_ell[pair_idx, ell_idx] * integral
+    irange, jrange = np.triu_indices(n_obs)
+
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        src_l = 0 if source_rows == 1 else ell_idx
+        for pair_idx in range(n_pair):
+            i = irange[pair_idx]
+            j = jrange[pair_idx]
+            integral = 0.0
+            for x_idx in range(n_x - 1):
+                y0 = (
+                    delta_obs_ell_x[i, ell_idx, x_idx]
+                    * delta_obs_ell_x[j, ell_idx, x_idx]
+                    * source_ell_x[src_l, x_idx]
                 )
-            pair_idx += 1
+                y1 = (
+                    delta_obs_ell_x[i, ell_idx, x_idx + 1]
+                    * delta_obs_ell_x[j, ell_idx, x_idx + 1]
+                    * source_ell_x[src_l, x_idx + 1]
+                )
+                integral += 0.5 * (y0 + y1) * dx[x_idx]
+            out_pair_cl[pair_idx, ell_idx] = pair_pref_ell[pair_idx, ell_idx] * integral
 
 
 @njit(cache=True, parallel=True, fastmath=True)
