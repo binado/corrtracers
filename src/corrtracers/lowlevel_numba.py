@@ -98,13 +98,11 @@ def build_active_obs_mask(
             )
 
 
-@njit(cache=True, parallel=True, fastmath=True)
+@njit(cache=True, fastmath=True)
 def integrate_pairs_trapz(
     delta_obs_ell_x: npt.NDArray,
     source_ell_x: npt.NDArray,
     dx: npt.NDArray,
-    pair_i: npt.NDArray,
-    pair_j: npt.NDArray,
     pair_pref_ell: npt.NDArray,
     out_pair_cl: npt.NDArray,
 ) -> None:
@@ -125,10 +123,6 @@ def integrate_pairs_trapz(
         Source term. Use shape ``(1, n_x)`` for ell-independent source terms.
     dx : ndarray, shape (n_x - 1,)
         Integration spacing between adjacent ``X`` samples.
-    pair_i : ndarray, shape (n_pair,)
-        First observable index for each pair.
-    pair_j : ndarray, shape (n_pair,)
-        Second observable index for each pair.
     pair_pref_ell : ndarray, shape (n_pair, n_ell)
         Pair/ell prefactor multiplied after numerical integration.
     out_pair_cl : ndarray, shape (n_pair, n_ell)
@@ -138,37 +132,36 @@ def integrate_pairs_trapz(
     -------
     None
     """
-    n_pair = pair_i.shape[0]
-    n_ell = delta_obs_ell_x.shape[1]
-    n_x = delta_obs_ell_x.shape[2]
+    n_obs, n_ell, n_x = delta_obs_ell_x.shape
     source_rows = source_ell_x.shape[0]
 
-    for pair_idx in prange(n_pair):  # type: ignore[misc]
-        i = pair_i[pair_idx]
-        j = pair_j[pair_idx]
-        for ell_idx in range(n_ell):
-            src_l = 0 if source_rows == 1 else ell_idx
-            integral = 0.0
-            for x_idx in range(n_x - 1):
-                y0 = (
-                    delta_obs_ell_x[i, ell_idx, x_idx]
-                    * delta_obs_ell_x[j, ell_idx, x_idx]
-                    * source_ell_x[src_l, x_idx]
+    pair_idx = 0
+    for i in range(n_obs):
+        for j in range(i, n_obs):
+            for ell_idx in range(n_ell):
+                src_l = 0 if source_rows == 1 else ell_idx
+                integral = 0.0
+                for x_idx in range(n_x - 1):
+                    y0 = (
+                        delta_obs_ell_x[i, ell_idx, x_idx]
+                        * delta_obs_ell_x[j, ell_idx, x_idx]
+                        * source_ell_x[src_l, x_idx]
+                    )
+                    y1 = (
+                        delta_obs_ell_x[i, ell_idx, x_idx + 1]
+                        * delta_obs_ell_x[j, ell_idx, x_idx + 1]
+                        * source_ell_x[src_l, x_idx + 1]
+                    )
+                    integral += 0.5 * (y0 + y1) * dx[x_idx]
+                out_pair_cl[pair_idx, ell_idx] = (
+                    pair_pref_ell[pair_idx, ell_idx] * integral
                 )
-                y1 = (
-                    delta_obs_ell_x[i, ell_idx, x_idx + 1]
-                    * delta_obs_ell_x[j, ell_idx, x_idx + 1]
-                    * source_ell_x[src_l, x_idx + 1]
-                )
-                integral += 0.5 * (y0 + y1) * dx[x_idx]
-            out_pair_cl[pair_idx, ell_idx] = pair_pref_ell[pair_idx, ell_idx] * integral
+            pair_idx += 1
 
 
 @njit(cache=True, parallel=True, fastmath=True)
 def assemble_cl_matrix_with_bias(
     pair_cl_base: npt.NDArray,
-    pair_i: npt.NDArray,
-    pair_j: npt.NDArray,
     obs_bias: npt.NDArray,
     obs_has_bias: npt.NDArray,
     noise_diag: npt.NDArray,
@@ -180,10 +173,6 @@ def assemble_cl_matrix_with_bias(
     ----------
     pair_cl_base : ndarray, shape (n_pair, n_ell)
         Base pair spectra without multiplicative observable bias factors.
-    pair_i : ndarray, shape (n_pair,)
-        First observable index for each pair.
-    pair_j : ndarray, shape (n_pair,)
-        Second observable index for each pair.
     obs_bias : ndarray, shape (n_obs,)
         Scalar bias amplitude per observable.
     obs_has_bias : ndarray of bool, shape (n_obs,)
@@ -198,25 +187,23 @@ def assemble_cl_matrix_with_bias(
     None
     """
     n_ell, n_obs, _ = out_cl.shape
-    n_pair = pair_i.shape[0]
 
     for ell_idx in prange(n_ell):  # type: ignore[misc]
+        out_cl[ell_idx] = 0.0
+
+        pair_idx = 0
         for i in range(n_obs):
-            for j in range(n_obs):
-                out_cl[ell_idx, i, j] = 0.0
+            for j in range(i, n_obs):
+                val = pair_cl_base[pair_idx, ell_idx]
 
-        for pair_idx in range(n_pair):
-            i = pair_i[pair_idx]
-            j = pair_j[pair_idx]
-            val = pair_cl_base[pair_idx, ell_idx]
+                if obs_has_bias[i]:
+                    val *= obs_bias[i]
+                if obs_has_bias[j]:
+                    val *= obs_bias[j]
 
-            if obs_has_bias[i]:
-                val *= obs_bias[i]
-            if obs_has_bias[j]:
-                val *= obs_bias[j]
-
-            out_cl[ell_idx, i, j] = val
-            out_cl[ell_idx, j, i] = val
+                out_cl[ell_idx, i, j] = val
+                out_cl[ell_idx, j, i] = val
+                pair_idx += 1
 
         for i in range(n_obs):
             out_cl[ell_idx, i, i] += noise_diag[i, ell_idx]
@@ -225,8 +212,6 @@ def assemble_cl_matrix_with_bias(
 @njit(cache=True, parallel=True, fastmath=True)
 def fill_dcl_dbias_all(
     pair_cl_base: npt.NDArray,
-    pair_i: npt.NDArray,
-    pair_j: npt.NDArray,
     obs_bias: npt.NDArray,
     obs_to_bias_param: npt.NDArray,
     out_dcl_dbias: npt.NDArray,
@@ -241,10 +226,6 @@ def fill_dcl_dbias_all(
     ----------
     pair_cl_base : ndarray, shape (n_pair, n_ell)
         Base pair spectra without multiplicative bias factors.
-    pair_i : ndarray, shape (n_pair,)
-        First observable index for each pair.
-    pair_j : ndarray, shape (n_pair,)
-        Second observable index for each pair.
     obs_bias : ndarray, shape (n_obs,)
         Scalar bias amplitude per observable.
     obs_to_bias_param : ndarray, shape (n_obs,)
@@ -257,41 +238,37 @@ def fill_dcl_dbias_all(
     -------
     None
     """
-    n_bias_params, n_ell, n_obs, _ = out_dcl_dbias.shape
-    n_pair = pair_i.shape[0]
+    _, n_ell, n_obs, _ = out_dcl_dbias.shape
 
-    for p in prange(n_bias_params):  # type: ignore[misc]
-        for ell_idx in range(n_ell):
-            for i in range(n_obs):
-                for j in range(n_obs):
-                    out_dcl_dbias[p, ell_idx, i, j] = 0.0
+    out_dcl_dbias[:] = 0.0
 
-    for pair_idx in prange(n_pair):  # type: ignore[misc]
-        i = pair_i[pair_idx]
-        j = pair_j[pair_idx]
-        param_i = obs_to_bias_param[i]
-        param_j = obs_to_bias_param[j]
-        bi = obs_bias[i]
-        bj = obs_bias[j]
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        pair_idx = 0
+        for i in range(n_obs):
+            for j in range(i, n_obs):
+                param_i = obs_to_bias_param[i]
+                param_j = obs_to_bias_param[j]
+                bi = obs_bias[i]
+                bj = obs_bias[j]
+                base = pair_cl_base[pair_idx, ell_idx]
 
-        for ell_idx in range(n_ell):
-            base = pair_cl_base[pair_idx, ell_idx]
+                if i == j:
+                    if param_i >= 0:
+                        deriv = 2.0 * bi * base
+                        out_dcl_dbias[param_i, ell_idx, i, i] += deriv
+                    pair_idx += 1
+                    continue
 
-            if i == j:
                 if param_i >= 0:
-                    deriv = 2.0 * bi * base
-                    out_dcl_dbias[param_i, ell_idx, i, i] += deriv
-                continue
+                    deriv_i = bj * base
+                    out_dcl_dbias[param_i, ell_idx, i, j] += deriv_i
+                    out_dcl_dbias[param_i, ell_idx, j, i] += deriv_i
 
-            if param_i >= 0:
-                deriv_i = bj * base
-                out_dcl_dbias[param_i, ell_idx, i, j] += deriv_i
-                out_dcl_dbias[param_i, ell_idx, j, i] += deriv_i
-
-            if param_j >= 0:
-                deriv_j = bi * base
-                out_dcl_dbias[param_j, ell_idx, i, j] += deriv_j
-                out_dcl_dbias[param_j, ell_idx, j, i] += deriv_j
+                if param_j >= 0:
+                    deriv_j = bi * base
+                    out_dcl_dbias[param_j, ell_idx, i, j] += deriv_j
+                    out_dcl_dbias[param_j, ell_idx, j, i] += deriv_j
+                pair_idx += 1
 
 
 @njit(cache=True, parallel=True, fastmath=False)
@@ -479,39 +456,34 @@ def compute_cl_matrix_fftlog_lowlevel(
     k_arr = np.asarray(k, dtype=np.float64)
     n_obs = len(observables)
     n_ell = ells_arr.size
-    n_k = k_arr.size
-
-    delta_obs_ell_k = np.empty((n_obs, n_ell, n_k), dtype=np.float64)
-    obs_pref_ell = np.empty((n_obs, n_ell), dtype=np.float64)
+    delta_obs_ell_k = np.stack(
+        [obs.compute_kernel(ells_arr, k_arr) for obs in observables], axis=0
+    )
+    obs_pref_ell = np.stack(
+        [obs.ell_prefactor(ells_arr) for obs in observables], axis=0
+    )
     noise_diag = np.zeros((n_obs, n_ell), dtype=np.float64)
 
     cosmology = observables[0].cosmology
-    for idx, obs in enumerate(observables):
-        delta_obs_ell_k[idx] = np.asarray(obs.compute_kernel(ells_arr, k_arr))
-        obs_pref_ell[idx] = np.asarray(obs.ell_prefactor(ells_arr))
-        if include_noise:
-            noise_diag[idx] = np.asarray(obs.noise_spectrum(ells_arr))
-        if obs.cosmology is not cosmology:
-            raise ValueError("All observables must use the same cosmology instance")
+    if any(obs.cosmology is not cosmology for obs in observables):
+        raise ValueError("All observables must use the same cosmology instance")
+    if include_noise:
+        noise_diag = np.stack(
+            [obs.noise_spectrum(ells_arr) for obs in observables], axis=0
+        )
 
-    source_ell_k = np.asarray(cosmology.primordial_power_spectrum(k_arr))[None, :]
+    source_ell_k = cosmology.primordial_power_spectrum(k_arr)[None, :]
     dlogk = np.diff(np.log(k_arr))
 
     pair_i, pair_j = upper_triangle_pairs(n_obs)
-    n_pair = pair_i.size
-    pair_pref = np.empty((n_pair, n_ell), dtype=np.float64)
-    for p in range(n_pair):
-        i = int(pair_i[p])
-        j = int(pair_j[p])
-        pair_pref[p] = FOUR_PI * obs_pref_ell[i] * obs_pref_ell[j]
+    pair_pref_full = FOUR_PI * obs_pref_ell[:, None, :] * obs_pref_ell[None, :, :]
+    pair_pref = pair_pref_full[pair_i, pair_j, :]
 
-    pair_cl_base = np.empty((n_pair, n_ell), dtype=np.float64)
+    pair_cl_base = np.empty((pair_i.size, n_ell), dtype=np.float64)
     integrate_pairs_trapz(
         delta_obs_ell_k,
         source_ell_k,
         dlogk,
-        pair_i,
-        pair_j,
         pair_pref,
         pair_cl_base,
     )
@@ -520,8 +492,6 @@ def compute_cl_matrix_fftlog_lowlevel(
     cl_matrix = np.empty((n_ell, n_obs, n_obs), dtype=np.float64)
     assemble_cl_matrix_with_bias(
         pair_cl_base,
-        pair_i,
-        pair_j,
         bias,
         has_bias,
         noise_diag,
@@ -586,40 +556,36 @@ def compute_cl_matrix_limber_lowlevel(
         chi = chi[valid_mask]
         z = z[valid_mask]
 
-    n_chi = chi.size
-    delta_obs_ell_chi = np.empty((n_obs, n_ell, n_chi), dtype=np.float64)
-    obs_pref_ell = np.empty((n_obs, n_ell), dtype=np.float64)
+    delta_obs_ell_chi = np.stack(
+        [obs.limber_integrand(z, ells_arr) for obs in observables], axis=0
+    )
+    obs_pref_ell = np.stack(
+        [obs.ell_prefactor(ells_arr) for obs in observables], axis=0
+    )
     noise_diag = np.zeros((n_obs, n_ell), dtype=np.float64)
 
-    for idx, obs in enumerate(observables):
-        delta_obs_ell_chi[idx] = np.asarray(obs.limber_integrand(z, ells_arr))
-        obs_pref_ell[idx] = np.asarray(obs.ell_prefactor(ells_arr))
-        if include_noise:
-            noise_diag[idx] = np.asarray(obs.noise_spectrum(ells_arr))
-        if obs.cosmology is not cosmology:
-            raise ValueError("All observables must use the same cosmology instance")
+    if any(obs.cosmology is not cosmology for obs in observables):
+        raise ValueError("All observables must use the same cosmology instance")
+    if include_noise:
+        noise_diag = np.stack(
+            [obs.noise_spectrum(ells_arr) for obs in observables], axis=0
+        )
 
     k_limber = (ells_arr[:, None] + 0.5) / chi[None, :]
-    primordial = np.asarray(cosmology.primordial_power_spectrum(k_limber))
+    primordial = cosmology.primordial_power_spectrum(k_limber)
     source_ell_chi = primordial / (k_limber**3 / TWO_PI_SQUARED)
     source_ell_chi = source_ell_chi / chi[None, :] ** 2
     dchi = np.diff(chi)
 
     pair_i, pair_j = upper_triangle_pairs(n_obs)
-    n_pair = pair_i.size
-    pair_pref = np.empty((n_pair, n_ell), dtype=np.float64)
-    for p in range(n_pair):
-        i = int(pair_i[p])
-        j = int(pair_j[p])
-        pair_pref[p] = obs_pref_ell[i] * obs_pref_ell[j]
+    pair_pref_full = obs_pref_ell[:, None, :] * obs_pref_ell[None, :, :]
+    pair_pref = pair_pref_full[pair_i, pair_j, :]
 
-    pair_cl_base = np.empty((n_pair, n_ell), dtype=np.float64)
+    pair_cl_base = np.empty((pair_i.size, n_ell), dtype=np.float64)
     integrate_pairs_trapz(
         delta_obs_ell_chi,
         source_ell_chi,
         dchi,
-        pair_i,
-        pair_j,
         pair_pref,
         pair_cl_base,
     )
@@ -628,8 +594,6 @@ def compute_cl_matrix_limber_lowlevel(
     cl_matrix = np.empty((n_ell, n_obs, n_obs), dtype=np.float64)
     assemble_cl_matrix_with_bias(
         pair_cl_base,
-        pair_i,
-        pair_j,
         bias,
         has_bias,
         noise_diag,

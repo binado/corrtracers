@@ -27,7 +27,7 @@ def test_integrate_pairs_trapz_matches_numpy() -> None:
     pair_pref = rng.uniform(0.5, 1.5, size=(n_pair, n_ell))
     got = np.empty((n_pair, n_ell), dtype=np.float64)
 
-    integrate_pairs_trapz(delta, source, dx, pair_i, pair_j, pair_pref, got)
+    integrate_pairs_trapz(delta, source, dx, pair_pref, got)
 
     expected = np.empty_like(got)
     for p in range(n_pair):
@@ -52,7 +52,7 @@ def test_fill_dcl_dbias_all_matches_manual() -> None:
     obs_to_bias_param = np.array([0, 1, -1], dtype=np.int64)
 
     got = np.empty((2, n_ell, n_obs, n_obs), dtype=np.float64)
-    fill_dcl_dbias_all(pair_cl_base, pair_i, pair_j, obs_bias, obs_to_bias_param, got)
+    fill_dcl_dbias_all(pair_cl_base, obs_bias, obs_to_bias_param, got)
 
     expected = np.zeros_like(got)
     for p in range(n_pair):
@@ -94,9 +94,7 @@ def test_assemble_cl_matrix_with_bias() -> None:
         dtype=np.float64,
     )
     got = np.empty((n_ell, n_obs, n_obs), dtype=np.float64)
-    assemble_cl_matrix_with_bias(
-        pair_cl_base, pair_i, pair_j, obs_bias, obs_has_bias, noise, got
-    )
+    assemble_cl_matrix_with_bias(pair_cl_base, obs_bias, obs_has_bias, noise, got)
 
     for ell_idx in range(n_ell):
         assert got[ell_idx, 0, 1] == 6.0
