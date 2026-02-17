@@ -13,7 +13,7 @@ FFTLog and Limber pipelines.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 
 import numpy as np
 import numpy.typing as npt
@@ -413,7 +413,7 @@ def _default_bias_arrays(
 
 
 def compute_cl_matrix_fftlog_lowlevel(
-    observables: list["Observable"],
+    observables: Sequence["Observable"],
     ells: npt.ArrayLike,
     k: npt.ArrayLike,
     include_noise: bool = True,
@@ -424,7 +424,7 @@ def compute_cl_matrix_fftlog_lowlevel(
 
     Parameters
     ----------
-    observables : list[Observable]
+    observables : Sequence[Observable]
         Ordered observable list.
     ells : array_like, shape (n_ell,)
         Multipoles.
@@ -504,7 +504,7 @@ def compute_cl_matrix_fftlog_lowlevel(
 
 
 def compute_cl_matrix_limber_lowlevel(
-    observables: list["Observable"],
+    observables: Sequence["Observable"],
     ells: npt.ArrayLike,
     z_arr: npt.ArrayLike,
     include_noise: bool = True,
@@ -515,7 +515,7 @@ def compute_cl_matrix_limber_lowlevel(
 
     Parameters
     ----------
-    observables : list[Observable]
+    observables : Sequence[Observable]
         Ordered observable list.
     ells : array_like, shape (n_ell,)
         Multipoles.

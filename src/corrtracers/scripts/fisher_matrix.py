@@ -14,7 +14,7 @@ to include in the Fisher analysis.
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List
+from typing import Callable, List, Sequence
 
 import numpy as np
 import numpy.typing as npt
@@ -94,7 +94,7 @@ def create_observables(
     cmb_survey: str,
     tracers: List[str],
     f_NL: float = 0.0,
-) -> tuple[List[Observable], CAMBCosmology, float]:
+) -> tuple[Sequence[Observable], CAMBCosmology, float]:
     """
     Create observables for a given cosmology.
 
@@ -123,7 +123,7 @@ def create_observables(
 
     Returns
     -------
-    tuple[List[Observable], CAMBCosmology, float]
+    tuple[Sequence[Observable], CAMBCosmology, float]
         List of observables, cosmology instance, and minimum f_sky
     """
     cosmology = create_cosmology(cosmology_params, integration_params)

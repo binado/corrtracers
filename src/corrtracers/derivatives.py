@@ -1,7 +1,7 @@
 """Numerical derivatives of angular power spectra for Fisher matrix calculation."""
 
 import logging
-from typing import Callable, List, Tuple
+from typing import Callable, List, Sequence, Tuple
 
 import numpy as np
 import numpy.typing as npt
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def compute_cl_matrix(
-    observables: List[Observable],
+    observables: Sequence[Observable],
     ells: npt.NDArray,
     k: npt.NDArray,
     include_noise: bool = True,
@@ -24,7 +24,7 @@ def compute_cl_matrix(
 
     Parameters
     ----------
-    observables : List[Observable]
+    observables : Sequence[Observable]
         Ordered list of observables
     ells : npt.NDArray
         Multipole array
