@@ -13,7 +13,7 @@ FFTLog and Limber pipelines.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
@@ -134,7 +134,7 @@ def integrate_pairs_trapz(
     """
     n_obs, n_ell, n_x = delta_obs_ell_x.shape
     source_rows = source_ell_x.shape[0]
-    n_pair = n_obs * (n_obs + 1) // 2
+    n_pair = pair_pref_ell.shape[0]
 
     irange, jrange = np.triu_indices(n_obs)
 
@@ -305,7 +305,8 @@ def fisher_masked(
     """
     n_params = dcl_p_ell_ij.shape[0]
     n_ell, n_obs, _ = cl_ell_ij.shape
-    fisher_ell = np.zeros((n_ell, n_params, n_params), dtype=np.float64)
+
+    out_fisher[:] = 0.0
 
     for ell_idx in prange(n_ell):  # type: ignore[misc]
         n_active = 0
@@ -330,11 +331,9 @@ def fisher_masked(
                 j = active_idx[b]
                 c_sub[a, b] = cl_ell_ij[ell_idx, i, j]
 
-        # Invert with Cholesky for numerical stability.
         l_factor = np.linalg.cholesky(c_sub)
-        ident = np.eye(n_active, dtype=np.float64)
-        tmp = np.linalg.solve(l_factor, ident)
-        c_inv = np.linalg.solve(l_factor.T, tmp)
+        l_inv = np.linalg.solve(l_factor, np.eye(n_active, dtype=np.float64))
+        c_inv = l_inv.T @ l_inv
 
         a_mat = np.empty((n_params, n_active, n_active), dtype=np.float64)
         d_sub = np.empty((n_active, n_active), dtype=np.float64)
@@ -354,14 +353,9 @@ def fisher_masked(
                     for b in range(n_active):
                         trace_term += a_mat[p, a, b] * a_mat[q, b, a]
                 fisher_val = w * trace_term
-                fisher_ell[ell_idx, p, q] = fisher_val
-                fisher_ell[ell_idx, q, p] = fisher_val
-
-    for p in range(n_params):
-        for q in range(n_params):
-            out_fisher[p, q] = 0.0
-            for ell_idx in range(n_ell):
-                out_fisher[p, q] += fisher_ell[ell_idx, p, q]
+                out_fisher[p, q] += fisher_val
+                if q > p:
+                    out_fisher[q, p] += fisher_val
 
 
 def _default_bias_arrays(
@@ -413,7 +407,7 @@ def _default_bias_arrays(
 
 
 def compute_cl_matrix_fftlog_lowlevel(
-    observables: Sequence["Observable"],
+    observables: list["Observable"],
     ells: npt.ArrayLike,
     k: npt.ArrayLike,
     include_noise: bool = True,
@@ -424,7 +418,7 @@ def compute_cl_matrix_fftlog_lowlevel(
 
     Parameters
     ----------
-    observables : Sequence[Observable]
+    observables : list[Observable]
         Ordered observable list.
     ells : array_like, shape (n_ell,)
         Multipoles.
@@ -504,7 +498,7 @@ def compute_cl_matrix_fftlog_lowlevel(
 
 
 def compute_cl_matrix_limber_lowlevel(
-    observables: Sequence["Observable"],
+    observables: list["Observable"],
     ells: npt.ArrayLike,
     z_arr: npt.ArrayLike,
     include_noise: bool = True,
@@ -515,7 +509,7 @@ def compute_cl_matrix_limber_lowlevel(
 
     Parameters
     ----------
-    observables : Sequence[Observable]
+    observables : list[Observable]
         Ordered observable list.
     ells : array_like, shape (n_ell,)
         Multipoles.
