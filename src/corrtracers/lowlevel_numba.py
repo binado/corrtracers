@@ -39,7 +39,25 @@ class LowLevelClResult:
 def upper_triangle_pairs(
     n_obs: int,
 ) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.int32]]:
-    """Return upper-triangular observable pair indices (including diagonal)."""
+    """Return upper-triangular observable pair indices.
+
+    Parameters
+    ----------
+    n_obs : int
+        Number of observables.
+
+    Returns
+    -------
+    tuple[ndarray, ndarray]
+        Pair index arrays ``(pair_i, pair_j)``, both with shape ``(n_pair,)``
+        and dtype ``int32``, where ``n_pair = n_obs * (n_obs + 1) / 2``.
+        The diagonal is included and ordering matches ``numpy.triu_indices``.
+
+    Raises
+    ------
+    ValueError
+        If ``n_obs <= 0``.
+    """
     if n_obs <= 0:
         raise ValueError(f"n_obs must be > 0, got {n_obs}")
     i, j = np.triu_indices(n_obs)
@@ -63,8 +81,12 @@ def build_active_obs_mask(
         Minimum multipole for each observable.
     obs_ell_max : ndarray, shape (n_obs,)
         Maximum multipole for each observable.
-    out_mask : ndarray, shape (n_ell, n_obs)
+    out_mask : ndarray of bool, shape (n_ell, n_obs)
         Output mask (boolean), filled in-place.
+
+    Returns
+    -------
+    None
     """
     n_ell = ells.shape[0]
     n_obs = obs_ell_min.shape[0]
@@ -94,6 +116,27 @@ def integrate_pairs_trapz(
     where X is either log(k) (FFTLog path) or chi (Limber path).
 
     `source_ell_x` may have shape (1, n_x) for ell-independent source.
+
+    Parameters
+    ----------
+    delta_obs_ell_x : ndarray, shape (n_obs, n_ell, n_x)
+        Observable kernels sampled on integration grid ``X``.
+    source_ell_x : ndarray, shape (n_ell, n_x) or (1, n_x)
+        Source term. Use shape ``(1, n_x)`` for ell-independent source terms.
+    dx : ndarray, shape (n_x - 1,)
+        Integration spacing between adjacent ``X`` samples.
+    pair_i : ndarray, shape (n_pair,)
+        First observable index for each pair.
+    pair_j : ndarray, shape (n_pair,)
+        Second observable index for each pair.
+    pair_pref_ell : ndarray, shape (n_pair, n_ell)
+        Pair/ell prefactor multiplied after numerical integration.
+    out_pair_cl : ndarray, shape (n_pair, n_ell)
+        Output buffer filled in-place with base pair spectra.
+
+    Returns
+    -------
+    None
     """
     n_pair = pair_i.shape[0]
     n_ell = delta_obs_ell_x.shape[1]
@@ -131,7 +174,29 @@ def assemble_cl_matrix_with_bias(
     noise_diag: npt.NDArray,
     out_cl: npt.NDArray,
 ) -> None:
-    """Assemble symmetric C_ell matrix with optional scalar bias multiplication."""
+    """Assemble symmetric ``C_ell`` matrix with scalar bias and noise.
+
+    Parameters
+    ----------
+    pair_cl_base : ndarray, shape (n_pair, n_ell)
+        Base pair spectra without multiplicative observable bias factors.
+    pair_i : ndarray, shape (n_pair,)
+        First observable index for each pair.
+    pair_j : ndarray, shape (n_pair,)
+        Second observable index for each pair.
+    obs_bias : ndarray, shape (n_obs,)
+        Scalar bias amplitude per observable.
+    obs_has_bias : ndarray of bool, shape (n_obs,)
+        Whether each observable receives multiplicative bias.
+    noise_diag : ndarray, shape (n_obs, n_ell)
+        Diagonal noise contribution for each observable and ell.
+    out_cl : ndarray, shape (n_ell, n_obs, n_obs)
+        Output buffer filled in-place with symmetric full ``C_ell`` matrices.
+
+    Returns
+    -------
+    None
+    """
     n_ell, n_obs, _ = out_cl.shape
     n_pair = pair_i.shape[0]
 
@@ -171,6 +236,26 @@ def fill_dcl_dbias_all(
     Assumes scalar multiplicative bias model:
         C_ell^{ij} = b_i b_j C_base^{ij}
     where observables without bias have `obs_to_bias_param = -1`.
+
+    Parameters
+    ----------
+    pair_cl_base : ndarray, shape (n_pair, n_ell)
+        Base pair spectra without multiplicative bias factors.
+    pair_i : ndarray, shape (n_pair,)
+        First observable index for each pair.
+    pair_j : ndarray, shape (n_pair,)
+        Second observable index for each pair.
+    obs_bias : ndarray, shape (n_obs,)
+        Scalar bias amplitude per observable.
+    obs_to_bias_param : ndarray, shape (n_obs,)
+        Mapping from observable index to bias-parameter index. Use ``-1`` for
+        observables without a free bias parameter.
+    out_dcl_dbias : ndarray, shape (n_bias_params, n_ell, n_obs, n_obs)
+        Output derivative tensor filled in-place.
+
+    Returns
+    -------
+    None
     """
     n_bias_params, n_ell, n_obs, _ = out_dcl_dbias.shape
     n_pair = pair_i.shape[0]
@@ -223,6 +308,23 @@ def fisher_masked(
     used when evaluating:
 
         Tr[C_ell^{-1} dC_ell/dtheta_i C_ell^{-1} dC_ell/dtheta_j]
+
+    Parameters
+    ----------
+    cl_ell_ij : ndarray, shape (n_ell, n_obs, n_obs)
+        Signal-plus-noise angular power matrix for each ell.
+    dcl_p_ell_ij : ndarray, shape (n_params, n_ell, n_obs, n_obs)
+        Derivatives of ``C_ell`` with respect to model parameters.
+    ell_weight : ndarray, shape (n_ell,)
+        Per-ell weight, typically ``f_sky * (2*ell + 1) / 2``.
+    active_obs_mask : ndarray of bool, shape (n_ell, n_obs)
+        Activity mask selecting observables that contribute at each ell.
+    out_fisher : ndarray, shape (n_params, n_params)
+        Output Fisher matrix filled in-place.
+
+    Returns
+    -------
+    None
     """
     n_params = dcl_p_ell_ij.shape[0]
     n_ell, n_obs, _ = cl_ell_ij.shape
@@ -290,6 +392,30 @@ def _default_bias_arrays(
     obs_bias: npt.ArrayLike | None,
     obs_has_bias: npt.ArrayLike | None,
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
+    """Normalize optional bias arrays to explicit typed vectors.
+
+    Parameters
+    ----------
+    n_obs : int
+        Number of observables.
+    obs_bias : array_like or None
+        Optional per-observable scalar bias values. If ``None``, defaults to
+        ones.
+    obs_has_bias : array_like or None
+        Optional per-observable boolean mask indicating where scalar bias is
+        applied. If ``None``, defaults to all ``False``.
+
+    Returns
+    -------
+    tuple[ndarray, ndarray]
+        ``(bias, has_bias)`` arrays with shapes ``(n_obs,)`` and dtypes
+        ``float64`` and ``bool`` respectively.
+
+    Raises
+    ------
+    ValueError
+        If any provided array does not match shape ``(n_obs,)``.
+    """
     bias = (
         np.ones(n_obs, dtype=np.float64)
         if obs_bias is None
@@ -317,7 +443,35 @@ def compute_cl_matrix_fftlog_lowlevel(
     obs_bias: npt.ArrayLike | None = None,
     obs_has_bias: npt.ArrayLike | None = None,
 ) -> LowLevelClResult:
-    """High-level adapter to compute C_ell matrix with the FFTLog pipeline."""
+    """Compute ``C_ell`` matrix through the FFTLog observable pipeline.
+
+    Parameters
+    ----------
+    observables : list[Observable]
+        Ordered observable list.
+    ells : array_like, shape (n_ell,)
+        Multipoles.
+    k : array_like, shape (n_k,)
+        Wavenumber grid used by ``Observable.compute_kernel``.
+    include_noise : bool, default=True
+        If ``True``, include each observable noise spectrum on the diagonal.
+    obs_bias : array_like or None, optional
+        Optional scalar bias per observable, shape ``(n_obs,)``.
+    obs_has_bias : array_like or None, optional
+        Optional boolean mask selecting observables that receive multiplicative
+        bias, shape ``(n_obs,)``.
+
+    Returns
+    -------
+    LowLevelClResult
+        Result bundle containing full matrix and pair-level intermediates.
+
+    Raises
+    ------
+    ValueError
+        If ``observables`` is empty, or if observables do not share the same
+        cosmology instance.
+    """
     if not observables:
         raise ValueError("observables must not be empty")
 
@@ -387,7 +541,35 @@ def compute_cl_matrix_limber_lowlevel(
     obs_bias: npt.ArrayLike | None = None,
     obs_has_bias: npt.ArrayLike | None = None,
 ) -> LowLevelClResult:
-    """High-level adapter to compute C_ell matrix with Limber approximation."""
+    """Compute ``C_ell`` matrix through the Limber approximation pipeline.
+
+    Parameters
+    ----------
+    observables : list[Observable]
+        Ordered observable list.
+    ells : array_like, shape (n_ell,)
+        Multipoles.
+    z_arr : array_like, shape (n_z,)
+        Global redshift grid used to construct a shared chi integration grid.
+    include_noise : bool, default=True
+        If ``True``, include each observable noise spectrum on the diagonal.
+    obs_bias : array_like or None, optional
+        Optional scalar bias per observable, shape ``(n_obs,)``.
+    obs_has_bias : array_like or None, optional
+        Optional boolean mask selecting observables that receive multiplicative
+        bias, shape ``(n_obs,)``.
+
+    Returns
+    -------
+    LowLevelClResult
+        Result bundle containing full matrix and pair-level intermediates.
+
+    Raises
+    ------
+    ValueError
+        If ``observables`` is empty, or if observables do not share the same
+        cosmology instance.
+    """
     if not observables:
         raise ValueError("observables must not be empty")
 
@@ -467,7 +649,33 @@ def compute_fisher_matrix_masked_lowlevel(
     obs_ell_max: npt.ArrayLike,
     f_sky: float = 1.0,
 ) -> npt.NDArray:
-    """Compute Fisher matrix with per-observable ell ranges."""
+    """Compute Fisher matrix with per-observable ell cuts.
+
+    Parameters
+    ----------
+    cl_derivatives : ndarray, shape (n_params, n_ell, n_obs, n_obs)
+        Derivatives of ``C_ell`` with respect to model parameters.
+    cl_matrix : ndarray, shape (n_ell, n_obs, n_obs)
+        Signal-plus-noise angular power matrix for each ell.
+    ells : array_like, shape (n_ell,)
+        Multipoles.
+    obs_ell_min : array_like, shape (n_obs,)
+        Minimum valid ell per observable.
+    obs_ell_max : array_like, shape (n_obs,)
+        Maximum valid ell per observable.
+    f_sky : float, default=1.0
+        Sky fraction.
+
+    Returns
+    -------
+    ndarray, shape (n_params, n_params)
+        Fisher information matrix.
+
+    Raises
+    ------
+    ValueError
+        If input shapes are inconsistent.
+    """
     ells_arr = np.asarray(ells, dtype=np.float64)
     obs_ell_min_arr = np.asarray(obs_ell_min, dtype=np.float64)
     obs_ell_max_arr = np.asarray(obs_ell_max, dtype=np.float64)
