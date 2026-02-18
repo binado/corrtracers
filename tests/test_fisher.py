@@ -308,7 +308,9 @@ class TestParameterListWithActive:
 class TestComputeFisherAnalysis:
     """Tests for compute_fisher_analysis function."""
 
-    def test_parameter_shape_validation_success(self, cosmology_params: CosmologyParams):
+    def test_parameter_shape_validation_success(
+        self, cosmology_params: CosmologyParams
+    ):
         """Test that validation passes when shapes match."""
         n_ell = 20
         n_obs = 2
@@ -342,7 +344,9 @@ class TestComputeFisherAnalysis:
         assert result.n_params == 2
         assert result.parameter_names == ["h", "Omega_c"]
 
-    def test_parameter_shape_validation_mismatch(self, cosmology_params: CosmologyParams):
+    def test_parameter_shape_validation_mismatch(
+        self, cosmology_params: CosmologyParams
+    ):
         """Test that validation raises ValueError when shapes don't match."""
         n_ell = 20
         n_obs = 2
@@ -410,4 +414,3 @@ class TestComputeFisherAnalysis:
         assert "2 active parameters" in error_msg
         assert "h" in error_msg
         assert "n_s" in error_msg
-
