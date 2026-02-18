@@ -139,7 +139,7 @@ def integrate_pairs_trapz(
     irange, jrange = np.triu_indices(n_obs)
 
     for ell_idx in prange(n_ell):  # type: ignore[misc]
-        src_l = 0 if source_rows == 1 else ell_idx
+        src_l = np.int64(0 if source_rows == 1 else ell_idx)
         for pair_idx in range(n_pair):
             i = irange[pair_idx]
             j = jrange[pair_idx]
