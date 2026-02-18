@@ -17,10 +17,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
-from numba import njit, prange
+from numba import njit, prange, get_num_threads, get_thread_id
 
 if TYPE_CHECKING:
-    from corrtracers.observables import Observable
+    pass
 
 FOUR_PI = 4.0 * np.pi
 TWO_PI_SQUARED = 2.0 * np.pi**2
@@ -98,563 +98,272 @@ def build_active_obs_mask(
             )
 
 
-@njit(cache=True, parallel=True, fastmath=True)
-def integrate_pairs_trapz(
-    delta_obs_ell_x: npt.NDArray,
-    source_ell_x: npt.NDArray,
-    dx: npt.NDArray,
-    pair_pref_ell: npt.NDArray,
-    out_pair_cl: npt.NDArray,
-) -> None:
-    """Integrate pair spectra with trapezoid rule over the last axis.
-
-    Computes, for each pair p=(i,j) and multipole ell:
-        C_base[p, ell] = pref[p, ell] * int dX Delta_i(ell, X) Delta_j(ell, X) S(ell, X)
-
-    where X is either log(k) (FFTLog path) or chi (Limber path).
-
-    `source_ell_x` may have shape (1, n_x) for ell-independent source.
-
-    Parameters
-    ----------
-    delta_obs_ell_x : ndarray, shape (n_obs, n_ell, n_x)
-        Observable kernels sampled on integration grid ``X``.
-    source_ell_x : ndarray, shape (n_ell, n_x) or (1, n_x)
-        Source term. Use shape ``(1, n_x)`` for ell-independent source terms.
-    dx : ndarray, shape (n_x - 1,)
-        Integration spacing between adjacent ``X`` samples.
-    pair_pref_ell : ndarray, shape (n_pair, n_ell)
-        Pair/ell prefactor multiplied after numerical integration.
-    out_pair_cl : ndarray, shape (n_pair, n_ell)
-        Output buffer filled in-place with base pair spectra.
-
-    Returns
-    -------
-    None
-    """
-    n_obs, n_ell, n_x = delta_obs_ell_x.shape
-    source_rows = source_ell_x.shape[0]
-    n_pair = pair_pref_ell.shape[0]
-
-    irange, jrange = np.triu_indices(n_obs)
-
-    for ell_idx in prange(n_ell):  # type: ignore[misc]
-        src_l = np.int64(0 if source_rows == 1 else ell_idx)
-        for pair_idx in range(n_pair):
-            i = irange[pair_idx]
-            j = jrange[pair_idx]
-            integral = 0.0
-            for x_idx in range(n_x - 1):
-                y0 = (
-                    delta_obs_ell_x[i, ell_idx, x_idx]
-                    * delta_obs_ell_x[j, ell_idx, x_idx]
-                    * source_ell_x[src_l, x_idx]
-                )
-                y1 = (
-                    delta_obs_ell_x[i, ell_idx, x_idx + 1]
-                    * delta_obs_ell_x[j, ell_idx, x_idx + 1]
-                    * source_ell_x[src_l, x_idx + 1]
-                )
-                integral += 0.5 * (y0 + y1) * dx[x_idx]
-            out_pair_cl[pair_idx, ell_idx] = pair_pref_ell[pair_idx, ell_idx] * integral
+@njit(cache=True, parallel=True, fastmath=False)
+def integrate_over_k(
+    integrand: npt.NDArray,
+    ells: npt.NDArray,
+    dlogk: float,
+    out: npt.NDArray,
+):
+    """Integrate over logk for all ells using the trapezoidal rule."""
+    n_ell = ells.shape[0]
+    n_k = integrand.shape[1]
+    for iell in prange(n_ell):  # type: ignore[misc]
+        integral = 0.0
+        for ik in range(n_k - 1):
+            y0 = integrand[iell, ik]
+            y1 = integrand[iell, ik + 1]
+            integral += y0 + y1
+        out[iell] = 0.5 * integral * dlogk
 
 
-@njit(cache=True, parallel=True, fastmath=True)
-def assemble_cl_matrix_with_bias(
-    pair_cl_base: npt.NDArray,
-    obs_bias: npt.NDArray,
-    obs_has_bias: npt.NDArray,
-    noise_diag: npt.NDArray,
-    out_cl: npt.NDArray,
-) -> None:
-    """Assemble symmetric ``C_ell`` matrix with scalar bias and noise.
+@njit(cache=True, fastmath=False)
+def trapezoid_1d(
+    y: npt.NDArray,
+    dx: float,
+) -> float:
+    """Compute the trapezoidal integral of a 1D function.
 
     Parameters
     ----------
-    pair_cl_base : ndarray, shape (n_pair, n_ell)
-        Base pair spectra without multiplicative observable bias factors.
-    obs_bias : ndarray, shape (n_obs,)
-        Scalar bias amplitude per observable.
-    obs_has_bias : ndarray of bool, shape (n_obs,)
-        Whether each observable receives multiplicative bias.
-    noise_diag : ndarray, shape (n_obs, n_ell)
-        Diagonal noise contribution for each observable and ell.
-    out_cl : ndarray, shape (n_ell, n_obs, n_obs)
-        Output buffer filled in-place with symmetric full ``C_ell`` matrices.
+    y : ndarray, shape (n,)
+        Function values.
+    dx : float
+        Spacing between adjacent x values.
 
     Returns
     -------
-    None
+    float
+        Trapezoidal integral.
     """
-    n_ell, n_obs, _ = out_cl.shape
-
-    for ell_idx in prange(n_ell):  # type: ignore[misc]
-        out_cl[ell_idx] = 0.0
-
-        pair_idx = 0
-        for i in range(n_obs):
-            for j in range(i, n_obs):
-                val = pair_cl_base[pair_idx, ell_idx]
-
-                if obs_has_bias[i]:
-                    val *= obs_bias[i]
-                if obs_has_bias[j]:
-                    val *= obs_bias[j]
-
-                out_cl[ell_idx, i, j] = val
-                out_cl[ell_idx, j, i] = val
-                pair_idx += 1
-
-        for i in range(n_obs):
-            out_cl[ell_idx, i, i] += noise_diag[i, ell_idx]
+    n = y.shape[0]
+    integral = 0.0
+    for i in range(n - 1):
+        integral += 0.5 * dx * (y[i] + y[i + 1])
+    return integral
 
 
-@njit(cache=True, parallel=True, fastmath=True)
-def fill_dcl_dbias_all(
-    pair_cl_base: npt.NDArray,
-    obs_bias: npt.NDArray,
-    obs_to_bias_param: npt.NDArray,
-    out_dcl_dbias: npt.NDArray,
-) -> None:
-    """Fill analytic derivatives dC_ell/db for all bias parameters.
+@njit(cache=True, fastmath=True)
+def angular_cl_limber(
+    source_1: npt.NDArray,
+    source_2: npt.NDArray,
+    pk: npt.NDArray,
+    k: npt.NDArray,
+    ell: int,
+    dlogk: float,
+) -> float:
+    n = k.shape[0]
+    ai = source_1[0] * source_2[0] * pk[0] / k[0] ** 2
+    out = 0.0
+    for i in range(n - 1):
+        aip1 = source_1[i + 1] * source_2[i + 1] * pk[i + 1] / k[i + 1] ** 2
+        out += 0.5 * dlogk * (ai + aip1)
+        ai = aip1
 
-    Assumes scalar multiplicative bias model:
-        C_ell^{ij} = b_i b_j C_base^{ij}
-    where observables without bias have `obs_to_bias_param = -1`.
+    out *= TWO_PI_SQUARED / (ell + 0.5)
+    return out
 
-    Parameters
-    ----------
-    pair_cl_base : ndarray, shape (n_pair, n_ell)
-        Base pair spectra without multiplicative bias factors.
-    obs_bias : ndarray, shape (n_obs,)
-        Scalar bias amplitude per observable.
-    obs_to_bias_param : ndarray, shape (n_obs,)
-        Mapping from observable index to bias-parameter index. Use ``-1`` for
-        observables without a free bias parameter.
-    out_dcl_dbias : ndarray, shape (n_bias_params, n_ell, n_obs, n_obs)
-        Output derivative tensor filled in-place.
 
-    Returns
-    -------
-    None
-    """
-    _, n_ell, n_obs, _ = out_dcl_dbias.shape
+@njit(cache=True, fastmath=True)
+def angular_cl_fftlog(
+    source_1: npt.NDArray,
+    source_2: npt.NDArray,
+    pk: npt.NDArray,
+    k: npt.NDArray,
+    dlogk: float,
+):
+    n = k.shape[0]
+    ai = source_1[0] * source_2[0] * pk[0]
+    out = 0.0
+    for i in range(n - 1):
+        aip1 = source_1[i + 1] * source_2[i + 1] * pk[i + 1]
+        out += 0.5 * dlogk * (ai + aip1)
+        ai = aip1
 
-    out_dcl_dbias[:] = 0.0
+    out *= FOUR_PI
+    return out
 
-    for ell_idx in prange(n_ell):  # type: ignore[misc]
-        pair_idx = 0
-        for i in range(n_obs):
-            for j in range(i, n_obs):
-                param_i = obs_to_bias_param[i]
-                param_j = obs_to_bias_param[j]
-                bi = obs_bias[i]
-                bj = obs_bias[j]
-                base = pair_cl_base[pair_idx, ell_idx]
 
-                if i == j:
-                    if param_i >= 0:
-                        deriv = 2.0 * bi * base
-                        out_dcl_dbias[param_i, ell_idx, i, i] += deriv
-                    pair_idx += 1
-                    continue
-
-                if param_i >= 0:
-                    deriv_i = bj * base
-                    out_dcl_dbias[param_i, ell_idx, i, j] += deriv_i
-                    out_dcl_dbias[param_i, ell_idx, j, i] += deriv_i
-
-                if param_j >= 0:
-                    deriv_j = bi * base
-                    out_dcl_dbias[param_j, ell_idx, i, j] += deriv_j
-                    out_dcl_dbias[param_j, ell_idx, j, i] += deriv_j
-                pair_idx += 1
+@njit(cache=True, fastmath=False)
+def angular_cl(
+    source_1: npt.NDArray,
+    source_2: npt.NDArray,
+    pk: npt.NDArray,
+    k: npt.NDArray,
+    ell: int,
+    dlogk: float,
+    use_limber_approximation: bool = True,
+) -> float:
+    if use_limber_approximation:
+        return angular_cl_limber(source_1, source_2, pk, k, ell, dlogk)
+    else:
+        return angular_cl_fftlog(source_1, source_2, pk, k, dlogk)
 
 
 @njit(cache=True, parallel=True, fastmath=False)
-def fisher_masked(
-    cl_ell_ij: npt.NDArray,
-    dcl_p_ell_ij: npt.NDArray,
-    ell_weight: npt.NDArray,
-    active_obs_mask: npt.NDArray,
-    out_fisher: npt.NDArray,
+def angular_cl_matrix(
+    sources: npt.NDArray[np.floating],
+    pk: npt.NDArray[np.floating],
+    k: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.integer],
+    ell_prefix: npt.NDArray[np.floating],
+    dlogk: float,
+    out: npt.NDArray[np.floating],
+    use_limber_approximation: bool = True,
 ) -> None:
-    """Compute Fisher matrix with per-ell active observable subsets.
+    n_obs = sources.shape[0]
+    n_ell = ells.shape[0]
+    for iell in prange(n_ell):  # type: ignore[misc]
+        ell = ells[iell]
+        for i in range(n_obs):
+            pi = ell_prefix[iell, i]
+            for j in range(i, n_obs):
+                pj = ell_prefix[iell, j]
+                result = angular_cl(
+                    sources[iell, i],
+                    sources[iell, j],
+                    pk,
+                    k,
+                    ell,
+                    dlogk,
+                    use_limber_approximation=use_limber_approximation,
+                )
+                result *= pi * pj
+                out[iell, i, j] = result
+                out[iell, j, i] = result
 
-    For each ell, only observables marked active in `active_obs_mask[ell]` are
-    used when evaluating:
 
-        Tr[C_ell^{-1} dC_ell/dtheta_i C_ell^{-1} dC_ell/dtheta_j]
+def angular_cl_matrix_bias_derivatives(
+    sources: npt.NDArray[np.floating],
+    derivatives: npt.NDArray[np.floating],
+    derivative_indices: npt.NDArray[np.integer],
+    pk: npt.NDArray[np.floating],
+    k: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.integer],
+    ell_prefix: npt.NDArray[np.floating],
+    dlogk: float,
+    out: npt.NDArray[np.floating],
+    use_limber_approximation: bool = True,
+) -> None:
+    n_obs = sources.shape[0]
+    n_ell = ells.shape[0]
+    n_derivative_params = derivative_indices.shape[0]
+    for iell in prange(n_ell):  # type: ignore[misc]
+        ell = ells[iell]
+        for iparam in range(n_derivative_params):
+            ideriv = derivative_indices[iparam]
+            pderiv = ell_prefix[iell, ideriv]
+            for i in range(n_obs):
+                pi = ell_prefix[iell, i]
+                cl = angular_cl(
+                    derivatives[iparam, iell],
+                    sources[i, iell],
+                    pk,
+                    k,
+                    ells[iell],
+                    dlogk,
+                    use_limber_approximation=use_limber_approximation,
+                )
+                if i == ideriv:
+                    cl *= 2.0
+                term = cl * pi * pderiv
+                out[ell, ideriv, i, ideriv] = term
+                out[ell, ideriv, ideriv, i] = term
+
+
+def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
+    """Invert C_ell matrix for each ell using Cholesky decomposition.
 
     Parameters
     ----------
-    cl_ell_ij : ndarray, shape (n_ell, n_obs, n_obs)
+    cl_matrix : ndarray, shape (n_ell, n_obs, n_obs)
         Signal-plus-noise angular power matrix for each ell.
-    dcl_p_ell_ij : ndarray, shape (n_params, n_ell, n_obs, n_obs)
-        Derivatives of ``C_ell`` with respect to model parameters.
-    ell_weight : ndarray, shape (n_ell,)
-        Per-ell weight, typically ``f_sky * (2*ell + 1) / 2``.
-    active_obs_mask : ndarray of bool, shape (n_ell, n_obs)
-        Activity mask selecting observables that contribute at each ell.
-    out_fisher : ndarray, shape (n_params, n_params)
-        Output Fisher matrix filled in-place.
 
     Returns
     -------
-    None
+    ndarray, shape (n_ell, n_obs, n_obs)
+        Inverse of the input C_ell matrix for each ell.
     """
-    n_params = dcl_p_ell_ij.shape[0]
-    n_ell, n_obs, _ = cl_ell_ij.shape
+    n = cl_matrix.shape[-1]
+    cho = np.linalg.cholesky(cl_matrix)
+    cho_inv = np.linalg.solve(cho, np.eye(n, dtype=np.float64))
+    return np.swapaxes(cho_inv, -1, -2) @ cho_inv
 
-    out_fisher[:] = 0.0
 
-    for ell_idx in prange(n_ell):  # type: ignore[misc]
+@njit(cache=True, parallel=True, fastmath=False)
+def _fisher_matrix_tracer(
+    cl_inv: npt.NDArray[np.floating],
+    cl_derivatives: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.floating],
+    ell_min_per_obs: npt.NDArray[np.floating],
+    ell_max_per_obs: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    n_params = cl_derivatives.shape[0]
+    n_ells = ells.shape[0]
+    n_obs = cl_inv.shape[-1]
+
+    # Precompute weights once
+    w = ells + 0.5
+
+    # Per-thread accumulation buffer
+    nt = get_num_threads()
+    out_thr = np.zeros((nt, n_params, n_params), dtype=out.dtype)
+
+    for iell in prange(n_ells):
+        tid = get_thread_id()
+        ell = ells[iell]
+
+        # Optional: precompute which obs bins are active at this ell
+        active = np.empty(n_obs, dtype=np.uint8)
         n_active = 0
-        for obs_idx in range(n_obs):
-            if active_obs_mask[ell_idx, obs_idx]:
-                n_active += 1
+        for r in range(n_obs):
+            ok = (ell_min_per_obs[r] <= ell) and (ell <= ell_max_per_obs[r])
+            active[r] = 1 if ok else 0
+            n_active += 1 if ok else 0
 
         if n_active == 0:
             continue
 
-        active_idx = np.empty(n_active, dtype=np.int64)
-        pos = 0
-        for obs_idx in range(n_obs):
-            if active_obs_mask[ell_idx, obs_idx]:
-                active_idx[pos] = obs_idx
-                pos += 1
+        Cinv = cl_inv[iell]
 
-        c_sub = np.empty((n_active, n_active), dtype=np.float64)
-        for a in range(n_active):
-            i = active_idx[a]
-            for b in range(n_active):
-                j = active_idx[b]
-                c_sub[a, b] = cl_ell_ij[ell_idx, i, j]
+        for i in range(n_params):
+            Mi = Cinv @ cl_derivatives[i, iell]
 
-        l_factor = np.linalg.cholesky(c_sub)
-        l_inv = np.linalg.solve(l_factor, np.eye(n_active, dtype=np.float64))
-        c_inv = l_inv.T @ l_inv
+            for j in range(i, n_params):
+                Mj = Mi if (j == i) else (Cinv @ cl_derivatives[j, iell])
 
-        a_mat = np.empty((n_params, n_active, n_active), dtype=np.float64)
-        d_sub = np.empty((n_active, n_active), dtype=np.float64)
-        for p in range(n_params):
-            for a in range(n_active):
-                i = active_idx[a]
-                for b in range(n_active):
-                    j = active_idx[b]
-                    d_sub[a, b] = dcl_p_ell_ij[p, ell_idx, i, j]
-            a_mat[p] = c_inv @ d_sub
+                # trace of Mi @ Mj with ell-range gating on both indices:
+                # sum_{r,c active} Mi[r,c] * Mj[c,r]
+                tr = 0.0
+                for r in range(n_obs):
+                    if active[r] == 0:
+                        continue
+                    for c in range(n_obs):
+                        if active[c] == 0:
+                            continue
+                        tr += Mi[r, c] * Mj[c, r]
 
-        w = ell_weight[ell_idx]
-        for p in range(n_params):
-            for q in range(p, n_params):
-                trace_term = 0.0
-                for a in range(n_active):
-                    for b in range(n_active):
-                        trace_term += a_mat[p, a, b] * a_mat[q, b, a]
-                fisher_val = w * trace_term
-                out_fisher[p, q] += fisher_val
-                if q > p:
-                    out_fisher[q, p] += fisher_val
+                val = tr * w[iell]
+                out_thr[tid, i, j] += val
+                if j != i:
+                    out_thr[tid, j, i] += val
+
+    # final reduction over threads
+    out[:] = 0.0
+    for t in range(nt):
+        out += out_thr[t]
 
 
-def _default_bias_arrays(
-    n_obs: int,
-    obs_bias: npt.ArrayLike | None,
-    obs_has_bias: npt.ArrayLike | None,
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
-    """Normalize optional bias arrays to explicit typed vectors.
-
-    Parameters
-    ----------
-    n_obs : int
-        Number of observables.
-    obs_bias : array_like or None
-        Optional per-observable scalar bias values. If ``None``, defaults to
-        ones.
-    obs_has_bias : array_like or None
-        Optional per-observable boolean mask indicating where scalar bias is
-        applied. If ``None``, defaults to all ``False``.
-
-    Returns
-    -------
-    tuple[ndarray, ndarray]
-        ``(bias, has_bias)`` arrays with shapes ``(n_obs,)`` and dtypes
-        ``float64`` and ``bool`` respectively.
-
-    Raises
-    ------
-    ValueError
-        If any provided array does not match shape ``(n_obs,)``.
-    """
-    bias = (
-        np.ones(n_obs, dtype=np.float64)
-        if obs_bias is None
-        else np.asarray(obs_bias, dtype=np.float64)
+def fisher_matrix(
+    cl_matrix: npt.NDArray[np.floating],
+    cl_derivatives: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.floating],
+    ell_min_per_obs: npt.NDArray[np.floating],
+    ell_max_per_obs: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    cl_inv = invert_cl_matrix(cl_matrix)
+    _fisher_matrix_tracer(
+        cl_inv, cl_derivatives, ells, ell_min_per_obs, ell_max_per_obs, out
     )
-    has_bias = (
-        np.zeros(n_obs, dtype=np.bool_)
-        if obs_has_bias is None
-        else np.asarray(obs_has_bias, dtype=np.bool_)
-    )
-    if bias.shape != (n_obs,):
-        raise ValueError(f"obs_bias must have shape ({n_obs},), got {bias.shape}")
-    if has_bias.shape != (n_obs,):
-        raise ValueError(
-            f"obs_has_bias must have shape ({n_obs},), got {has_bias.shape}"
-        )
-    return bias, has_bias
-
-
-def compute_cl_matrix_fftlog_lowlevel(
-    observables: list["Observable"],
-    ells: npt.ArrayLike,
-    k: npt.ArrayLike,
-    include_noise: bool = True,
-    obs_bias: npt.ArrayLike | None = None,
-    obs_has_bias: npt.ArrayLike | None = None,
-) -> LowLevelClResult:
-    """Compute ``C_ell`` matrix through the FFTLog observable pipeline.
-
-    Parameters
-    ----------
-    observables : list[Observable]
-        Ordered observable list.
-    ells : array_like, shape (n_ell,)
-        Multipoles.
-    k : array_like, shape (n_k,)
-        Wavenumber grid used by ``Observable.compute_kernel``.
-    include_noise : bool, default=True
-        If ``True``, include each observable noise spectrum on the diagonal.
-    obs_bias : array_like or None, optional
-        Optional scalar bias per observable, shape ``(n_obs,)``.
-    obs_has_bias : array_like or None, optional
-        Optional boolean mask selecting observables that receive multiplicative
-        bias, shape ``(n_obs,)``.
-
-    Returns
-    -------
-    LowLevelClResult
-        Result bundle containing full matrix and pair-level intermediates.
-
-    Raises
-    ------
-    ValueError
-        If ``observables`` is empty, or if observables do not share the same
-        cosmology instance.
-    """
-    if not observables:
-        raise ValueError("observables must not be empty")
-
-    ells_arr = np.asarray(ells, dtype=np.float64)
-    k_arr = np.asarray(k, dtype=np.float64)
-    n_obs = len(observables)
-    n_ell = ells_arr.size
-    delta_obs_ell_k = np.stack(
-        [obs.compute_kernel(ells_arr, k_arr) for obs in observables], axis=0
-    )
-    obs_pref_ell = np.stack(
-        [obs.ell_prefactor(ells_arr) for obs in observables], axis=0
-    )
-    noise_diag = np.zeros((n_obs, n_ell), dtype=np.float64)
-
-    cosmology = observables[0].cosmology
-    if any(obs.cosmology is not cosmology for obs in observables):
-        raise ValueError("All observables must use the same cosmology instance")
-    if include_noise:
-        noise_diag = np.stack(
-            [obs.noise_spectrum(ells_arr) for obs in observables], axis=0
-        )
-
-    source_ell_k = cosmology.primordial_power_spectrum(k_arr)[None, :]
-    dlogk = np.diff(np.log(k_arr))
-
-    pair_i, pair_j = upper_triangle_pairs(n_obs)
-    pair_pref_full = FOUR_PI * obs_pref_ell[:, None, :] * obs_pref_ell[None, :, :]
-    pair_pref = pair_pref_full[pair_i, pair_j, :]
-
-    pair_cl_base = np.empty((pair_i.size, n_ell), dtype=np.float64)
-    integrate_pairs_trapz(
-        delta_obs_ell_k,
-        source_ell_k,
-        dlogk,
-        pair_pref,
-        pair_cl_base,
-    )
-
-    bias, has_bias = _default_bias_arrays(n_obs, obs_bias, obs_has_bias)
-    cl_matrix = np.empty((n_ell, n_obs, n_obs), dtype=np.float64)
-    assemble_cl_matrix_with_bias(
-        pair_cl_base,
-        bias,
-        has_bias,
-        noise_diag,
-        cl_matrix,
-    )
-
-    return LowLevelClResult(
-        cl_matrix=cl_matrix, pair_cl_base=pair_cl_base, pair_i=pair_i, pair_j=pair_j
-    )
-
-
-def compute_cl_matrix_limber_lowlevel(
-    observables: list["Observable"],
-    ells: npt.ArrayLike,
-    z_arr: npt.ArrayLike,
-    include_noise: bool = True,
-    obs_bias: npt.ArrayLike | None = None,
-    obs_has_bias: npt.ArrayLike | None = None,
-) -> LowLevelClResult:
-    """Compute ``C_ell`` matrix through the Limber approximation pipeline.
-
-    Parameters
-    ----------
-    observables : list[Observable]
-        Ordered observable list.
-    ells : array_like, shape (n_ell,)
-        Multipoles.
-    z_arr : array_like, shape (n_z,)
-        Global redshift grid used to construct a shared chi integration grid.
-    include_noise : bool, default=True
-        If ``True``, include each observable noise spectrum on the diagonal.
-    obs_bias : array_like or None, optional
-        Optional scalar bias per observable, shape ``(n_obs,)``.
-    obs_has_bias : array_like or None, optional
-        Optional boolean mask selecting observables that receive multiplicative
-        bias, shape ``(n_obs,)``.
-
-    Returns
-    -------
-    LowLevelClResult
-        Result bundle containing full matrix and pair-level intermediates.
-
-    Raises
-    ------
-    ValueError
-        If ``observables`` is empty, or if observables do not share the same
-        cosmology instance.
-    """
-    if not observables:
-        raise ValueError("observables must not be empty")
-
-    ells_arr = np.asarray(ells, dtype=np.float64)
-    z = np.asarray(z_arr, dtype=np.float64)
-    n_obs = len(observables)
-    n_ell = ells_arr.size
-
-    cosmology = observables[0].cosmology
-    chi = np.asarray(cosmology.comoving_radial_distance(z), dtype=np.float64)
-
-    valid_mask = np.isfinite(chi) & np.isfinite(z)
-    if not np.all(valid_mask):
-        chi = chi[valid_mask]
-        z = z[valid_mask]
-
-    delta_obs_ell_chi = np.stack(
-        [obs.limber_integrand(z, ells_arr) for obs in observables], axis=0
-    )
-    obs_pref_ell = np.stack(
-        [obs.ell_prefactor(ells_arr) for obs in observables], axis=0
-    )
-    noise_diag = np.zeros((n_obs, n_ell), dtype=np.float64)
-
-    if any(obs.cosmology is not cosmology for obs in observables):
-        raise ValueError("All observables must use the same cosmology instance")
-    if include_noise:
-        noise_diag = np.stack(
-            [obs.noise_spectrum(ells_arr) for obs in observables], axis=0
-        )
-
-    k_limber = (ells_arr[:, None] + 0.5) / chi[None, :]
-    primordial = cosmology.primordial_power_spectrum(k_limber)
-    source_ell_chi = primordial / (k_limber**3 / TWO_PI_SQUARED)
-    source_ell_chi = source_ell_chi / chi[None, :] ** 2
-    dchi = np.diff(chi)
-
-    pair_i, pair_j = upper_triangle_pairs(n_obs)
-    pair_pref_full = obs_pref_ell[:, None, :] * obs_pref_ell[None, :, :]
-    pair_pref = pair_pref_full[pair_i, pair_j, :]
-
-    pair_cl_base = np.empty((pair_i.size, n_ell), dtype=np.float64)
-    integrate_pairs_trapz(
-        delta_obs_ell_chi,
-        source_ell_chi,
-        dchi,
-        pair_pref,
-        pair_cl_base,
-    )
-
-    bias, has_bias = _default_bias_arrays(n_obs, obs_bias, obs_has_bias)
-    cl_matrix = np.empty((n_ell, n_obs, n_obs), dtype=np.float64)
-    assemble_cl_matrix_with_bias(
-        pair_cl_base,
-        bias,
-        has_bias,
-        noise_diag,
-        cl_matrix,
-    )
-
-    return LowLevelClResult(
-        cl_matrix=cl_matrix, pair_cl_base=pair_cl_base, pair_i=pair_i, pair_j=pair_j
-    )
-
-
-def compute_fisher_matrix_masked_lowlevel(
-    cl_derivatives: npt.NDArray,
-    cl_matrix: npt.NDArray,
-    ells: npt.ArrayLike,
-    obs_ell_min: npt.ArrayLike,
-    obs_ell_max: npt.ArrayLike,
-    f_sky: float = 1.0,
-) -> npt.NDArray:
-    """Compute Fisher matrix with per-observable ell cuts.
-
-    Parameters
-    ----------
-    cl_derivatives : ndarray, shape (n_params, n_ell, n_obs, n_obs)
-        Derivatives of ``C_ell`` with respect to model parameters.
-    cl_matrix : ndarray, shape (n_ell, n_obs, n_obs)
-        Signal-plus-noise angular power matrix for each ell.
-    ells : array_like, shape (n_ell,)
-        Multipoles.
-    obs_ell_min : array_like, shape (n_obs,)
-        Minimum valid ell per observable.
-    obs_ell_max : array_like, shape (n_obs,)
-        Maximum valid ell per observable.
-    f_sky : float, default=1.0
-        Sky fraction.
-
-    Returns
-    -------
-    ndarray, shape (n_params, n_params)
-        Fisher information matrix.
-
-    Raises
-    ------
-    ValueError
-        If input shapes are inconsistent.
-    """
-    ells_arr = np.asarray(ells, dtype=np.float64)
-    obs_ell_min_arr = np.asarray(obs_ell_min, dtype=np.float64)
-    obs_ell_max_arr = np.asarray(obs_ell_max, dtype=np.float64)
-
-    n_ell, n_obs, _ = cl_matrix.shape
-    if ells_arr.shape != (n_ell,):
-        raise ValueError(f"ells must have shape ({n_ell},), got {ells_arr.shape}")
-    if obs_ell_min_arr.shape != (n_obs,):
-        raise ValueError(
-            f"obs_ell_min must have shape ({n_obs},), got {obs_ell_min_arr.shape}"
-        )
-    if obs_ell_max_arr.shape != (n_obs,):
-        raise ValueError(
-            f"obs_ell_max must have shape ({n_obs},), got {obs_ell_max_arr.shape}"
-        )
-
-    active_mask = np.empty((n_ell, n_obs), dtype=np.bool_)
-    build_active_obs_mask(ells_arr, obs_ell_min_arr, obs_ell_max_arr, active_mask)
-
-    ell_weight = f_sky * (2.0 * ells_arr + 1.0) / 2.0
-    n_params = cl_derivatives.shape[0]
-    fisher = np.empty((n_params, n_params), dtype=np.float64)
-    fisher_masked(cl_matrix, cl_derivatives, ell_weight, active_mask, fisher)
-    return fisher
