@@ -329,9 +329,6 @@ def _fisher_matrix_trace(
     n_ells = ells.shape[0]
     n_obs = cl_inv.shape[-1]
 
-    # Precompute weights once
-    w = ells + 0.5
-
     # Per-thread accumulation buffer
     nt = get_num_threads()
     out_thr = np.zeros((nt, n_params, n_params), dtype=out.dtype)
@@ -356,14 +353,16 @@ def _fisher_matrix_trace(
         if n_active == 0:
             continue
 
+        M_tid = M_buf[tid]
+        out_tid = out_thr[tid]
         Cinv = cl_inv[iell]
-        weight = w[iell]
+        weight = ells[iell] + 0.5
 
         # Compute M_i = Cinv @ dC_i into thread-local scratch without per-iteration allocation.
         # np.dot(..., out=...) is supported by Numba here (np.matmul(..., out=...) is not).
         for i in range(n_params):
             dCi = cl_derivatives[i, iell]
-            np.dot(Cinv, dCi, out=M_buf[tid, i])
+            np.dot(Cinv, dCi, out=M_tid[i])
 
         # Compute tr(M_i @ M_j) with active-obs gating; both M_i and M_j read from M_buf
         for i in range(n_params):
@@ -373,12 +372,12 @@ def _fisher_matrix_trace(
                     r = active_idx[ar]
                     for ac in range(n_active):
                         c = active_idx[ac]
-                        tr += M_buf[tid, i, r, c] * M_buf[tid, j, c, r]
+                        tr += M_tid[i, r, c] * M_tid[j, c, r]
 
                 val = tr * weight
-                out_thr[tid, i, j] += val
+                out_tid[i, j] += val
                 if j != i:
-                    out_thr[tid, j, i] += val
+                    out_tid[j, i] += val
 
     # final reduction over threads
     out[:] = 0.0
