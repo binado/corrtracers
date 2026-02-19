@@ -336,41 +336,49 @@ def _fisher_matrix_trace(
     nt = get_num_threads()
     out_thr = np.zeros((nt, n_params, n_params), dtype=out.dtype)
 
-    for iell in prange(n_ells):
+    # Per-thread scratch buffer for M_i = C_inv @ dC_i — allocated once outside prange
+    # to avoid heap allocations on every ell iteration inside the parallel loop
+    M_buf = np.empty((nt, n_params, n_obs, n_obs), dtype=out.dtype)
+
+    for iell in prange(n_ells):  # type: ignore[misc]
         tid = get_thread_id()
         ell = ells[iell]
 
-        # Optional: precompute which obs bins are active at this ell
-        active = np.empty(n_obs, dtype=np.uint8)
+        # Inline active-obs count — avoids np.empty allocation per iteration
         n_active = 0
         for r in range(n_obs):
-            ok = (ell_min_per_obs[r] <= ell) and (ell <= ell_max_per_obs[r])
-            active[r] = 1 if ok else 0
-            n_active += 1 if ok else 0
+            if ell_min_per_obs[r] <= ell <= ell_max_per_obs[r]:
+                n_active += 1
 
         if n_active == 0:
             continue
 
         Cinv = cl_inv[iell]
+        weight = w[iell]
 
+        # Explicit matmul into thread-local buffer — avoids NumPy @ temporaries inside prange
         for i in range(n_params):
-            Mi = Cinv @ cl_derivatives[i, iell]
+            dCi = cl_derivatives[i, iell]
+            for r in range(n_obs):
+                for col in range(n_obs):
+                    s = 0.0
+                    for c in range(n_obs):
+                        s += Cinv[r, c] * dCi[c, col]
+                    M_buf[tid, i, r, col] = s
 
+        # Compute tr(M_i @ M_j) with active-obs gating; both M_i and M_j read from M_buf
+        for i in range(n_params):
             for j in range(i, n_params):
-                Mj = Mi if (j == i) else (Cinv @ cl_derivatives[j, iell])
-
-                # trace of Mi @ Mj with ell-range gating on both indices:
-                # sum_{r,c active} Mi[r,c] * Mj[c,r]
                 tr = 0.0
                 for r in range(n_obs):
-                    if active[r] == 0:
+                    if not (ell_min_per_obs[r] <= ell <= ell_max_per_obs[r]):
                         continue
                     for c in range(n_obs):
-                        if active[c] == 0:
+                        if not (ell_min_per_obs[c] <= ell <= ell_max_per_obs[c]):
                             continue
-                        tr += Mi[r, c] * Mj[c, r]
+                        tr += M_buf[tid, i, r, c] * M_buf[tid, j, c, r]
 
-                val = tr * w[iell]
+                val = tr * weight
                 out_thr[tid, i, j] += val
                 if j != i:
                     out_thr[tid, j, i] += val
