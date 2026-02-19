@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, Sequence
 
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.cosmology import BaseCosmology
+from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.tracers import TracerType
+from corrtracers.core import angular_cl_matrix as core_angular_cl_matrix
 
 if TYPE_CHECKING:
     from corrtracers.observables import Observable
@@ -421,3 +422,101 @@ def compute_angular_cl_limber(
     res = np.trapezoid(integrand, x=chi_arr, axis=-1)
     prefactor = tracer_i.ell_prefactor(ells) * tracer_j.ell_prefactor(ells)
     return res * prefactor
+
+
+def angular_cl_matrix(
+    observables: Sequence[Observable],
+    cosmology: BaseCosmology,
+    ells: npt.NDArray,
+    k: npt.NDArray,
+    method: Literal["fftlog", "limber"] = "fftlog",
+) -> npt.NDArray:
+    r"""
+    Compute the full matrix of angular power spectra C_ell^{ij} for a list of observables.
+
+    Parameters
+    ----------
+    observables : Sequence[Observable]
+        List of observable instances to compute cross-correlations for.
+    ells : npt.NDArray
+        Array of multipole moments to compute.
+    k : npt.NDArray
+        Common k grid for integration in 1/Mpc (only used for "fftlog" method).
+    method : {"fftlog", "limber"}, default="fftlog"
+        Integration method to use. "fftlog" performs full integration, while "limber"
+        uses the Limber approximation.
+
+    Returns
+    -------
+    npt.NDArray
+        3D array of shape (n_ells, n_observables, n_observables) containing C_ell^{ij}.
+
+    Notes
+    -----
+    The resulting array is symmetric along the last two axes (C_ell^{ij} = C_ell^{ji}).
+    The diagonal elements correspond to auto-correlations (C_ell^{ii}).
+
+    Examples
+    --------
+    >>> from corrtracers.observables import GalaxyClustering, CMBLensing
+    >>> from corrtracers.kernel import DensityKernel, CMBLensingKernel
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.surveys import NumberCountsSurvey, CMBLensingSurvey
+    >>> # Setup observables
+    >>> cosmology = CAMBCosmology(...)
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias=1.5)])
+    >>> cmb_survey = CMBLensingSurvey(z_source=1100)
+    >>> obs_k = CMBLensing(cosmology, cmb_survey, kernels=[CMBLensingKernel(cosmology, z_source=1100)])
+    >>> # Compute full matrix of C_ell
+    >>> observables = [obs_g, obs_k]
+    >>> ells = np.arange(2, 2001)
+    >>> k_grid = np.logspace(-4, 1, 500)
+    >>> cl_matrix_fftlog = angular_cl_matrix(observables, ells, k_grid, method="fftlog")
+    """
+    n_obs = len(observables)
+    n_ells = ells.shape[0]
+    n_k = k.shape[0]
+    dlogk = np.log(k[1] / k[0])
+    cl_matrix = np.empty((n_ells, n_obs, n_obs), dtype=np.float64)
+    sources = np.zeros((n_obs, n_ells, n_k), dtype=np.float64)
+    pk = cosmology.primordial_power_spectrum(k)
+    transfer_cache: dict[TransferFunction, npt.NDArray] = {}
+    if method == "limber":
+        chi = (ells[:, None] + 0.5) / k  # (n_ell, n_k)
+        z = cosmology.comoving_radial_distance_to_redshift(chi)
+
+        # pre-compute limber integrands for all observables and store in sources array
+        for iobs, observable in enumerate(observables):
+            for kernel in observable.kernels:
+                # Cache misses will happen at most once per unique transfer function type
+                if kernel.transfer_function_type not in transfer_cache:
+                    transfer_cache[kernel.transfer_function_type] = (
+                        kernel.transfer_function(k, z)
+                    )
+                sources[iobs] += (
+                    kernel.ell_prefactor(ells)[:, None]
+                    * kernel.window_function(chi)
+                    * transfer_cache[kernel.transfer_function_type]
+                )
+
+        # Reshape sources to (n_ells, n_obs, n_k)
+        sources = np.swapaxes(sources, 0, 1)  # (n_ells, n_obs, n_k)
+
+        ell_prefactor = np.stack(
+            [observable.ell_prefactor(ells) for observable in observables], axis=-1
+        )
+        core_angular_cl_matrix(
+            sources,
+            pk,
+            k,
+            ells,
+            ell_prefactor,
+            dlogk,
+            cl_matrix,
+            use_limber_approximation=True,
+        )
+    elif method == "fftlog":
+        raise NotImplementedError("FFTLog method for full matrix not implemented yet.")
+
+    return cl_matrix
