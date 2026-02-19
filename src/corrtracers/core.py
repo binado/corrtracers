@@ -233,6 +233,7 @@ def angular_cl_matrix(
                 out[iell, j, i] = result
 
 
+@njit(cache=True, parallel=True, fastmath=False)
 def angular_cl_matrix_bias_derivatives(
     sources: npt.NDArray[np.floating],
     derivatives: npt.NDArray[np.floating],
