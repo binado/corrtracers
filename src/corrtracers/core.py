@@ -339,15 +339,18 @@ def _fisher_matrix_trace(
     # Per-thread scratch buffer for M_i = C_inv @ dC_i — allocated once outside prange
     # to avoid heap allocations on every ell iteration inside the parallel loop
     M_buf = np.empty((nt, n_params, n_obs, n_obs), dtype=out.dtype)
+    active_idx_buf = np.empty((nt, n_obs), dtype=np.int64)
 
     for iell in prange(n_ells):  # type: ignore[misc]
         tid = get_thread_id()
         ell = ells[iell]
 
-        # Inline active-obs count — avoids np.empty allocation per iteration
+        # Build active observable index list once for this ell.
         n_active = 0
+        active_idx = active_idx_buf[tid]
         for r in range(n_obs):
             if ell_min_per_obs[r] <= ell <= ell_max_per_obs[r]:
+                active_idx[n_active] = r
                 n_active += 1
 
         if n_active == 0:
@@ -366,12 +369,10 @@ def _fisher_matrix_trace(
         for i in range(n_params):
             for j in range(i, n_params):
                 tr = 0.0
-                for r in range(n_obs):
-                    if not (ell_min_per_obs[r] <= ell <= ell_max_per_obs[r]):
-                        continue
-                    for c in range(n_obs):
-                        if not (ell_min_per_obs[c] <= ell <= ell_max_per_obs[c]):
-                            continue
+                for ar in range(n_active):
+                    r = active_idx[ar]
+                    for ac in range(n_active):
+                        c = active_idx[ac]
                         tr += M_buf[tid, i, r, c] * M_buf[tid, j, c, r]
 
                 val = tr * weight
