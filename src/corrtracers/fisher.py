@@ -7,7 +7,7 @@ from typing import Dict, List
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.lowlevel_numba import compute_fisher_matrix_masked_lowlevel
+from corrtracers.core import fisher_matrix as _fisher_matrix_core
 from corrtracers.params import ParameterList
 
 
@@ -172,6 +172,43 @@ class FisherResult:
         )
 
 
+def fisher_matrix(
+    cl_matrix: npt.NDArray,
+    cl_derivatives: npt.NDArray,
+    ells: npt.NDArray,
+    ell_min_per_obs: npt.NDArray,
+    ell_max_per_obs: npt.NDArray,
+    f_sky: float = 1.0,
+) -> npt.NDArray:
+    """
+    Compute Fisher Matrix from C_ell derivatives.
+
+    Wrapper around low-level implementation for easier import.
+
+    Parameters
+    ----------
+    cl_matrix : npt.NDArray
+        C_ell matrix with shape (n_ell, n_obs, n_obs)
+    cl_derivatives : npt.NDArray
+        Derivative array with shape (n_params, n_ell, n_obs, n_obs)
+    ells : npt.NDArray
+        Multipole array
+    f_sky : float
+        Sky fraction of the overlap between all observables
+
+    Returns
+    -------
+    npt.NDArray
+        Fisher matrix with shape (n_params, n_params)
+    """
+    n_params = cl_derivatives.shape[0]
+    out = np.empty((n_params, n_params), dtype=np.float64)
+    _fisher_matrix_core(
+        cl_matrix, cl_derivatives, ells, ell_min_per_obs, ell_max_per_obs, f_sky, out
+    )
+    return out
+
+
 def compute_fisher_matrix(
     cl_derivatives: npt.NDArray,
     cl_matrix: npt.NDArray,
@@ -232,33 +269,6 @@ def compute_fisher_matrix(
     fisher = np.einsum("l,plik,qlki->pq", prefactor, A, A)
 
     return fisher
-
-
-def compute_fisher_matrix_masked(
-    cl_derivatives: npt.NDArray,
-    cl_matrix: npt.NDArray,
-    ells: npt.NDArray,
-    obs_ell_min: npt.NDArray,
-    obs_ell_max: npt.NDArray,
-    f_sky: float = 1.0,
-) -> npt.NDArray:
-    """Compute Fisher Matrix with per-observable multipole cuts.
-
-    This is the masked equivalent of :func:`compute_fisher_matrix`. For each
-    multipole ell, only observables satisfying:
-
-        obs_ell_min[i] <= ell <= obs_ell_max[i]
-
-    contribute to the trace term.
-    """
-    return compute_fisher_matrix_masked_lowlevel(
-        cl_derivatives=cl_derivatives,
-        cl_matrix=cl_matrix,
-        ells=ells,
-        obs_ell_min=obs_ell_min,
-        obs_ell_max=obs_ell_max,
-        f_sky=f_sky,
-    )
 
 
 def compute_fisher_analysis(
