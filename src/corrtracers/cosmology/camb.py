@@ -11,7 +11,11 @@ from camb.sources import SplinedSourceWindow
 
 from corrtracers.cosmology.base import BaseCosmology, TransferFunction
 from corrtracers.params import CosmologyParams
-from corrtracers.utils import create_array
+from corrtracers.utils import (
+    create_array,
+    decompose_separable_projection,
+    safe_interpolate,
+)
 
 N_POINTS_DEFAULT_CAMB: Final[int] = 256
 
@@ -337,6 +341,14 @@ class CAMBCosmology(BaseCosmology):
         res = self.results.comoving_radial_distance(z)
         return res.squeeze(0) if res.size == 1 else res
 
+    def comoving_radial_distance_to_redshift(self, chi: npt.ArrayLike) -> npt.NDArray:
+        """Convert comoving radial distance to redshift."""
+        chi = np.asarray(chi)
+        chi_shape = chi.shape
+        z = np.geomspace(1e-4, 1e4, 1024)
+        chi_grid = self.results.comoving_radial_distance(z)
+        return safe_interpolate(chi.ravel(), z, chi_grid).reshape(chi_shape)
+
     def hubble_parameter(
         self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
     ) -> npt.NDArray:
@@ -393,8 +405,6 @@ class CAMBCosmology(BaseCosmology):
             ]
             if transfer_function is not TransferFunction.WEYL_POTENTIAL:
                 t_kz *= k_camb[:, np.newaxis] ** 2
-
-            from corrtracers.utils import decompose_separable_projection
 
             tk_camb, tz_camb = decompose_separable_projection(t_kz)
 
