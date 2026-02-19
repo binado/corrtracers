@@ -255,8 +255,8 @@ class AngularPowerSpectrum:
 
 
 def compute_angular_cl(
-    obs_i: "Observable",
-    obs_j: "Observable",
+    obs_i: Observable,
+    obs_j: Observable,
     ells: npt.NDArray,
     k: npt.NDArray,
     **kwargs,
@@ -334,8 +334,8 @@ def compute_angular_cl(
 
 
 def compute_angular_cl_limber(
-    tracer_i: "Observable",
-    tracer_j: "Observable",
+    tracer_i: Observable,
+    tracer_j: Observable,
     cosmology: BaseCosmology,
     ells: npt.NDArray,
     z_arr: npt.NDArray,
