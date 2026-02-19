@@ -292,12 +292,13 @@ def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floa
 
 
 @njit(cache=True, parallel=True, fastmath=False)
-def _fisher_matrix_tracer(
+def _fisher_matrix_trace(
     cl_inv: npt.NDArray[np.floating],
     cl_derivatives: npt.NDArray[np.floating],
     ells: npt.NDArray[np.floating],
     ell_min_per_obs: npt.NDArray[np.floating],
     ell_max_per_obs: npt.NDArray[np.floating],
+    f_sky: float,
     out: npt.NDArray[np.floating],
 ) -> None:
     n_params = cl_derivatives.shape[0]
@@ -355,6 +356,8 @@ def _fisher_matrix_tracer(
     for t in range(nt):
         out += out_thr[t]
 
+    out *= f_sky
+
 
 def fisher_matrix(
     cl_matrix: npt.NDArray[np.floating],
@@ -362,9 +365,10 @@ def fisher_matrix(
     ells: npt.NDArray[np.floating],
     ell_min_per_obs: npt.NDArray[np.floating],
     ell_max_per_obs: npt.NDArray[np.floating],
+    f_sky: float,
     out: npt.NDArray[np.floating],
 ) -> None:
     cl_inv = invert_cl_matrix(cl_matrix)
-    _fisher_matrix_tracer(
-        cl_inv, cl_derivatives, ells, ell_min_per_obs, ell_max_per_obs, out
+    _fisher_matrix_trace(
+        cl_inv, cl_derivatives, ells, ell_min_per_obs, ell_max_per_obs, f_sky, out
     )
