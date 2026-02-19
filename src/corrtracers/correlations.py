@@ -11,7 +11,10 @@ import numpy.typing as npt
 
 from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.tracers import TracerType
-from corrtracers.core import angular_cl_matrix as core_angular_cl_matrix
+from corrtracers.core import (
+    add_noise_to_cl_matrix,
+    angular_cl_matrix as core_angular_cl_matrix,
+)
 
 if TYPE_CHECKING:
     from corrtracers.observables import Observable
@@ -516,7 +519,14 @@ def angular_cl_matrix(
             cl_matrix,
             use_limber_approximation=True,
         )
+
     elif method == "fftlog":
         raise NotImplementedError("FFTLog method for full matrix not implemented yet.")
 
+    # Add noise
+    noise = np.stack(
+        [obs.noise_spectrum(ells) for obs in observables], axis=-1
+    )  # (n_ell, n_obs)
+
+    add_noise_to_cl_matrix(cl_matrix, noise)
     return cl_matrix

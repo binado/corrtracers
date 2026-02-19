@@ -291,6 +291,30 @@ def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floa
     return np.swapaxes(cho_inv, -1, -2) @ cho_inv
 
 
+@njit(cache=True, parallel=True, fastmath=True)
+def add_noise_to_cl_matrix(
+    cl_matrix: npt.NDArray[np.floating], noise: npt.NDArray[np.floating]
+) -> None:
+    """Add noise to the diagonal of the C_ell matrix in-place.
+
+    Parameters
+    ----------
+    cl_matrix : ndarray, shape (n_ell, n_obs, n_obs)
+        Signal-plus-noise angular power matrix for each ell, modified in-place.
+    noise : ndarray, shape (n_ell, n_obs)
+        Noise power spectrum for each observable and ell.
+
+    Returns
+    -------
+    None
+    """
+    n_ell = cl_matrix.shape[0]
+    n_obs = cl_matrix.shape[1]
+    for iell in prange(n_ell):
+        for iobs in range(n_obs):
+            cl_matrix[iell, iobs, iobs] += noise[iell, iobs]
+
+
 @njit(cache=True, parallel=True, fastmath=False)
 def _fisher_matrix_trace(
     cl_inv: npt.NDArray[np.floating],
