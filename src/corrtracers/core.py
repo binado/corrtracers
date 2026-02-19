@@ -356,15 +356,11 @@ def _fisher_matrix_trace(
         Cinv = cl_inv[iell]
         weight = w[iell]
 
-        # Explicit matmul into thread-local buffer — avoids NumPy @ temporaries inside prange
+        # Compute M_i = Cinv @ dC_i into thread-local scratch without per-iteration allocation.
+        # np.dot(..., out=...) is supported by Numba here (np.matmul(..., out=...) is not).
         for i in range(n_params):
             dCi = cl_derivatives[i, iell]
-            for r in range(n_obs):
-                for col in range(n_obs):
-                    s = 0.0
-                    for c in range(n_obs):
-                        s += Cinv[r, c] * dCi[c, col]
-                    M_buf[tid, i, r, col] = s
+            np.dot(Cinv, dCi, out=M_buf[tid, i])
 
         # Compute tr(M_i @ M_j) with active-obs gating; both M_i and M_j read from M_buf
         for i in range(n_params):
