@@ -258,6 +258,7 @@ class AngularPowerSpectrum:
             return f"cls_{self.label}_{self.method}.npz"
 
 
+# DEPRECATED
 def compute_angular_cl(
     obs_i: Observable,
     obs_j: Observable,
@@ -337,6 +338,7 @@ def compute_angular_cl(
     return c_ells * prefactor
 
 
+# DEPRECATED
 def compute_angular_cl_limber(
     tracer_i: Observable,
     tracer_j: Observable,
@@ -495,11 +497,11 @@ def angular_cl_matrix(
                 # Cache misses will happen at most once per unique transfer function type
                 if kernel.transfer_function_type not in transfer_cache:
                     transfer_cache[kernel.transfer_function_type] = (
-                        kernel.transfer_function(k, z)
+                        kernel.transfer_function(cosmology, k, z)
                     )
                 sources[iobs] += (
                     kernel.ell_prefactor(ells)[:, None]
-                    * kernel.window_function(chi)
+                    * kernel.window_function(cosmology, chi)
                     * transfer_cache[kernel.transfer_function_type]
                 )
 
@@ -525,7 +527,7 @@ def angular_cl_matrix(
 
     # Add noise
     noise = np.stack(
-        [obs.noise_spectrum(ells) for obs in observables], axis=-1
+        [obs.noise_spectrum(ells, cosmology) for obs in observables], axis=-1
     )  # (n_ell, n_obs)
 
     add_noise_to_cl_matrix(cl_matrix, noise)
