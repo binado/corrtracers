@@ -20,6 +20,17 @@ if TYPE_CHECKING:
 SPHERICAL_COLLAPSE_THRESHOLD: Final[float] = 1.686  # Critical density for collapse
 
 
+@dataclass(frozen=True)
+class KernelEvalContext:
+    """Context object that controls kernel evaluation mode.
+
+    When ``derivative_param`` is set, ``window_function`` dispatches to
+    ``window_function_derivative`` instead of the normal computation.
+    """
+
+    derivative_param: str | None = None
+
+
 @njit(parallel=True)
 def batch_interp(
     x_grid: npt.NDArray, y_grid: npt.NDArray, x_new: npt.NDArray
@@ -196,7 +207,10 @@ class Kernel(ABC):
 
     @abstractmethod
     def window_function(
-        self, cosmology: BaseCosmology, chi: npt.NDArray | None = None
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray | None = None,
+        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute radial window function W(chi).
@@ -258,7 +272,11 @@ class Kernel(ABC):
         return np.ones_like(ells)
 
     def limber_integrand(
-        self, cosmology: BaseCosmology, z: npt.NDArray, ells: npt.NDArray
+        self,
+        cosmology: BaseCosmology,
+        z: npt.NDArray,
+        ells: npt.NDArray,
+        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute the integrand for Limber approximation.
@@ -267,7 +285,7 @@ class Kernel(ABC):
         ells_batched_shape = ells.shape + (1,) * chi.ndim
         k = (ells + 0.5).reshape(ells_batched_shape) / chi
         return (
-            self.window_function(cosmology, chi)
+            self.window_function(cosmology, chi, context)
             * self.transfer_function(cosmology, k, z)
             * self.ell_prefactor(ells).reshape(ells_batched_shape)
         )
@@ -281,6 +299,7 @@ class Kernel(ABC):
         lowring: bool = True,
         padding_nfolds: int = 2,
         zmin: float = 1e-3,
+        context: KernelEvalContext | None = None,
     ) -> KernelInterpolator:
         """
         Compute kernel using FFTLog integration.
@@ -345,7 +364,7 @@ class Kernel(ABC):
 
         # 3. Compute radial integral
         # Integrand is W(chi) * T(z)
-        window = self.window_function(cosmology, chi)
+        window = self.window_function(cosmology, chi, context)
         integrand = window * tz
 
         # radial_integral broadcasts the 1D integrand to the 2D grid
@@ -608,8 +627,19 @@ class DensityKernel(NumberCountsKernel):
             return cls(z_new, nz_new, bias)
         return cls(survey.z, survey.normalized_nz, bias)
 
-    def window_function(
+    def _base_window(
         self, cosmology: BaseCosmology, chi: npt.NDArray | None = None
+    ) -> npt.NDArray:
+        """Bias-free window: dn/dchi."""
+        if chi is None:
+            chi = self.chi(cosmology)
+        return self._normalized_dn_dchi(cosmology, chi)
+
+    def window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray | None = None,
+        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute density window function.
@@ -626,13 +656,20 @@ class DensityKernel(NumberCountsKernel):
         ----------
         chi : npt.NDArray, optional
             Comoving distance array in Mpc. If None, uses survey's chi grid.
-
+        context : KernelEvalContext, optional
+            If provided with a ``derivative_param``, dispatches to
+            ``window_function_derivative`` instead.
 
         Returns
         -------
         npt.NDArray
             Window function values, same shape as input chi (or self.chi)
         """
+        if context and context.derivative_param:
+            return self.window_function_derivative(
+                cosmology, context.derivative_param, chi
+            )
+
         if chi is None:
             # Use survey's native grid
             chi = self.chi(cosmology)
@@ -644,6 +681,28 @@ class DensityKernel(NumberCountsKernel):
 
         # W^density(chi) = b(z) * dn/dchi
         return bias * dn_dchi
+
+    def window_function_derivative(
+        self, cosmology: BaseCosmology, param: str, chi: npt.NDArray | None = None
+    ) -> npt.NDArray:
+        """Compute dW/dparam analytically.
+
+        Parameters
+        ----------
+        param : str
+            Parameter name (``"b1"`` for galaxy bias).
+        chi : npt.NDArray, optional
+            Comoving distance array.
+
+        Returns
+        -------
+        npt.NDArray
+        """
+        if param == "b1":
+            return self._base_window(cosmology, chi)
+        raise ValueError(
+            f"Unknown derivative param '{param}' for {type(self).__name__}"
+        )
 
 
 class DensityPNGKernel(DensityKernel):
@@ -796,8 +855,32 @@ class DensityPNGKernel(DensityKernel):
             bphi=bphi,
         )
 
-    def window_function(
+    def _get_bphi(
         self, cosmology: BaseCosmology, chi: npt.NDArray | None = None
+    ) -> npt.NDArray:
+        """Resolve bphi from explicit value or universal relation."""
+        if chi is None:
+            chi = self.chi(cosmology)
+            bias = self.bias
+            bphi = self.bphi
+        else:
+            bias = safe_interpolate(self.chi(cosmology), self.bias, chi, fill_value=1.0)
+            if self.bphi is not None:
+                bphi = safe_interpolate(
+                    self.chi(cosmology), self.bphi, chi, fill_value=0.0
+                )
+            else:
+                bphi = None
+
+        if bphi is None:
+            bphi = 2 * (bias - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
+        return bphi
+
+    def window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray | None = None,
+        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute density window function with PNG correction.
@@ -823,37 +906,48 @@ class DensityPNGKernel(DensityKernel):
         ----------
         chi : npt.NDArray, optional
             Comoving distance array in Mpc. If None, uses survey's chi grid.
+        context : KernelEvalContext, optional
+            If provided with a ``derivative_param``, dispatches to
+            ``window_function_derivative`` instead.
 
         Returns
         -------
         npt.NDArray
             Window function values, same shape as input chi (or self.chi)
         """
+        if context and context.derivative_param:
+            return self.window_function_derivative(
+                cosmology, context.derivative_param, chi
+            )
+
         # Early exit if no PNG signal
         if self.f_NL == 0.0:
             return np.zeros_like(chi if chi is not None else self.chi(cosmology))
 
-        if chi is None:
-            # Use survey's native grid
-            chi = self.chi(cosmology)
-            bias = self.bias
-            bphi = self.bphi
-        else:
-            bias = safe_interpolate(self.chi(cosmology), self.bias, chi, fill_value=1.0)
-            if self.bphi is not None:
-                bphi = safe_interpolate(
-                    self.chi(cosmology), self.bphi, chi, fill_value=0.0
-                )
-            else:
-                bphi = None
-
-        dn_dchi = self._normalized_dn_dchi(cosmology, chi)
-
-        # Conditional b_phi calculation: use provided value or universal relation
-        if bphi is None:
-            bphi = 2 * (bias - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
+        bphi = self._get_bphi(cosmology, chi)
+        dn_dchi = self._base_window(cosmology, chi)
 
         return bphi * self.f_NL * dn_dchi
+
+    def window_function_derivative(
+        self, cosmology: BaseCosmology, param: str, chi: npt.NDArray | None = None
+    ) -> npt.NDArray:
+        """Compute dW/dparam analytically for PNG kernel.
+
+        Supported parameters:
+
+        - ``"f_NL"``: dW/df_NL = bphi * dn/dchi
+        - ``"bphi"``: dW/dbphi = f_NL * dn/dchi  (requires explicit bphi)
+
+        Falls back to ``DensityKernel.window_function_derivative`` for ``"b1"``.
+        """
+        base = self._base_window(cosmology, chi)
+        if param == "f_NL":
+            bphi = self._get_bphi(cosmology, chi)
+            return bphi * base
+        if param == "bphi":
+            return self.f_NL * base
+        return super().window_function_derivative(cosmology, param, chi)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
@@ -970,7 +1064,10 @@ class CMBLensingKernel(Kernel):
             ) from exc
 
     def window_function(
-        self, cosmology: BaseCosmology, chi: npt.NDArray | None = None
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray | None = None,
+        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute CMB lensing window function.
@@ -1095,7 +1192,10 @@ class WeakLensingKernel(NumberCountsKernel):
         return cls(survey.z, survey.normalized_nz)
 
     def window_function(
-        self, cosmology: BaseCosmology, chi: npt.NDArray | None = None
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray | None = None,
+        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute weak lensing window function with proper source integration.
@@ -1227,7 +1327,10 @@ class PeculiarVelocityKernel(NumberCountsKernel):
         return cls(survey.z, survey.normalized_nz)
 
     def window_function(
-        self, cosmology: BaseCosmology, chi: npt.NDArray | None = None
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray | None = None,
+        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute peculiar velocity window function.
@@ -1246,6 +1349,8 @@ class PeculiarVelocityKernel(NumberCountsKernel):
         ----------
         chi : npt.NDArray, optional
             Comoving distance array in Mpc. If None, uses self.chi from survey.
+        context : KernelEvalContext, optional
+            Unused for this kernel (no analytic derivatives).
 
         Returns
         -------

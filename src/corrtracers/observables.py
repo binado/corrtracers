@@ -15,6 +15,7 @@ from corrtracers.kernel import (
     DensityKernel,
     DensityPNGKernel,
     Kernel,
+    KernelEvalContext,
     KernelInterpolator,
     PeculiarVelocityKernel,
     WeakLensingKernel,
@@ -480,14 +481,16 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         ells: npt.NDArray[np.float64],
         grid: npt.NDArray[np.float64],
         method: Literal["fftlog", "limber"],
+        context: KernelEvalContext | None = None,
     ) -> npt.NDArray[np.float64]:
         """Evaluate a single kernel contribution on a target grid."""
         if method == "fftlog":
-            kernel.compute_kernel(ells, cosmology=cosmology)
+            kernel.compute_kernel(ells, cosmology=cosmology, context=context)
             return np.asarray(kernel.kernel(grid, ells), dtype=np.float64)
         if method == "limber":
             return np.asarray(
-                kernel.limber_integrand(cosmology, grid, ells), dtype=np.float64
+                kernel.limber_integrand(cosmology, grid, ells, context=context),
+                dtype=np.float64,
             )
         raise ValueError(f"Unknown method '{method}'. Expected 'fftlog' or 'limber'.")
 
@@ -534,47 +537,21 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         grid_arr = np.asarray(grid, dtype=np.float64)
         derivative = np.zeros((ells_arr.size, grid_arr.size), dtype=np.float64)
 
+        context = KernelEvalContext(derivative_param=param)
+
         for kernel in self.kernels:
             if (
                 param == "b1"
                 and isinstance(kernel, DensityKernel)
                 and not isinstance(kernel, DensityPNGKernel)
             ):
-                original_bias = kernel.bias.copy()
-                kernel.bias = np.ones_like(kernel.bias)
-                kernel._kernel = None
-                try:
-                    derivative += self._evaluate_kernel(
-                        kernel, cosmology, ells_arr, grid_arr, method
-                    )
-                finally:
-                    kernel.bias = original_bias
-                    kernel._kernel = None
-                continue
-
-            if isinstance(kernel, DensityPNGKernel) and param in {"bphi", "f_NL"}:
-                original_f_nl = float(kernel.f_NL)
-                original_bphi = None if kernel.bphi is None else kernel.bphi.copy()
-
-                if param == "bphi":
-                    if kernel.bphi is None:
-                        raise ValueError(
-                            "Parameter 'bphi' requires explicit bphi in all "
-                            "DensityPNGKernel contributions."
-                        )
-                    kernel.bphi = np.ones_like(kernel.bphi)
-                else:
-                    kernel.f_NL = 1.0
-
-                kernel._kernel = None
-                try:
-                    derivative += self._evaluate_kernel(
-                        kernel, cosmology, ells_arr, grid_arr, method
-                    )
-                finally:
-                    kernel.f_NL = original_f_nl
-                    kernel.bphi = original_bphi
-                    kernel._kernel = None
+                derivative += self._evaluate_kernel(
+                    kernel, cosmology, ells_arr, grid_arr, method, context
+                )
+            elif isinstance(kernel, DensityPNGKernel) and param in {"bphi", "f_NL"}:
+                derivative += self._evaluate_kernel(
+                    kernel, cosmology, ells_arr, grid_arr, method, context
+                )
 
         return derivative
 
