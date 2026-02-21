@@ -20,6 +20,7 @@ from corrtracers.kernel import (
     PeculiarVelocityKernel,
     WeakLensingKernel,
 )
+from corrtracers.params import BiasBinding, Parameter
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey, Survey
 from corrtracers.tracers import TracerType
 
@@ -432,14 +433,14 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         """
         super().__init__(survey, kernels)
 
-    def add_density_kernel(self, bias: npt.ArrayLike) -> Self:
+    def add_density_kernel(self, bias: float | Parameter | BiasBinding) -> Self:
         """
         Add density kernel contribution.
 
         Parameters
         ----------
-        bias : ArrayLike
-            Galaxy bias
+        bias : float or Parameter or BiasBinding
+            Scalar galaxy bias amplitude
 
         Returns
         -------
@@ -451,15 +452,15 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         return self
 
     def add_density_png_kernel(
-        self, bias: npt.ArrayLike, f_NL: float = 1, p: float = 1
+        self, bias: float | Parameter | BiasBinding, f_NL: float = 1, p: float = 1
     ) -> Self:
         """
         Add density PNG kernel contribution.
 
         Parameters
         ----------
-        bias : ArrayLike
-            Galaxy bias
+        bias : float or Parameter or BiasBinding
+            Scalar galaxy bias amplitude
         f_NL : float, optional
             Non-linear bias factor, by default 1
         p : float, optional
@@ -497,18 +498,21 @@ class NumberCounts(Observable[NumberCountsSurvey]):
     def supported_kernel_params(self) -> tuple[str, ...]:
         supported: list[str] = []
 
-        has_density = any(
-            isinstance(kernel, DensityKernel)
-            and not isinstance(kernel, DensityPNGKernel)
+        density_kernels = [
+            kernel
             for kernel in self.kernels
-        )
+            if isinstance(kernel, DensityKernel)
+            and not isinstance(kernel, DensityPNGKernel)
+        ]
         png_kernels = [
             kernel for kernel in self.kernels if isinstance(kernel, DensityPNGKernel)
         ]
         has_png = len(png_kernels) > 0
 
-        if has_density:
-            supported.append("b1")
+        for kernel in density_kernels:
+            for param in kernel.bias_derivative_params():
+                if param not in supported:
+                    supported.append(param)
         if has_png:
             if all(kernel.bphi is not None for kernel in png_kernels):
                 supported.append("bphi")
@@ -541,9 +545,9 @@ class NumberCounts(Observable[NumberCountsSurvey]):
 
         for kernel in self.kernels:
             if (
-                param == "b1"
-                and isinstance(kernel, DensityKernel)
+                isinstance(kernel, DensityKernel)
                 and not isinstance(kernel, DensityPNGKernel)
+                and kernel.supports_bias_derivative_param(param)
             ):
                 derivative += self._evaluate_kernel(
                     kernel, cosmology, ells_arr, grid_arr, method, context

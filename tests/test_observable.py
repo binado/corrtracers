@@ -14,6 +14,7 @@ from corrtracers.observables import (
     GalaxyClustering,
     PeculiarVelocity,
 )
+from corrtracers.params import BiasBinding, Parameter
 from corrtracers.tracers import TracerType
 
 if TYPE_CHECKING:
@@ -152,3 +153,35 @@ def test_kernel_derivative_raises_for_unsupported_param(
     k = np.array([0.01, 0.05, 0.1])
     with pytest.raises(ValueError, match="Parameter 'f_NL' is not supported"):
         obs.kernel_derivative(cosmology, "f_NL", ells, k, method="fftlog")
+
+
+def test_supported_kernel_params_include_named_bias_binding(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
+    density = DensityKernel.from_survey(
+        survey, bias=BiasBinding(name="b_g1", value=1.5)
+    )
+    obs = GalaxyClustering(survey, kernels=[density])
+
+    assert set(obs.supported_kernel_params()) == {"b1", "b_g1"}
+
+
+def test_kernel_derivative_accepts_named_bias_parameter(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
+    density = DensityKernel.from_survey(
+        survey,
+        bias=Parameter(
+            name="b_g1",
+            value=1.5,
+            parameter_type="bias",
+            latex_label=r"$b_{g,1}$",
+        ),
+    )
+    obs = GalaxyClustering(survey, kernels=[density])
+
+    ells = np.array([10.0, 20.0, 30.0])
+    k = np.array([0.01, 0.05, 0.1])
+    d_named = obs.kernel_derivative(cosmology, "b_g1", ells, k, method="fftlog")
+    d_legacy = obs.kernel_derivative(cosmology, "b1", ells, k, method="fftlog")
+    np.testing.assert_allclose(d_named, d_legacy)

@@ -11,6 +11,7 @@ from numba import njit, prange
 
 from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
+from corrtracers.params import BiasBinding, Parameter
 from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import safe_interpolate
 
@@ -539,17 +540,15 @@ class DensityKernel(NumberCountsKernel):
         Redshift array
     nz : array_like
         Number density dn/dz (will be normalized internally)
-    bias : float or array_like, default=1.0
-        Galaxy bias b(z). Can be:
-            - Scalar float: constant bias at all redshifts
-            - Array matching z shape: redshift-dependent bias
+    bias : float or Parameter or BiasBinding, default=1.0
+        Scalar galaxy bias amplitude for this observable/bin.
 
     Attributes
     ----------
     nz : npt.NDArray
         Normalized number density, shape matching z
-    bias : npt.NDArray
-        Galaxy bias as function of redshift, shape matching z
+    bias : float
+        Scalar galaxy bias amplitude
 
     Examples
     --------
@@ -557,10 +556,6 @@ class DensityKernel(NumberCountsKernel):
     >>> z = np.linspace(0.0, 2.0, 100)
     >>> nz = np.exp(-((z - 0.5) / 0.2) ** 2)  # Gaussian n(z) - doesn't need to be normalized
     >>> density = DensityKernel(cosmology, z, nz, bias=1.5)
-
-    >>> # Redshift-dependent bias: b(z) = 1.5 * (1 + z)^0.5
-    >>> bias_z = 1.5 * (1 + z)**0.5
-    >>> density = DensityKernel(cosmology, z, nz, bias=bias_z)
 
     >>> # Compute kernel
     >>> ells = np.arange(2, 1001)
@@ -579,27 +574,36 @@ class DensityKernel(NumberCountsKernel):
         self,
         z: npt.ArrayLike,
         nz: npt.ArrayLike,
-        bias: npt.ArrayLike = 1.0,
+        bias: float | Parameter | BiasBinding = 1.0,
     ):
         super().__init__(z, nz)
-        self.bias = np.asarray(bias)
+        if isinstance(bias, BiasBinding):
+            self.bias = bias.value
+            self.bias_binding = bias
+        elif isinstance(bias, Parameter):
+            self.bias_binding = BiasBinding.from_parameter(bias)
+            self.bias = self.bias_binding.value
+        else:
+            self.bias = float(bias)
+            self.bias_binding = None
 
-        # Expand scalar bias to z-dependent array
-        if self.bias.ndim == 0:
-            self.bias = self.bias * np.ones_like(self.z)
+    def bias_derivative_params(self) -> tuple[str, ...]:
+        """Return supported derivative labels for bias amplitude."""
+        if self.bias_binding is None:
+            return ("b1",)
+        if self.bias_binding.name == "b1":
+            return ("b1",)
+        return ("b1", self.bias_binding.name)
 
-        # Validate bias array shape
-        if self.bias.shape != self.z.shape:
-            raise ValueError(
-                f"Bias array shape {self.bias.shape} does not match "
-                f"redshift shape {self.z.shape}"
-            )
+    def supports_bias_derivative_param(self, param: str) -> bool:
+        """Check whether ``param`` matches this kernel's bias derivative label."""
+        return param in self.bias_derivative_params()
 
     @classmethod
     def from_survey(
         cls,
         survey: NumberCountsSurvey,
-        bias: npt.ArrayLike = 1.0,
+        bias: float | Parameter | BiasBinding = 1.0,
         z: npt.ArrayLike | None = None,
     ) -> "DensityKernel":
         """
@@ -611,8 +615,8 @@ class DensityKernel(NumberCountsKernel):
             Cosmology instance
         survey : NumberCountsSurvey
             Survey with redshift distribution
-        bias : float or array_like, default=1.0
-            Galaxy bias b(z)
+        bias : float or Parameter or BiasBinding, default=1.0
+            Scalar galaxy bias amplitude
         z : array_like, optional
             Redshift array to interpolate to. If None, uses survey's z grid.
 
@@ -671,16 +675,11 @@ class DensityKernel(NumberCountsKernel):
             )
 
         if chi is None:
-            # Use survey's native grid
             chi = self.chi(cosmology)
-            bias = self.bias
-        else:
-            bias = safe_interpolate(self.chi(cosmology), self.bias, chi, fill_value=1.0)
-
         dn_dchi = self._normalized_dn_dchi(cosmology, chi)
 
         # W^density(chi) = b(z) * dn/dchi
-        return bias * dn_dchi
+        return self.bias * dn_dchi
 
     def window_function_derivative(
         self, cosmology: BaseCosmology, param: str, chi: npt.NDArray | None = None
@@ -698,7 +697,7 @@ class DensityKernel(NumberCountsKernel):
         -------
         npt.NDArray
         """
-        if param == "b1":
+        if self.supports_bias_derivative_param(param):
             return self._base_window(cosmology, chi)
         raise ValueError(
             f"Unknown derivative param '{param}' for {type(self).__name__}"
@@ -717,8 +716,8 @@ class DensityPNGKernel(DensityKernel):
         Redshift array
     nz : array_like
         Number density dn/dz (will be normalized internally)
-    bias : float or array_like, default=1.0
-        Galaxy bias b(z)
+    bias : float or Parameter or BiasBinding, default=1.0
+        Scalar galaxy bias amplitude
     f_NL : float, default=0.0
         Local-type primordial non-Gaussianity parameter
     p : float, default=1.0
@@ -734,7 +733,7 @@ class DensityPNGKernel(DensityKernel):
         self,
         z: npt.ArrayLike,
         nz: npt.ArrayLike,
-        bias: npt.ArrayLike = 1.0,
+        bias: float | Parameter | BiasBinding = 1.0,
         f_NL: float = 0.0,
         p: float = 1.0,
         bphi: float | npt.ArrayLike | None = None,
@@ -761,7 +760,7 @@ class DensityPNGKernel(DensityKernel):
     def from_survey(
         cls,
         survey: NumberCountsSurvey,
-        bias: npt.ArrayLike = 1.0,
+        bias: float | Parameter | BiasBinding = 1.0,
         z: npt.ArrayLike | None = None,
         f_NL: float = 0.0,
         p: float = 1.0,
@@ -776,8 +775,8 @@ class DensityPNGKernel(DensityKernel):
             Cosmology instance
         survey : NumberCountsSurvey
             Survey with redshift distribution
-        bias : float or array_like, default=1.0
-            Galaxy bias b(z)
+        bias : float or Parameter or BiasBinding, default=1.0
+            Scalar galaxy bias amplitude
         z : array_like, optional
             Redshift array to interpolate to. If None, uses survey's z grid.
         f_NL : float, default=0.0
@@ -849,7 +848,9 @@ class DensityPNGKernel(DensityKernel):
         return cls(
             z=density_kernel.z,
             nz=density_kernel.nz,
-            bias=density_kernel.bias,
+            bias=density_kernel.bias_binding
+            if density_kernel.bias_binding is not None
+            else density_kernel.bias,
             f_NL=f_NL,
             p=p,
             bphi=bphi,
@@ -864,7 +865,7 @@ class DensityPNGKernel(DensityKernel):
             bias = self.bias
             bphi = self.bphi
         else:
-            bias = safe_interpolate(self.chi(cosmology), self.bias, chi, fill_value=1.0)
+            bias = self.bias
             if self.bphi is not None:
                 bphi = safe_interpolate(
                     self.chi(cosmology), self.bphi, chi, fill_value=0.0

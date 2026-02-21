@@ -349,18 +349,15 @@ class TestDensityPNGKernelFromDensityKernel:
         np.testing.assert_array_equal(png.nz, density.nz)
         np.testing.assert_array_equal(png.bias, density.bias)
 
-    def test_with_redshift_dependent_bias(
+    def test_redshift_dependent_bias_is_rejected(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """Test factory method with redshift-dependent bias."""
+        """Array-valued bias is not accepted in scalar-bias mode."""
         z = survey.z
-        bias_array = 1.0 + 0.5 * z  # Redshift-dependent bias
+        bias_array = 1.0 + 0.5 * z
 
-        density = DensityKernel.from_survey(survey, bias=bias_array)
-        png = DensityPNGKernel.from_density_kernel(density, f_NL=10.0, p=1.0)
-
-        # Should preserve the redshift-dependent bias
-        np.testing.assert_array_equal(png.bias, bias_array)
+        with pytest.raises(TypeError):
+            DensityKernel.from_survey(survey, bias=bias_array)
 
     def test_with_bphi_array(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey

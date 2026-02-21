@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from corrtracers.params import CosmologyParams
+from corrtracers.params import BiasBinding, CosmologyParams, Parameter
 
 
 class TestCosmologyParamsCreation:
@@ -256,6 +256,30 @@ class TestCosmologyParamsSerialization:
         assert params.Omega_k.value == params2.Omega_k.value
         assert params.w0.value == params2.w0.value
         assert params.wa.value == params2.wa.value
+
+
+class TestBiasBinding:
+    """Tests for BiasBinding helper dataclass."""
+
+    def test_from_parameter_accepts_bias_parameter(self) -> None:
+        parameter = Parameter(
+            name="b_g1",
+            value=1.7,
+            parameter_type="bias",
+            latex_label=r"$b_{g,1}$",
+        )
+        binding = BiasBinding.from_parameter(parameter)
+        assert binding == BiasBinding(name="b_g1", value=1.7)
+
+    def test_from_parameter_allows_non_bias_parameter(self) -> None:
+        parameter = Parameter(
+            name="h",
+            value=0.67,
+            parameter_type="cosmology",
+            latex_label=r"$h$",
+        )
+        binding = BiasBinding.from_parameter(parameter)
+        assert binding == BiasBinding(name="h", value=0.67)
 
 
 class TestCosmologyParamsCAMBConversion:

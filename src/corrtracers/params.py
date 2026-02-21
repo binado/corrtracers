@@ -100,6 +100,19 @@ class Parameter:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class BiasBinding:
+    """Immutable bias-parameter binding used by tracer kernels."""
+
+    name: str
+    value: float
+
+    @classmethod
+    def from_parameter(cls, parameter: Parameter) -> BiasBinding:
+        """Create a bias binding from a ``Parameter``."""
+        return cls(name=parameter.name, value=parameter.value)
+
+
 @dataclass
 class CosmologyParams:
     h: Parameter
