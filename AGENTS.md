@@ -11,7 +11,7 @@ See the [README](README.md) for detailed installation instructions, usage exampl
 ### Package Management
 The project uses **pixi** as the primary package manager with conda-forge channels. Alternative conda installation is supported via `environment.yml`.
 
-**Important**: All Python scripts should be run in the pixi runtime using `pixi run <command>` to ensure proper dependency isolation and environment configuration.
+**Important**: All Python scripts should be run in the pixi runtime using `pixi run -e dev <command>` to ensure proper dependency isolation and environment configuration.
 
 ### Pixi tasks
 
@@ -27,6 +27,6 @@ pixi run check-all
 ### Testing
 
 ```bash
-# Run specific test file
-pixi run pytest tests/test_surveys.py
+# Run specific test file (must specify dev environment)
+pixi run -e dev pytest tests/test_surveys.py
 ```
