@@ -11,7 +11,7 @@ from numba import njit, prange
 
 from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
-from corrtracers.params import BiasBinding, Parameter
+from corrtracers.params import Parameter
 from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import safe_interpolate
 
@@ -386,6 +386,11 @@ class Kernel(ABC):
         return result
 
     @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        """Non-cosmological parameters owned by this kernel."""
+        return ()
+
+    @property
     def kernel(self) -> KernelInterpolator:
         """
         Access cached kernel.
@@ -574,36 +579,28 @@ class DensityKernel(NumberCountsKernel):
         self,
         z: npt.ArrayLike,
         nz: npt.ArrayLike,
-        bias: float | Parameter | BiasBinding = 1.0,
+        bias: Parameter,
     ):
+        if not isinstance(bias, Parameter):
+            raise TypeError(
+                f"bias must be a Parameter instance, got {type(bias).__name__}"
+            )
+        if bias.parameter_type != "bias":
+            raise ValueError(
+                f"bias parameter must have parameter_type='bias', got '{bias.parameter_type}'"
+            )
         super().__init__(z, nz)
-        if isinstance(bias, BiasBinding):
-            self.bias = bias.value
-            self.bias_binding = bias
-        elif isinstance(bias, Parameter):
-            self.bias_binding = BiasBinding.from_parameter(bias)
-            self.bias = self.bias_binding.value
-        else:
-            self.bias = float(bias)
-            self.bias_binding = None
+        self.bias: Parameter = bias
 
-    def bias_derivative_params(self) -> tuple[str, ...]:
-        """Return supported derivative labels for bias amplitude."""
-        if self.bias_binding is None:
-            return ("b1",)
-        if self.bias_binding.name == "b1":
-            return ("b1",)
-        return ("b1", self.bias_binding.name)
-
-    def supports_bias_derivative_param(self, param: str) -> bool:
-        """Check whether ``param`` matches this kernel's bias derivative label."""
-        return param in self.bias_derivative_params()
+    @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        return (self.bias,)
 
     @classmethod
     def from_survey(
         cls,
         survey: NumberCountsSurvey,
-        bias: float | Parameter | BiasBinding = 1.0,
+        bias: Parameter,
         z: npt.ArrayLike | None = None,
     ) -> "DensityKernel":
         """
@@ -679,7 +676,7 @@ class DensityKernel(NumberCountsKernel):
         dn_dchi = self._normalized_dn_dchi(cosmology, chi)
 
         # W^density(chi) = b(z) * dn/dchi
-        return self.bias * dn_dchi
+        return self.bias.value * dn_dchi
 
     def window_function_derivative(
         self, cosmology: BaseCosmology, param: str, chi: npt.NDArray | None = None
@@ -689,7 +686,7 @@ class DensityKernel(NumberCountsKernel):
         Parameters
         ----------
         param : str
-            Parameter name (``"b1"`` for galaxy bias).
+            Parameter name (``"b1"`` or the bias parameter's name).
         chi : npt.NDArray, optional
             Comoving distance array.
 
@@ -697,7 +694,7 @@ class DensityKernel(NumberCountsKernel):
         -------
         npt.NDArray
         """
-        if self.supports_bias_derivative_param(param):
+        if param == "b1" or param == self.bias.name:
             return self._base_window(cosmology, chi)
         raise ValueError(
             f"Unknown derivative param '{param}' for {type(self).__name__}"
@@ -710,21 +707,19 @@ class DensityPNGKernel(DensityKernel):
 
     Parameters
     ----------
-    cosmology : BaseCosmology
-        Cosmology instance
     z : array_like
         Redshift array
     nz : array_like
         Number density dn/dz (will be normalized internally)
-    bias : float or Parameter or BiasBinding, default=1.0
-        Scalar galaxy bias amplitude
-    f_NL : float, default=0.0
-        Local-type primordial non-Gaussianity parameter
+    bias : Parameter
+        Scalar galaxy bias amplitude (parameter_type must be "bias")
+    f_NL : Parameter
+        Local-type primordial non-Gaussianity parameter (parameter_type must be "fnl")
     p : float, default=1.0
         Universal relation parameter for PNG bias
-    bphi : float or Parameter or BiasBinding, optional
+    bphi : Parameter, optional
         PNG bias coefficient b_phi(z). If provided, bypasses the universal
-        relation b_phi = 2(b-p)delta_c.
+        relation b_phi = 2(b-p)delta_c. (parameter_type must be "bias")
     """
 
     transfer_function_type = TransferFunction.WEYL_POTENTIAL
@@ -733,75 +728,66 @@ class DensityPNGKernel(DensityKernel):
         self,
         z: npt.ArrayLike,
         nz: npt.ArrayLike,
-        bias: float | Parameter | BiasBinding = 1.0,
-        f_NL: float = 0.0,
+        bias: Parameter,
+        f_NL: Parameter,
         p: float = 1.0,
-        bphi: float | Parameter | BiasBinding | None = None,
+        bphi: Parameter | None = None,
     ):
+        if not isinstance(f_NL, Parameter):
+            raise TypeError(
+                f"f_NL must be a Parameter instance, got {type(f_NL).__name__}"
+            )
+        if f_NL.parameter_type != "fnl":
+            raise ValueError(
+                f"f_NL parameter must have parameter_type='fnl', got '{f_NL.parameter_type}'"
+            )
+        if bphi is not None:
+            if not isinstance(bphi, Parameter):
+                raise TypeError(
+                    f"bphi must be a Parameter instance or None, got {type(bphi).__name__}"
+                )
+            if bphi.parameter_type != "bias":
+                raise ValueError(
+                    f"bphi parameter must have parameter_type='bias', got '{bphi.parameter_type}'"
+                )
         super().__init__(z, nz, bias)
-        self.f_NL = f_NL
+        self.f_NL: Parameter = f_NL
         self.p = p
+        self.bphi: Parameter | None = bphi
 
-        bphi_value: float | None
-        if isinstance(bphi, BiasBinding):
-            self.bphi_binding = bphi
-            bphi_value = bphi.value
-        elif isinstance(bphi, Parameter):
-            self.bphi_binding = BiasBinding.from_parameter(bphi)
-            bphi_value = self.bphi_binding.value
-        else:
-            self.bphi_binding = None
-            bphi_value = bphi
-
-        # Store scalar bphi. None uses universality relation.
-        if bphi_value is None:
-            self.bphi = None
-            return
-
-        self.bphi = bphi_value
-
-    def bphi_derivative_params(self) -> tuple[str, ...]:
-        """Return supported derivative labels for PNG bias amplitude."""
-        if self.bphi is None:
-            return ()
-        if self.bphi_binding is None:
-            return ("bphi",)
-        if self.bphi_binding.name == "bphi":
-            return ("bphi",)
-        return ("bphi", self.bphi_binding.name)
-
-    def supports_bphi_derivative_param(self, param: str) -> bool:
-        """Check whether ``param`` matches this kernel's bphi derivative label."""
-        return param in self.bphi_derivative_params()
+    @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        base = super().parameters
+        if self.bphi is not None:
+            return (*base, self.f_NL, self.bphi)
+        return (*base, self.f_NL)
 
     @classmethod
     def from_survey(
         cls,
         survey: NumberCountsSurvey,
-        bias: float | Parameter | BiasBinding = 1.0,
+        bias: Parameter,
+        f_NL: Parameter,
         z: npt.ArrayLike | None = None,
-        f_NL: float = 0.0,
         p: float = 1.0,
-        bphi: float | Parameter | BiasBinding | None = None,
+        bphi: Parameter | None = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from a Survey instance.
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with redshift distribution
-        bias : float or Parameter or BiasBinding, default=1.0
+        bias : Parameter
             Scalar galaxy bias amplitude
+        f_NL : Parameter
+            Local-type primordial non-Gaussianity parameter
         z : array_like, optional
             Redshift array to interpolate to. If None, uses survey's z grid.
-        f_NL : float, default=0.0
-            Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
-        bphi : float or Parameter or BiasBinding, optional
+        bphi : Parameter, optional
             PNG bias coefficient b_phi(z). If provided, bypasses the
             universal relation b_phi = 2(b-p)delta_c.
 
@@ -820,9 +806,9 @@ class DensityPNGKernel(DensityKernel):
     def from_density_kernel(
         cls,
         density_kernel: DensityKernel,
-        f_NL: float = 0.0,
+        f_NL: Parameter,
         p: float = 1.0,
-        bphi: float | Parameter | BiasBinding | None = None,
+        bphi: Parameter | None = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from an existing DensityKernel.
@@ -835,11 +821,11 @@ class DensityPNGKernel(DensityKernel):
         ----------
         density_kernel : DensityKernel
             Existing density kernel to copy parameters from
-        f_NL : float, default=0.0
+        f_NL : Parameter
             Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
-        bphi : float or Parameter or BiasBinding, optional
+        bphi : Parameter, optional
             PNG bias coefficient b_phi(z). If provided, bypasses the
             universal relation b_phi = 2(b-p)delta_c.
 
@@ -847,28 +833,11 @@ class DensityPNGKernel(DensityKernel):
         -------
         DensityPNGKernel
             PNG kernel with parameters copied from density_kernel
-
-        Examples
-        --------
-        >>> # Create standard density kernel
-        >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-        >>>
-        >>> # Create companion PNG kernel with same setup
-        >>> png = DensityPNGKernel.from_density_kernel(
-        ...     density, f_NL=10.0, p=1.0
-        ... )
-        >>>
-        >>> # Or with explicit b_phi
-        >>> png_custom = DensityPNGKernel.from_density_kernel(
-        ...     density, f_NL=10.0, bphi=2.5
-        ... )
         """
         return cls(
             z=density_kernel.z,
             nz=density_kernel.nz,
-            bias=density_kernel.bias_binding
-            if density_kernel.bias_binding is not None
-            else density_kernel.bias,
+            bias=density_kernel.bias,
             f_NL=f_NL,
             p=p,
             bphi=bphi,
@@ -882,10 +851,10 @@ class DensityPNGKernel(DensityKernel):
             chi = self.chi(cosmology)
 
         if self.bphi is None:
-            bphi = 2 * (self.bias - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
+            bphi_val = 2 * (self.bias.value - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
         else:
-            bphi = self.bphi
-        return bphi * np.ones_like(chi)
+            bphi_val = self.bphi.value
+        return bphi_val * np.ones_like(chi)
 
     def window_function(
         self,
@@ -932,13 +901,13 @@ class DensityPNGKernel(DensityKernel):
             )
 
         # Early exit if no PNG signal
-        if self.f_NL == 0.0:
+        if self.f_NL.value == 0.0:
             return np.zeros_like(chi if chi is not None else self.chi(cosmology))
 
         bphi = self._get_bphi(cosmology, chi)
         dn_dchi = self._base_window(cosmology, chi)
 
-        return bphi * self.f_NL * dn_dchi
+        return bphi * self.f_NL.value * dn_dchi
 
     def window_function_derivative(
         self, cosmology: BaseCosmology, param: str, chi: npt.NDArray | None = None
@@ -947,17 +916,17 @@ class DensityPNGKernel(DensityKernel):
 
         Supported parameters:
 
-        - ``"f_NL"``: dW/df_NL = bphi * dn/dchi
-        - ``"bphi"``: dW/dbphi = f_NL * dn/dchi  (requires explicit bphi)
+        - ``"f_NL"`` or the f_NL parameter's name: dW/df_NL = bphi * dn/dchi
+        - The bphi parameter's name: dW/dbphi = f_NL * dn/dchi  (requires explicit bphi)
 
-        Falls back to ``DensityKernel.window_function_derivative`` for ``"b1"``.
+        Falls back to ``DensityKernel.window_function_derivative`` for bias parameters.
         """
         base = self._base_window(cosmology, chi)
-        if param == "f_NL":
+        if param == self.f_NL.name:
             bphi = self._get_bphi(cosmology, chi)
             return bphi * base
-        if self.supports_bphi_derivative_param(param):
-            return self.f_NL * base
+        if self.bphi is not None and param == self.bphi.name:
+            return self.f_NL.value * base
         return super().window_function_derivative(cosmology, param, chi)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:

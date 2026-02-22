@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from corrtracers.params import BiasBinding, CosmologyParams, Parameter
+from corrtracers.params import CosmologyParams, Parameter
 
 
 class TestCosmologyParamsCreation:
@@ -258,28 +258,40 @@ class TestCosmologyParamsSerialization:
         assert params.wa.value == params2.wa.value
 
 
-class TestBiasBinding:
-    """Tests for BiasBinding helper dataclass."""
+class TestParameterHashability:
+    """Tests for Parameter hashing and equality by name."""
 
-    def test_from_parameter_accepts_bias_parameter(self) -> None:
-        parameter = Parameter(
-            name="b_g1",
-            value=1.7,
-            parameter_type="bias",
-            latex_label=r"$b_{g,1}$",
-        )
-        binding = BiasBinding.from_parameter(parameter)
-        assert binding == BiasBinding(name="b_g1", value=1.7)
+    def test_hash_equal_for_same_name(self) -> None:
+        p1 = Parameter(name="b1", value=1.5, parameter_type="bias", latex_label="$b_1$")
+        p2 = Parameter(name="b1", value=2.0, parameter_type="bias", latex_label="$b_1$")
+        assert hash(p1) == hash(p2)
 
-    def test_from_parameter_allows_non_bias_parameter(self) -> None:
-        parameter = Parameter(
-            name="h",
-            value=0.67,
-            parameter_type="cosmology",
-            latex_label=r"$h$",
+    def test_eq_true_for_same_name(self) -> None:
+        p1 = Parameter(name="b1", value=1.5, parameter_type="bias", latex_label="$b_1$")
+        p2 = Parameter(name="b1", value=2.0, parameter_type="bias", latex_label="$b_1$")
+        assert p1 == p2
+
+    def test_eq_false_for_different_name(self) -> None:
+        p1 = Parameter(name="b1", value=1.5, parameter_type="bias", latex_label="$b_1$")
+        p2 = Parameter(name="b2", value=1.5, parameter_type="bias", latex_label="$b_2$")
+        assert p1 != p2
+
+    def test_usable_in_set(self) -> None:
+        p1 = Parameter(name="b1", value=1.5, parameter_type="bias", latex_label="$b_1$")
+        p2 = Parameter(name="b1", value=2.0, parameter_type="bias", latex_label="$b_1$")
+        p3 = Parameter(
+            name="f_NL", value=10.0, parameter_type="fnl", latex_label="$f_{NL}$"
         )
-        binding = BiasBinding.from_parameter(parameter)
-        assert binding == BiasBinding(name="h", value=0.67)
+        s = {p1, p2, p3}
+        assert len(s) == 2
+
+    def test_in_operator_by_name(self) -> None:
+        p1 = Parameter(name="b1", value=1.5, parameter_type="bias", latex_label="$b_1$")
+        p_lookup = Parameter(
+            name="b1", value=99.0, parameter_type="bias", latex_label="other"
+        )
+        params = (p1,)
+        assert p_lookup in params
 
 
 class TestCosmologyParamsCAMBConversion:

@@ -20,7 +20,7 @@ from corrtracers.kernel import (
     PeculiarVelocityKernel,
     WeakLensingKernel,
 )
-from corrtracers.params import BiasBinding, Parameter
+from corrtracers.params import Parameter
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey, Survey
 from corrtracers.tracers import TracerType
 
@@ -174,14 +174,15 @@ class Observable(ABC, Generic[S]):
         ells = np.asarray(ells)
         return np.ones_like(ells, dtype=float)
 
-    def supported_kernel_params(self) -> tuple[str, ...]:
-        """Return the parameter names supported by ``kernel_derivative``."""
+    @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        """Non-cosmological parameters owned by the kernels of this observable."""
         return ()
 
     def kernel_derivative(
         self,
         cosmology: BaseCosmology,
-        param: str,
+        param: Parameter,
         ells: npt.ArrayLike,
         grid: npt.ArrayLike,
         *,
@@ -191,8 +192,8 @@ class Observable(ABC, Generic[S]):
 
         Parameters
         ----------
-        param : str
-            Parameter name.
+        param : Parameter
+            Parameter to differentiate with respect to.
         ells : array_like
             Multipole array.
         grid : array_like
@@ -209,16 +210,15 @@ class Observable(ABC, Generic[S]):
             If the parameter is declared supported but no derivative
             implementation exists.
         """
-        supported = self.supported_kernel_params()
-        if param not in supported:
-            supported_str = ", ".join(supported) if supported else "<none>"
+        if param not in self.parameters:
+            param_names = ", ".join(p.name for p in self.parameters) or "<none>"
             raise ValueError(
-                f"Parameter '{param}' is not supported by {self.__class__.__name__}. "
-                f"Supported parameters: {supported_str}"
+                f"Parameter '{param.name}' is not supported by {self.__class__.__name__}. "
+                f"Supported parameters: {param_names}"
             )
         raise NotImplementedError(
             f"{self.__class__.__name__}.kernel_derivative() does not implement "
-            f"parameter '{param}'."
+            f"parameter '{param.name}'."
         )
 
     def _compute_kernel_interpolators(
@@ -433,13 +433,13 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         """
         super().__init__(survey, kernels)
 
-    def add_density_kernel(self, bias: float | Parameter | BiasBinding) -> Self:
+    def add_density_kernel(self, bias: Parameter) -> Self:
         """
         Add density kernel contribution.
 
         Parameters
         ----------
-        bias : float or Parameter or BiasBinding
+        bias : Parameter
             Scalar galaxy bias amplitude
 
         Returns
@@ -452,17 +452,17 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         return self
 
     def add_density_png_kernel(
-        self, bias: float | Parameter | BiasBinding, f_NL: float = 1, p: float = 1
+        self, bias: Parameter, f_NL: Parameter, p: float = 1
     ) -> Self:
         """
         Add density PNG kernel contribution.
 
         Parameters
         ----------
-        bias : float or Parameter or BiasBinding
+        bias : Parameter
             Scalar galaxy bias amplitude
-        f_NL : float, optional
-            Non-linear bias factor, by default 1
+        f_NL : Parameter
+            Non-linear bias factor
         p : float, optional
             Power law index, by default 1
 
@@ -477,7 +477,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
 
     @staticmethod
     def _evaluate_kernel(
-        kernel: DensityKernel | DensityPNGKernel,
+        kernel: Kernel,
         cosmology: BaseCosmology,
         ells: npt.NDArray[np.float64],
         grid: npt.NDArray[np.float64],
@@ -495,68 +495,38 @@ class NumberCounts(Observable[NumberCountsSurvey]):
             )
         raise ValueError(f"Unknown method '{method}'. Expected 'fftlog' or 'limber'.")
 
-    def supported_kernel_params(self) -> tuple[str, ...]:
-        supported: list[str] = []
-
-        density_kernels = [
-            kernel
-            for kernel in self.kernels
-            if isinstance(kernel, DensityKernel)
-            and not isinstance(kernel, DensityPNGKernel)
-        ]
-        png_kernels = [
-            kernel for kernel in self.kernels if isinstance(kernel, DensityPNGKernel)
-        ]
-        has_png = len(png_kernels) > 0
-
-        for kernel in density_kernels:
-            for param in kernel.bias_derivative_params():
-                if param not in supported:
-                    supported.append(param)
-        if has_png:
-            for kernel in png_kernels:
-                for param in kernel.bphi_derivative_params():
-                    if param not in supported:
-                        supported.append(param)
-            supported.append("f_NL")
-
-        return tuple(supported)
+    @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        """All non-cosmological parameters from all kernels, deduplicated by name."""
+        seen: set[Parameter] = set()
+        for kernel in self.kernels:
+            seen.update(kernel.parameters)
+        return tuple(seen)
 
     def kernel_derivative(
         self,
         cosmology: BaseCosmology,
-        param: str,
+        param: Parameter,
         ells: npt.ArrayLike,
         grid: npt.ArrayLike,
         *,
         method: Literal["fftlog", "limber"],
     ) -> npt.NDArray:
-        supported = self.supported_kernel_params()
-        if param not in supported:
-            supported_str = ", ".join(supported) if supported else "<none>"
+        if param not in self.parameters:
+            param_names = ", ".join(p.name for p in self.parameters) or "<none>"
             raise ValueError(
-                f"Parameter '{param}' is not supported by {self.__class__.__name__}. "
-                f"Supported parameters: {supported_str}"
+                f"Parameter '{param.name}' is not supported by {self.__class__.__name__}. "
+                f"Supported parameters: {param_names}"
             )
 
         ells_arr = np.asarray(ells, dtype=np.float64)
         grid_arr = np.asarray(grid, dtype=np.float64)
         derivative = np.zeros((ells_arr.size, grid_arr.size), dtype=np.float64)
 
-        context = KernelEvalContext(derivative_param=param)
+        context = KernelEvalContext(derivative_param=param.name)
 
         for kernel in self.kernels:
-            if (
-                isinstance(kernel, DensityKernel)
-                and not isinstance(kernel, DensityPNGKernel)
-                and kernel.supports_bias_derivative_param(param)
-            ):
-                derivative += self._evaluate_kernel(
-                    kernel, cosmology, ells_arr, grid_arr, method, context
-                )
-            elif isinstance(kernel, DensityPNGKernel) and (
-                param == "f_NL" or kernel.supports_bphi_derivative_param(param)
-            ):
+            if param in kernel.parameters:
                 derivative += self._evaluate_kernel(
                     kernel, cosmology, ells_arr, grid_arr, method, context
                 )

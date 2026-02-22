@@ -7,8 +7,9 @@ with methods for serialization and backend-specific conversion.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
-from typing import Any, Self
+from typing import Any, Self, Literal, Generator
 
 import numpy as np
 
@@ -20,44 +21,67 @@ def unbounded_tuple() -> tuple[float, float]:
     return (-np.inf, np.inf)
 
 
-@dataclass
+ParameterType = Literal["cosmology", "bias", "fnl"]
+
+
+@dataclass(eq=False)
 class Parameter:
     name: str
     value: float
+    parameter_type: ParameterType
     latex_label: str
     bounds: tuple[float, float] = field(default_factory=unbounded_tuple)
     is_active: bool = field(default=False)
+    finite_differencing_step: float = 1e-3
+    finite_differencing_is_relative: bool = True
 
-    def shift(self, delta: float = 1e-3, relative: bool = False) -> Self:
+    def __hash__(self) -> int:
+        return hash(self.name)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Parameter):
+            return self.name == other.name
+        return NotImplemented
+
+    @property
+    def is_fnl(self) -> bool:
+        return self.parameter_type == "fnl"
+
+    @property
+    def is_cosmological_parameter(self) -> bool:
+        return self.parameter_type == "cosmology"
+
+    @property
+    def is_bias_parameter(self) -> bool:
+        return self.parameter_type == "bias"
+
+    @contextmanager
+    def shift(
+        self, direction: Literal["left", "right"]
+    ) -> Generator[Parameter, None, None]:
         """
         Return a new Parameter with the value shifted.
-
-        Parameters
-        ----------
-        delta : float
-            Amount to shift the parameter.
-        relative : bool, optional
-            If True, delta is interpreted as a fractional change
-            (value *= 1 + delta). If False, delta is added directly
-            (value += delta). Default is False.
 
         Returns
         -------
         Parameter
             New Parameter instance with shifted value.
         """
+        delta = self.finite_differencing_step
+        if direction == "left":
+            delta = -delta
+        relative = self.finite_differencing_is_relative
         if relative:
             new_value = self.value * (1 + delta)
         else:
             new_value = self.value + delta
         new_value = np.clip(new_value, self.bounds[0], self.bounds[1]).item()
-        return Parameter(
-            name=self.name,
-            value=new_value,
-            latex_label=self.latex_label,
-            bounds=self.bounds,
-            is_active=self.is_active,
-        )
+        original_value = self.value
+        try:
+            self.value = new_value
+            yield self
+        finally:
+            self.value = original_value
 
     def to_dict(self) -> dict[str, str | float | tuple[float, float] | bool]:
         """
@@ -77,7 +101,7 @@ class Parameter:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Parameter":
+    def from_dict(cls, d: dict[str, Any]) -> Self:
         """
         Create Parameter from a dictionary.
 
@@ -94,23 +118,11 @@ class Parameter:
         return cls(
             name=d["name"],
             value=d["value"],
+            parameter_type=d["parameter_type"],
             latex_label=d["latex_label"],
             bounds=d.get("bounds", unbounded_tuple()),
             is_active=d.get("is_active", False),
         )
-
-
-@dataclass(frozen=True, slots=True)
-class BiasBinding:
-    """Immutable bias-parameter binding used by tracer kernels."""
-
-    name: str
-    value: float
-
-    @classmethod
-    def from_parameter(cls, parameter: Parameter) -> BiasBinding:
-        """Create a bias binding from a ``Parameter``."""
-        return cls(name=parameter.name, value=parameter.value)
 
 
 @dataclass
@@ -164,40 +176,68 @@ class CosmologyParams:
         Omega_k: float = 0.0,
         w0: float = -1.0,
         wa: float = 0.0,
-    ) -> "CosmologyParams":
+    ) -> Self:
         return cls(
-            h=Parameter(name="h", value=h, latex_label=r"$h$", bounds=(0.4, 1.0)),
+            h=Parameter(
+                name="h",
+                value=h,
+                parameter_type="cosmology",
+                latex_label=r"$h$",
+                bounds=(0.4, 1.0),
+            ),
             Omega_b=Parameter(
                 name="Omega_b",
                 value=Omega_b,
+                parameter_type="cosmology",
                 latex_label=r"$\Omega_b$",
                 bounds=(0.0, 1.0),
             ),
             Omega_c=Parameter(
                 name="Omega_c",
                 value=Omega_c,
+                parameter_type="cosmology",
                 latex_label=r"$\Omega_c$",
                 bounds=(0.0, 1.0),
             ),
             A_s=Parameter(
                 name="A_s",
                 value=A_s,
+                parameter_type="cosmology",
                 latex_label=r"$A_s$",
                 bounds=(1e-10, 1e-8),
             ),
             n_s=Parameter(
-                name="n_s", value=n_s, latex_label=r"$n_s$", bounds=(0.8, 1.2)
+                name="n_s",
+                value=n_s,
+                parameter_type="cosmology",
+                latex_label=r"$n_s$",
+                bounds=(0.8, 1.2),
             ),
-            Neff=Parameter(name="Neff", value=Neff, latex_label=r"$N_\mathrm{eff}$"),
+            Neff=Parameter(
+                name="Neff",
+                value=Neff,
+                parameter_type="cosmology",
+                latex_label=r"$N_\mathrm{eff}$",
+            ),
             m_nu=Parameter(
                 name="m_nu",
                 value=m_nu,
+                parameter_type="cosmology",
                 latex_label=r"$\sum m_\nu$",
                 bounds=(0.0, np.inf),
             ),
-            Omega_k=Parameter(name="Omega_k", value=Omega_k, latex_label=r"$\Omega_k$"),
-            w0=Parameter(name="w0", value=w0, latex_label=r"$w_0$"),
-            wa=Parameter(name="wa", value=wa, latex_label=r"$w_a$"),
+            Omega_k=Parameter(
+                name="Omega_k",
+                value=Omega_k,
+                parameter_type="cosmology",
+                latex_label=r"$\Omega_k$",
+            ),
+            w0=Parameter(
+                name="w0", value=w0, parameter_type="cosmology", latex_label=r"$w_0$"
+            ),
+            wa=Parameter(
+                name="wa", value=wa, parameter_type="cosmology", latex_label=r"$w_a$"
+            ),
         )
 
     @classmethod
@@ -420,6 +460,7 @@ class ParameterList:
             new_cosmo_kwargs[param_name] = Parameter(
                 name=old_param.name,
                 value=old_param.value,
+                parameter_type=old_param.parameter_type,
                 latex_label=old_param.latex_label,
                 bounds=old_param.bounds,
                 is_active=param_name in names_set,
@@ -431,6 +472,7 @@ class ParameterList:
             Parameter(
                 name=p.name,
                 value=p.value,
+                parameter_type=p.parameter_type,
                 latex_label=p.latex_label,
                 bounds=p.bounds,
                 is_active=p.name in names_set,

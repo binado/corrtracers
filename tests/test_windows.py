@@ -7,8 +7,21 @@ import pytest
 
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.kernel import DensityKernel, DensityPNGKernel, PeculiarVelocityKernel
+from corrtracers.params import Parameter
 from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.windows import GaussianWindow, TopHatWindow, WindowFunction
+
+
+def _bias(value: float = 1.5) -> Parameter:
+    return Parameter(
+        name="b1", value=value, parameter_type="bias", latex_label=r"$b_1$"
+    )
+
+
+def _fnl(value: float = 10.0) -> Parameter:
+    return Parameter(
+        name="f_NL", value=value, parameter_type="fnl", latex_label=r"$f_\mathrm{NL}$"
+    )
 
 
 class TestTopHatWindow:
@@ -143,38 +156,35 @@ class TestApplyWindow:
     def test_density_kernel_preserves_bias(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """Test DensityKernel.apply_window preserves bias."""
-        bias = 1.5
-        kernel = DensityKernel.from_survey(cosmology, survey, bias=bias)
+        """Test DensityKernel.apply_window preserves bias Parameter."""
+        kernel = DensityKernel.from_survey(survey, bias=_bias())
         window = TopHatWindow(z_center=0.5, z_width=0.2)
 
         binned = kernel.apply_window(window)
 
         assert isinstance(binned, DensityKernel)
-        np.testing.assert_array_equal(binned.bias, kernel.bias)
+        assert binned.bias is kernel.bias
         assert binned is not kernel
 
     def test_density_png_kernel_preserves_params(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
         """Test DensityPNGKernel.apply_window preserves f_NL and p."""
-        kernel = DensityPNGKernel.from_survey(
-            cosmology, survey, bias=1.5, f_NL=10.0, p=1.6
-        )
+        kernel = DensityPNGKernel.from_survey(survey, bias=_bias(), f_NL=_fnl(), p=1.6)
         window = GaussianWindow(z_center=0.5, sigma=0.1)
 
         binned = kernel.apply_window(window)
 
         assert isinstance(binned, DensityPNGKernel)
-        assert binned.f_NL == kernel.f_NL
+        assert binned.f_NL is kernel.f_NL
         assert binned.p == kernel.p
-        np.testing.assert_array_equal(binned.bias, kernel.bias)
+        assert binned.bias is kernel.bias
 
     def test_peculiar_velocity_kernel_apply_window(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
         """Test PeculiarVelocityKernel.apply_window works."""
-        kernel = PeculiarVelocityKernel.from_survey(cosmology, survey)
+        kernel = PeculiarVelocityKernel.from_survey(survey)
         window = TopHatWindow(z_center=0.5, z_width=0.2)
 
         binned = kernel.apply_window(window)
@@ -186,7 +196,7 @@ class TestApplyWindow:
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
         """Test apply_window correctly modifies n(z)."""
-        kernel = DensityKernel.from_survey(cosmology, survey, bias=1.0)
+        kernel = DensityKernel.from_survey(survey, bias=_bias(1.0))
         window = TopHatWindow(z_center=0.5, z_width=0.2)
 
         binned = kernel.apply_window(window)
@@ -198,7 +208,7 @@ class TestApplyWindow:
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
         """Test apply_window clears the kernel cache."""
-        kernel = DensityKernel.from_survey(cosmology, survey, bias=1.0)
+        kernel = DensityKernel.from_survey(survey, bias=_bias(1.0))
         window = TopHatWindow(z_center=0.5, z_width=0.2)
 
         binned = kernel.apply_window(window)
@@ -209,7 +219,7 @@ class TestApplyWindow:
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
         """Test apply_window doesn't modify original kernel."""
-        kernel = DensityKernel.from_survey(cosmology, survey, bias=1.0)
+        kernel = DensityKernel.from_survey(survey, bias=_bias(1.0))
         original_nz = kernel.nz.copy()
         window = TopHatWindow(z_center=0.5, z_width=0.2)
 
