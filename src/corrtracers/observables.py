@@ -514,8 +514,10 @@ class NumberCounts(Observable[NumberCountsSurvey]):
                 if param not in supported:
                     supported.append(param)
         if has_png:
-            if all(kernel.bphi is not None for kernel in png_kernels):
-                supported.append("bphi")
+            for kernel in png_kernels:
+                for param in kernel.bphi_derivative_params():
+                    if param not in supported:
+                        supported.append(param)
             supported.append("f_NL")
 
         return tuple(supported)
@@ -552,7 +554,9 @@ class NumberCounts(Observable[NumberCountsSurvey]):
                 derivative += self._evaluate_kernel(
                     kernel, cosmology, ells_arr, grid_arr, method, context
                 )
-            elif isinstance(kernel, DensityPNGKernel) and param in {"bphi", "f_NL"}:
+            elif isinstance(kernel, DensityPNGKernel) and (
+                param == "f_NL" or kernel.supports_bphi_derivative_param(param)
+            ):
                 derivative += self._evaluate_kernel(
                     kernel, cosmology, ells_arr, grid_arr, method, context
                 )

@@ -18,6 +18,7 @@ from corrtracers.kernel import (
     DensityPNGKernel,
     WeakLensingKernel,
 )
+from corrtracers.params import BiasBinding, Parameter
 from corrtracers.observables import WeakLensing
 from corrtracers.surveys import NumberCountsSurvey
 
@@ -204,28 +205,6 @@ class TestDensityPNGKernelBphi:
 
         np.testing.assert_allclose(window, expected_window, rtol=1e-10)
 
-    def test_bphi_array_with_matching_shape(
-        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
-    ):
-        """Array bphi with matching shape should work."""
-        z = survey.z
-        bphi_array = 2.0 + 0.5 * z  # Redshift-dependent
-
-        kernel = DensityPNGKernel.from_survey(
-            survey, bias=1.5, f_NL=10.0, bphi=bphi_array
-        )
-
-        np.testing.assert_array_equal(kernel.bphi, bphi_array)
-
-    def test_bphi_array_wrong_shape_raises_error(
-        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
-    ):
-        """Array bphi with wrong shape should raise ValueError."""
-        bphi_wrong = np.array([1.0, 2.0, 3.0])  # Wrong length
-
-        with pytest.raises(ValueError, match="bphi array shape.*does not match"):
-            DensityPNGKernel.from_survey(survey, bias=1.5, f_NL=10.0, bphi=bphi_wrong)
-
     def test_bphi_zero(self, cosmology: CAMBCosmology, survey: NumberCountsSurvey):
         """Test bphi=0.0 produces zero window function."""
         kernel = DensityPNGKernel.from_survey(survey, bias=1.5, f_NL=10.0, bphi=0.0)
@@ -262,16 +241,11 @@ class TestDensityPNGKernelBphi:
 
         np.testing.assert_allclose(window, 0.0, atol=1e-15)
 
-    def test_bphi_interpolation_with_custom_chi(
+    def test_bphi_scalar_with_custom_chi(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """Test bphi is properly interpolated when evaluating at custom chi."""
-        z = survey.z
-        bphi_array = 2.0 + 0.5 * z  # Redshift-dependent
-
-        kernel = DensityPNGKernel.from_survey(
-            survey, bias=1.5, f_NL=10.0, bphi=bphi_array
-        )
+        """Scalar bphi should evaluate correctly on custom chi arrays."""
+        kernel = DensityPNGKernel.from_survey(survey, bias=1.5, f_NL=10.0, bphi=2.5)
 
         # Evaluate at different chi points
         chi_custom = kernel.chi(cosmology)[::10]  # Subsample
@@ -282,18 +256,50 @@ class TestDensityPNGKernelBphi:
         # Should be non-zero where there's signal
         assert np.any(window != 0.0)
 
-    def test_bphi_scalar_broadcasts_to_array(
+    def test_bphi_scalar_is_stored_as_scalar(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """Test scalar bphi is broadcast to match z array shape."""
+        """Scalar bphi should stay scalar internally."""
         bphi_scalar = 2.5
         kernel = DensityPNGKernel.from_survey(
             survey, bias=1.5, f_NL=10.0, bphi=bphi_scalar
         )
 
-        # bphi should be converted to array matching z shape
-        assert kernel.bphi.shape == kernel.z.shape
-        np.testing.assert_array_equal(kernel.bphi, bphi_scalar * np.ones_like(kernel.z))
+        assert kernel.bphi == pytest.approx(bphi_scalar)
+
+    def test_bphi_parameter_creates_binding(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        """Parameter-valued bphi should be bound and used as explicit bphi."""
+        bphi_param = Parameter(
+            name="bphi_g1",
+            value=3.5,
+            parameter_type="bias",
+            latex_label=r"$b_{\phi,1}$",
+        )
+        kernel = DensityPNGKernel.from_survey(
+            survey, bias=1.5, f_NL=10.0, p=1.0, bphi=bphi_param
+        )
+
+        assert kernel.bphi_binding is not None
+        assert kernel.bphi_binding.name == "bphi_g1"
+        assert kernel.bphi_binding.value == pytest.approx(3.5)
+        assert kernel.bphi == pytest.approx(3.5)
+
+    def test_bphi_bias_binding_uses_binding_value(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        """BiasBinding-valued bphi should be used as explicit bphi."""
+        kernel = DensityPNGKernel.from_survey(
+            survey,
+            bias=1.5,
+            f_NL=10.0,
+            p=1.0,
+            bphi=BiasBinding(name="bphi_g1", value=2.7),
+        )
+
+        assert kernel.bphi_binding == BiasBinding(name="bphi_g1", value=2.7)
+        assert kernel.bphi == pytest.approx(2.7)
 
 
 class TestDensityPNGKernelFromDensityKernel:
@@ -322,7 +328,7 @@ class TestDensityPNGKernelFromDensityKernel:
 
         assert png.f_NL == 20.0
         assert png.p == 1.3
-        np.testing.assert_array_equal(png.bphi, 2.5 * np.ones_like(png.z))
+        assert png.bphi == pytest.approx(2.5)
 
     def test_default_png_parameters(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
@@ -358,17 +364,6 @@ class TestDensityPNGKernelFromDensityKernel:
 
         with pytest.raises(TypeError):
             DensityKernel.from_survey(survey, bias=bias_array)
-
-    def test_with_bphi_array(
-        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
-    ):
-        """Test factory method with array bphi."""
-        density = DensityKernel.from_survey(survey, bias=1.5)
-        bphi_array = 2.0 + 0.3 * survey.z
-
-        png = DensityPNGKernel.from_density_kernel(density, f_NL=10.0, bphi=bphi_array)
-
-        np.testing.assert_array_equal(png.bphi, bphi_array)
 
     def test_window_function_consistency(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
@@ -411,7 +406,7 @@ class TestDensityPNGKernelIntegration:
 
         # Should preserve bphi
         if kernel.bphi is not None:
-            np.testing.assert_array_equal(binned.bphi, kernel.bphi)
+            assert binned.bphi == pytest.approx(kernel.bphi)
 
     def test_equivalence_universal_relation_vs_explicit_bphi(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey

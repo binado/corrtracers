@@ -722,9 +722,9 @@ class DensityPNGKernel(DensityKernel):
         Local-type primordial non-Gaussianity parameter
     p : float, default=1.0
         Universal relation parameter for PNG bias
-    bphi : float or array_like, optional
+    bphi : float or Parameter or BiasBinding, optional
         PNG bias coefficient b_phi(z). If provided, bypasses the universal
-        relation b_phi = 2(b-p)delta_c. Can be a scalar or array matching z shape.
+        relation b_phi = 2(b-p)delta_c.
     """
 
     transfer_function_type = TransferFunction.WEYL_POTENTIAL
@@ -736,25 +736,43 @@ class DensityPNGKernel(DensityKernel):
         bias: float | Parameter | BiasBinding = 1.0,
         f_NL: float = 0.0,
         p: float = 1.0,
-        bphi: float | npt.ArrayLike | None = None,
+        bphi: float | Parameter | BiasBinding | None = None,
     ):
         super().__init__(z, nz, bias)
         self.f_NL = f_NL
         self.p = p
 
-        # Store bphi and validate shape if array
-        if bphi is not None:
-            self.bphi = np.asarray(bphi)
-            if self.bphi.ndim == 0:
-                # Scalar case: broadcast to match z array
-                self.bphi = self.bphi * np.ones_like(self.z)
-            if self.bphi.shape != self.z.shape:
-                raise ValueError(
-                    f"bphi array shape {self.bphi.shape} does not match "
-                    f"redshift shape {self.z.shape}"
-                )
+        bphi_value: float | None
+        if isinstance(bphi, BiasBinding):
+            self.bphi_binding = bphi
+            bphi_value = bphi.value
+        elif isinstance(bphi, Parameter):
+            self.bphi_binding = BiasBinding.from_parameter(bphi)
+            bphi_value = self.bphi_binding.value
         else:
+            self.bphi_binding = None
+            bphi_value = bphi
+
+        # Store scalar bphi. None uses universality relation.
+        if bphi_value is None:
             self.bphi = None
+            return
+
+        self.bphi = bphi_value
+
+    def bphi_derivative_params(self) -> tuple[str, ...]:
+        """Return supported derivative labels for PNG bias amplitude."""
+        if self.bphi is None:
+            return ()
+        if self.bphi_binding is None:
+            return ("bphi",)
+        if self.bphi_binding.name == "bphi":
+            return ("bphi",)
+        return ("bphi", self.bphi_binding.name)
+
+    def supports_bphi_derivative_param(self, param: str) -> bool:
+        """Check whether ``param`` matches this kernel's bphi derivative label."""
+        return param in self.bphi_derivative_params()
 
     @classmethod
     def from_survey(
@@ -764,7 +782,7 @@ class DensityPNGKernel(DensityKernel):
         z: npt.ArrayLike | None = None,
         f_NL: float = 0.0,
         p: float = 1.0,
-        bphi: float | npt.ArrayLike | None = None,
+        bphi: float | Parameter | BiasBinding | None = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from a Survey instance.
@@ -783,7 +801,7 @@ class DensityPNGKernel(DensityKernel):
             Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
-        bphi : float or array_like, optional
+        bphi : float or Parameter or BiasBinding, optional
             PNG bias coefficient b_phi(z). If provided, bypasses the
             universal relation b_phi = 2(b-p)delta_c.
 
@@ -804,7 +822,7 @@ class DensityPNGKernel(DensityKernel):
         density_kernel: DensityKernel,
         f_NL: float = 0.0,
         p: float = 1.0,
-        bphi: float | npt.ArrayLike | None = None,
+        bphi: float | Parameter | BiasBinding | None = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from an existing DensityKernel.
@@ -821,7 +839,7 @@ class DensityPNGKernel(DensityKernel):
             Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
-        bphi : float or array_like, optional
+        bphi : float or Parameter or BiasBinding, optional
             PNG bias coefficient b_phi(z). If provided, bypasses the
             universal relation b_phi = 2(b-p)delta_c.
 
@@ -862,20 +880,12 @@ class DensityPNGKernel(DensityKernel):
         """Resolve bphi from explicit value or universal relation."""
         if chi is None:
             chi = self.chi(cosmology)
-            bias = self.bias
-            bphi = self.bphi
-        else:
-            bias = self.bias
-            if self.bphi is not None:
-                bphi = safe_interpolate(
-                    self.chi(cosmology), self.bphi, chi, fill_value=0.0
-                )
-            else:
-                bphi = None
 
-        if bphi is None:
-            bphi = 2 * (bias - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
-        return bphi
+        if self.bphi is None:
+            bphi = 2 * (self.bias - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
+        else:
+            bphi = self.bphi
+        return bphi * np.ones_like(chi)
 
     def window_function(
         self,
@@ -946,7 +956,7 @@ class DensityPNGKernel(DensityKernel):
         if param == "f_NL":
             bphi = self._get_bphi(cosmology, chi)
             return bphi * base
-        if param == "bphi":
+        if self.supports_bphi_derivative_param(param):
             return self.f_NL * base
         return super().window_function_derivative(cosmology, param, chi)
 

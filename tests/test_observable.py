@@ -143,6 +143,18 @@ def test_supported_kernel_params_number_counts(
     assert set(obs.supported_kernel_params()) == {"b1", "bphi", "f_NL"}
 
 
+def test_supported_kernel_params_include_named_bphi_binding(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
+    density = DensityKernel.from_survey(survey, bias=1.5)
+    png = DensityPNGKernel.from_density_kernel(
+        density, f_NL=10.0, p=1.0, bphi=BiasBinding(name="bphi_g1", value=2.0)
+    )
+    obs = GalaxyClustering(survey, kernels=[density, png])
+
+    assert set(obs.supported_kernel_params()) == {"b1", "bphi", "bphi_g1", "f_NL"}
+
+
 def test_kernel_derivative_raises_for_unsupported_param(
     cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
 ) -> None:
@@ -184,4 +196,28 @@ def test_kernel_derivative_accepts_named_bias_parameter(
     k = np.array([0.01, 0.05, 0.1])
     d_named = obs.kernel_derivative(cosmology, "b_g1", ells, k, method="fftlog")
     d_legacy = obs.kernel_derivative(cosmology, "b1", ells, k, method="fftlog")
+    np.testing.assert_allclose(d_named, d_legacy)
+
+
+def test_kernel_derivative_accepts_named_bphi_parameter(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
+    density = DensityKernel.from_survey(survey, bias=1.5)
+    png = DensityPNGKernel.from_density_kernel(
+        density,
+        f_NL=10.0,
+        p=1.0,
+        bphi=Parameter(
+            name="bphi_g1",
+            value=2.0,
+            parameter_type="bias",
+            latex_label=r"$b_{\phi,1}$",
+        ),
+    )
+    obs = GalaxyClustering(survey, kernels=[png])
+
+    ells = np.array([10.0, 20.0, 30.0])
+    k = np.array([0.01, 0.05, 0.1])
+    d_named = obs.kernel_derivative(cosmology, "bphi_g1", ells, k, method="fftlog")
+    d_legacy = obs.kernel_derivative(cosmology, "bphi", ells, k, method="fftlog")
     np.testing.assert_allclose(d_named, d_legacy)
