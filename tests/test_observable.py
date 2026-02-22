@@ -66,8 +66,7 @@ def test_instantiation_velocity(
 def test_instantiation_cmb(
     cosmology: "BaseCosmology", cmb_survey: "CMBLensingSurvey"
 ) -> None:
-    z_kernel = np.linspace(0.01, 10, 50)
-    kernel = CMBLensingKernel(z_kernel, z_star=1100.0)
+    kernel = CMBLensingKernel(z_star=1100.0)
     obs = CMBLensing(cmb_survey, kernels=[kernel])
 
     assert obs.tracer_type == TracerType.CMB_LENSING

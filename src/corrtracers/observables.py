@@ -221,6 +221,15 @@ class Observable(ABC, Generic[S]):
             f"parameter '{param.name}'."
         )
 
+    def _get_kernel_z(self, kernel: Kernel) -> npt.NDArray:
+        """Return the redshift grid to use when computing a kernel.
+
+        The default implementation reads ``kernel.z``, which is available on all
+        ``NumberCountsKernel`` subclasses. Observables that use kernels without a
+        stored z-grid (e.g. ``CMBLensing``) must override this method.
+        """
+        return kernel.z  # type: ignore[attr-defined]
+
     def _compute_kernel_interpolators(
         self,
         cosmology: BaseCosmology,
@@ -254,7 +263,8 @@ class Observable(ABC, Generic[S]):
 
         kernel_results: list[KernelInterpolator] = []
         for kernel_contrib in self.kernels:
-            kernel_contrib.compute_kernel(ells, cosmology=cosmology, **kwargs)
+            z = self._get_kernel_z(kernel_contrib)
+            kernel_contrib.compute_kernel(ells, cosmology=cosmology, z=z, **kwargs)
             kernel_results.append(kernel_contrib.kernel)
 
         self._kernel_cache[cache_key] = kernel_results
@@ -486,7 +496,9 @@ class NumberCounts(Observable[NumberCountsSurvey]):
     ) -> npt.NDArray[np.float64]:
         """Evaluate a single kernel contribution on a target grid."""
         if method == "fftlog":
-            kernel.compute_kernel(ells, cosmology=cosmology, context=context)
+            kernel.compute_kernel(
+                ells, cosmology=cosmology, z=kernel.z, context=context
+            )  # type: ignore[attr-defined]
             return np.asarray(kernel.kernel(grid, ells), dtype=np.float64)
         if method == "limber":
             return np.asarray(
@@ -771,9 +783,20 @@ class CMBLensing(Observable[CMBLensingSurvey]):
         npoints: int = 1024,
     ):
         if kernels is None:
-            kernel = CMBLensingKernel(z_star=z_star, zmin=zmin, npoints=npoints)
+            kernel = CMBLensingKernel(z_star=z_star)
             kernels = [kernel]
+        else:
+            # Infer z_star from the first CMBLensingKernel found
+            for k in kernels:
+                if isinstance(k, CMBLensingKernel):
+                    z_star = k.z_star
+                    break
+        self._z_grid = np.geomspace(zmin, z_star, npoints)
         super().__init__(survey, kernels)
+
+    def _get_kernel_z(self, kernel: Kernel) -> npt.NDArray:
+        """Return the z-grid for CMB lensing kernel integration."""
+        return self._z_grid
 
     @property
     def cmb_lensing_kernel(self) -> CMBLensingKernel:

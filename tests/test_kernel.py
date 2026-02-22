@@ -196,10 +196,11 @@ class TestDensityPNGKernelBphi:
             survey, bias=_bias(bias_val), f_NL=_fnl(f_NL_val), p=p, bphi=None
         )
 
-        window = kernel.window_function(cosmology)
+        chi = cosmology.comoving_radial_distance(kernel.z)
+        window = kernel.window_function(cosmology, chi)
 
         expected_bphi = 2 * (bias_val - p) * SPHERICAL_COLLAPSE_THRESHOLD
-        dn_dchi = kernel._normalized_dn_dchi(cosmology, kernel.chi(cosmology))
+        dn_dchi = kernel._normalized_dn_dchi(cosmology, chi)
         expected_window = expected_bphi * f_NL_val * dn_dchi
 
         np.testing.assert_allclose(window, expected_window, rtol=1e-10)
@@ -214,9 +215,10 @@ class TestDensityPNGKernelBphi:
             survey, bias=_bias(), f_NL=_fnl(f_NL_val), p=1.0, bphi=_bphi(bphi_val)
         )
 
-        window = kernel.window_function(cosmology)
+        chi = cosmology.comoving_radial_distance(kernel.z)
+        window = kernel.window_function(cosmology, chi)
 
-        dn_dchi = kernel._normalized_dn_dchi(cosmology, kernel.chi(cosmology))
+        dn_dchi = kernel._normalized_dn_dchi(cosmology, chi)
         expected_window = bphi_val * f_NL_val * dn_dchi
 
         np.testing.assert_allclose(window, expected_window, rtol=1e-10)
@@ -227,7 +229,8 @@ class TestDensityPNGKernelBphi:
             survey, bias=_bias(), f_NL=_fnl(), bphi=_bphi(0.0)
         )
 
-        window = kernel.window_function(cosmology)
+        chi = cosmology.comoving_radial_distance(kernel.z)
+        window = kernel.window_function(cosmology, chi)
 
         np.testing.assert_allclose(window, 0.0, atol=1e-15)
 
@@ -239,9 +242,10 @@ class TestDensityPNGKernelBphi:
             survey, bias=_bias(), f_NL=_fnl(f_NL_val), bphi=_bphi(bphi_val)
         )
 
-        window = kernel.window_function(cosmology)
+        chi = cosmology.comoving_radial_distance(kernel.z)
+        window = kernel.window_function(cosmology, chi)
 
-        dn_dchi = kernel._normalized_dn_dchi(cosmology, kernel.chi(cosmology))
+        dn_dchi = kernel._normalized_dn_dchi(cosmology, chi)
         expected_window = bphi_val * f_NL_val * dn_dchi
 
         np.testing.assert_allclose(window, expected_window, rtol=1e-10)
@@ -255,7 +259,8 @@ class TestDensityPNGKernelBphi:
             survey, bias=_bias(), f_NL=_fnl(0.0), bphi=_bphi(3.5)
         )
 
-        window = kernel.window_function(cosmology)
+        chi = cosmology.comoving_radial_distance(kernel.z)
+        window = kernel.window_function(cosmology, chi)
 
         np.testing.assert_allclose(window, 0.0, atol=1e-15)
 
@@ -267,7 +272,7 @@ class TestDensityPNGKernelBphi:
             survey, bias=_bias(), f_NL=_fnl(), bphi=_bphi()
         )
 
-        chi_custom = kernel.chi(cosmology)[::10]
+        chi_custom = cosmology.comoving_radial_distance(kernel.z)[::10]
         window = kernel.window_function(cosmology, chi_custom)
 
         assert window.shape == chi_custom.shape
@@ -376,9 +381,10 @@ class TestDensityPNGKernelFromDensityKernel:
         density = DensityKernel.from_survey(survey, bias=_bias())
         png = DensityPNGKernel.from_density_kernel(density, f_NL=_fnl(), p=1.0)
 
-        window = png.window_function(cosmology)
+        chi = cosmology.comoving_radial_distance(png.z)
+        window = png.window_function(cosmology, chi)
 
-        assert window.shape == png.chi(cosmology).shape
+        assert window.shape == chi.shape
         assert np.any(window != 0.0)
 
 
@@ -426,8 +432,9 @@ class TestDensityPNGKernelIntegration:
             bphi=_bphi(bphi_explicit),
         )
 
-        window_universal = kernel_universal.window_function(cosmology)
-        window_explicit = kernel_explicit.window_function(cosmology)
+        chi = cosmology.comoving_radial_distance(kernel_universal.z)
+        window_universal = kernel_universal.window_function(cosmology, chi)
+        window_explicit = kernel_explicit.window_function(cosmology, chi)
 
         np.testing.assert_allclose(window_universal, window_explicit, rtol=1e-10)
 
@@ -460,8 +467,9 @@ class TestDensityPNGKernelIntegration:
             survey, bias=_bias(), f_NL=_fnl(f_NL_val), bphi=_bphi(3.0)
         )
 
-        window1 = kernel1.window_function(cosmology)
-        window2 = kernel2.window_function(cosmology)
+        chi = cosmology.comoving_radial_distance(kernel1.z)
+        window1 = kernel1.window_function(cosmology, chi)
+        window2 = kernel2.window_function(cosmology, chi)
 
         assert not np.allclose(window1, window2)
 
