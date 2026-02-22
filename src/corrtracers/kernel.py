@@ -29,7 +29,7 @@ class KernelEvalContext:
     ``window_function_derivative`` instead of the normal computation.
     """
 
-    derivative_param: str | None = None
+    derivative_param: str | Parameter | None = None
 
 
 @njit(parallel=True)
@@ -679,14 +679,17 @@ class DensityKernel(NumberCountsKernel):
         return self.bias.value * dn_dchi
 
     def window_function_derivative(
-        self, cosmology: BaseCosmology, param: str, chi: npt.NDArray | None = None
+        self,
+        cosmology: BaseCosmology,
+        parameter: str | Parameter,
+        chi: npt.NDArray | None = None,
     ) -> npt.NDArray:
-        """Compute dW/dparam analytically.
+        """Compute dW/dparameter analytically.
 
         Parameters
         ----------
-        param : str
-            Parameter name (``"b1"`` or the bias parameter's name).
+        parameter : str | Parameter
+            Parameter instance or parameter name (``"b1"`` or the bias parameter's name).
         chi : npt.NDArray, optional
             Comoving distance array.
 
@@ -694,10 +697,12 @@ class DensityKernel(NumberCountsKernel):
         -------
         npt.NDArray
         """
-        if param == "b1" or param == self.bias.name:
+        param_name = parameter.name if isinstance(parameter, Parameter) else parameter
+
+        if param_name == "b1" or param_name == self.bias.name:
             return self._base_window(cosmology, chi)
         raise ValueError(
-            f"Unknown derivative param '{param}' for {type(self).__name__}"
+            f"Unknown derivative parameter '{param_name}' for {type(self).__name__}"
         )
 
 
@@ -910,9 +915,12 @@ class DensityPNGKernel(DensityKernel):
         return bphi * self.f_NL.value * dn_dchi
 
     def window_function_derivative(
-        self, cosmology: BaseCosmology, param: str, chi: npt.NDArray | None = None
+        self,
+        cosmology: BaseCosmology,
+        parameter: str | Parameter,
+        chi: npt.NDArray | None = None,
     ) -> npt.NDArray:
-        """Compute dW/dparam analytically for PNG kernel.
+        """Compute dW/dparameter analytically for PNG kernel.
 
         Supported parameters:
 
@@ -921,13 +929,15 @@ class DensityPNGKernel(DensityKernel):
 
         Falls back to ``DensityKernel.window_function_derivative`` for bias parameters.
         """
+        param_name = parameter.name if isinstance(parameter, Parameter) else parameter
+
         base = self._base_window(cosmology, chi)
-        if param == self.f_NL.name:
+        if param_name == self.f_NL.name or param_name == "f_NL":
             bphi = self._get_bphi(cosmology, chi)
             return bphi * base
-        if self.bphi is not None and param == self.bphi.name:
+        if self.bphi is not None and param_name == self.bphi.name:
             return self.f_NL.value * base
-        return super().window_function_derivative(cosmology, param, chi)
+        return super().window_function_derivative(cosmology, parameter, chi)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
