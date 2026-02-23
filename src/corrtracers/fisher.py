@@ -137,6 +137,8 @@ class FisherResult:
         parameter_names: List[str],
         parameter_values: List[float],
         ells: npt.NDArray,
+        ell_min_per_obs: npt.NDArray | None = None,
+        ell_max_per_obs: npt.NDArray | None = None,
         f_sky: float = 1.0,
     ) -> "FisherResult":
         """
@@ -154,6 +156,12 @@ class FisherResult:
             Fiducial parameter values in order
         ells : npt.NDArray
             Multipole array
+        ell_min_per_obs : npt.NDArray, optional
+            Minimum multipole for each observable. If None, all observables use
+            the global minimum from ``ells``.
+        ell_max_per_obs : npt.NDArray, optional
+            Maximum multipole for each observable. If None, all observables use
+            the global maximum from ``ells``.
         f_sky : float
             Sky fraction
 
@@ -162,9 +170,36 @@ class FisherResult:
         FisherResult
             Complete Fisher result
         """
-        fisher_matrix = compute_fisher_matrix(cl_derivatives, cl_matrix, ells, f_sky)
+        n_obs = cl_matrix.shape[-1]
+        if (ell_min_per_obs is None) != (ell_max_per_obs is None):
+            raise ValueError(
+                "ell_min_per_obs and ell_max_per_obs must be provided together."
+            )
+
+        if ell_min_per_obs is None:
+            ell_min_per_obs = np.full(n_obs, ells[0], dtype=np.float64)
+            ell_max_per_obs = np.full(n_obs, ells[-1], dtype=np.float64)
+        else:
+            ell_min_per_obs = np.asarray(ell_min_per_obs, dtype=np.float64)
+            ell_max_per_obs = np.asarray(ell_max_per_obs, dtype=np.float64)
+
+            if ell_min_per_obs.shape != (n_obs,) or ell_max_per_obs.shape != (n_obs,):
+                raise ValueError(
+                    "ell_min_per_obs and ell_max_per_obs must both have shape "
+                    f"({n_obs},), got {ell_min_per_obs.shape} and "
+                    f"{ell_max_per_obs.shape}."
+                )
+
+        matrix = fisher_matrix(
+            cl_matrix=cl_matrix,
+            cl_derivatives=cl_derivatives,
+            ells=ells,
+            ell_min_per_obs=ell_min_per_obs,
+            ell_max_per_obs=ell_max_per_obs,
+            f_sky=f_sky,
+        )
         return cls(
-            matrix=fisher_matrix,
+            matrix=matrix,
             parameter_names=parameter_names,
             parameter_values=parameter_values,
             ells=ells,
@@ -276,6 +311,8 @@ def compute_fisher_analysis(
     cl_matrix: npt.NDArray,
     ells: npt.NDArray,
     parameters: ParameterList,
+    ell_min_per_obs: npt.NDArray | None = None,
+    ell_max_per_obs: npt.NDArray | None = None,
     f_sky: float = 1.0,
 ) -> FisherResult:
     """
@@ -294,6 +331,12 @@ def compute_fisher_analysis(
         Multipole array
     parameters : ParameterList
         Parameter list with cosmology and tracer parameters
+    ell_min_per_obs : npt.NDArray, optional
+        Minimum multipole for each observable. If None, all observables use
+        the global minimum from ``ells``.
+    ell_max_per_obs : npt.NDArray, optional
+        Maximum multipole for each observable. If None, all observables use
+        the global maximum from ``ells``.
     f_sky : float
         Sky fraction
 
@@ -329,5 +372,7 @@ def compute_fisher_analysis(
         parameter_names=names,
         parameter_values=values,
         ells=ells,
+        ell_min_per_obs=ell_min_per_obs,
+        ell_max_per_obs=ell_max_per_obs,
         f_sky=f_sky,
     )

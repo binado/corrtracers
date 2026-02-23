@@ -7,6 +7,7 @@ from corrtracers.fisher import (
     FisherResult,
     compute_fisher_analysis,
     compute_fisher_matrix,
+    fisher_matrix,
 )
 from corrtracers.params import CosmologyParams, ParameterList
 
@@ -206,6 +207,48 @@ class TestFisherResult:
         assert result.n_params == 2
         assert result.matrix.shape == (2, 2)
         assert np.allclose(result.matrix, result.matrix.T)
+
+    def test_from_derivatives_with_per_observable_ell_limits(self):
+        """from_derivatives should honor per-observable ell limits."""
+        n_ell = 30
+        n_obs = 3
+        n_params = 2
+
+        ells = np.arange(2, n_ell + 2)
+
+        rng = np.random.default_rng(11)
+        A = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", A, A) + 0.5 * np.eye(n_obs)
+
+        cl_derivatives = np.zeros((n_params, n_ell, n_obs, n_obs))
+        for i in range(n_params):
+            d = rng.random((n_ell, n_obs, n_obs))
+            cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
+
+        ell_min_per_obs = np.array([2, 10, 15], dtype=float)
+        ell_max_per_obs = np.array([31, 25, 20], dtype=float)
+
+        result = FisherResult.from_derivatives(
+            cl_derivatives=cl_derivatives,
+            cl_matrix=cl_matrix,
+            parameter_names=["h", "n_s"],
+            parameter_values=[0.67, 0.96],
+            ells=ells,
+            ell_min_per_obs=ell_min_per_obs,
+            ell_max_per_obs=ell_max_per_obs,
+            f_sky=0.5,
+        )
+
+        expected = fisher_matrix(
+            cl_matrix=cl_matrix,
+            cl_derivatives=cl_derivatives,
+            ells=ells,
+            ell_min_per_obs=ell_min_per_obs,
+            ell_max_per_obs=ell_max_per_obs,
+            f_sky=0.5,
+        )
+
+        np.testing.assert_allclose(result.matrix, expected, rtol=1e-12, atol=0.0)
 
 
 class TestCosmologyParamsPerturbation:
