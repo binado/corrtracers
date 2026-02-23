@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
-from numba import njit, prange, get_num_threads, get_thread_id
+from numba import njit, prange
 
 if TYPE_CHECKING:
     pass
@@ -561,22 +561,16 @@ def _fisher_matrix_trace(
     n_ells = ells.shape[0]
     n_obs = cl_inv.shape[-1]
 
-    # Per-thread accumulation buffer
-    nt = get_num_threads()
-    out_thr = np.zeros((nt, n_params, n_params), dtype=out.dtype)
-
-    # Per-thread scratch buffer for M_i = C_inv @ dC_i — allocated once outside prange
-    # to avoid heap allocations on every ell iteration inside the parallel loop
-    M_buf = np.empty((nt, n_params, n_obs, n_obs), dtype=out.dtype)
-    active_idx_buf = np.empty((nt, n_obs), dtype=np.int64)
+    # Per-ell accumulation: each prange iteration owns its slice, so no thread coordination needed.
+    # This allows Numba to cache the compiled function (get_num_threads/get_thread_id prevent caching).
+    fisher_per_ell = np.zeros((n_ells, n_params, n_params), dtype=out.dtype)
 
     for iell in prange(n_ells):  # type: ignore[misc]
-        tid = get_thread_id()
         ell = ells[iell]
 
         # Build active observable index list once for this ell.
+        active_idx = np.empty(n_obs, dtype=np.int64)
         n_active = 0
-        active_idx = active_idx_buf[tid]
         for r in range(n_obs):
             if ell_min_per_obs[r] <= ell <= ell_max_per_obs[r]:
                 active_idx[n_active] = r
@@ -585,18 +579,16 @@ def _fisher_matrix_trace(
         if n_active == 0:
             continue
 
-        M_tid = M_buf[tid]
-        out_tid = out_thr[tid]
         Cinv = cl_inv[iell]
         weight = ells[iell] + 0.5
+        M = np.empty((n_params, n_obs, n_obs), dtype=out.dtype)
 
-        # Compute M_i = Cinv @ dC_i into thread-local scratch without per-iteration allocation.
-        # np.dot(..., out=...) is supported by Numba here (np.matmul(..., out=...) is not).
+        # Compute M_i = Cinv @ dC_i
         for i in range(n_params):
             dCi = cl_derivatives[i, iell]
-            np.dot(Cinv, dCi, out=M_tid[i])
+            np.dot(Cinv, dCi, out=M[i])
 
-        # Compute tr(M_i @ M_j) with active-obs gating; both M_i and M_j read from M_buf
+        # Compute tr(M_i @ M_j) with active-obs gating
         for i in range(n_params):
             for j in range(i, n_params):
                 tr = 0.0
@@ -604,17 +596,17 @@ def _fisher_matrix_trace(
                     r = active_idx[ar]
                     for ac in range(n_active):
                         c = active_idx[ac]
-                        tr += M_tid[i, r, c] * M_tid[j, c, r]
+                        tr += M[i, r, c] * M[j, c, r]
 
                 val = tr * weight
-                out_tid[i, j] += val
+                fisher_per_ell[iell, i, j] += val
                 if j != i:
-                    out_tid[j, i] += val
+                    fisher_per_ell[iell, j, i] += val
 
-    # final reduction over threads
+    # Reduce over ells
     out[:] = 0.0
-    for t in range(nt):
-        out += out_thr[t]
+    for iell in range(n_ells):
+        out += fisher_per_ell[iell]
 
     out *= f_sky
 
