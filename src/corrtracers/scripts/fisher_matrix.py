@@ -12,17 +12,18 @@ to include in the Fisher analysis.
 """
 
 import logging
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Sequence
+from typing import Callable, List, Literal, Sequence
 
 import numpy as np
-import numpy.typing as npt
 
 from corrtracers.bias import get_bias
 from corrtracers.config import AppSettings
+from corrtracers.correlations import AngularClIntegrator
 from corrtracers.cosmology import CAMBCosmology
-from corrtracers.derivatives import compute_cl_derivatives, compute_cl_matrix
+from corrtracers.derivatives import angular_cl_derivatives
 from corrtracers.fisher import FisherResult
 from corrtracers.kernel import DensityKernel, DensityPNGKernel, PeculiarVelocityKernel
 from corrtracers.observables import (
@@ -229,99 +230,44 @@ def create_observables(
     return observables, cosmology, min_f_sky
 
 
-def make_cl_evaluator(
+def make_cosmology_context(
     base_cosmology_params: CosmologyParams,
+    *,
     integration_params: IntegrationParams,
-    survey_names: List[str],
-    input_dir: Path,
-    alpha: float,
-    galaxy_bias: BiasParams,
-    bbh_bias: BiasParams,
-    bbh_sky_area_uncertainty: float | None,
-    cmb_survey: str,
-    tracers: List[str],
-    ells: npt.NDArray,
-    k: npt.NDArray,
-    f_NL: float = 0.0,
-) -> Callable[[str, float], npt.NDArray]:
+) -> Callable[[str, float], AbstractContextManager[CAMBCosmology]]:
     """
-    Create a C_ell evaluator function for parameter variations.
-
-    This function returns a callable that computes the C_ell matrix
-    for a given parameter value, rebuilding cosmology and observables
-    as needed.
-
-    Parameters
-    ----------
-    base_cosmology_params : CosmologyParams
-        Fiducial cosmology parameters
-    integration_params : IntegrationParams
-        Integration parameters
-    survey_names : List[str]
-        Survey names
-    input_dir : Path
-        Input directory
-    alpha : float
-        Velocity uncertainty
-    galaxy_bias : BiasParams
-        Galaxy bias
-    bbh_sky_area_uncertainty : float | None
-        BBH sky area uncertainty
-    cmb_survey : str
-        CMB survey name
-    tracers : List[str]
-        Tracers to include
-    ells : npt.NDArray
-        Multipole array
-    k : npt.NDArray
-        Wavenumber array
-    f_NL : float
-        Fiducial f_NL value
-
-    Returns
-    -------
-    Callable[[str, float], npt.NDArray]
-        Function that takes (param_name, param_value) and returns C_ell matrix
+    Create a context callback that yields a cosmology at a shifted parameter value.
     """
 
-    def evaluate(param_name: str, param_value: float) -> npt.NDArray:
-        # Determine which parameter to vary
-        if param_name in CosmologyParams.param_names():
-            # Compute delta from fiducial
-            fiducial = getattr(base_cosmology_params, param_name).value
-            delta = param_value - fiducial
-            new_cosmo_params = base_cosmology_params.with_perturbed_parameter(
-                param_name, delta=delta, relative=False
-            )
-            current_f_NL = f_NL
-        elif param_name == "f_NL":
-            new_cosmo_params = base_cosmology_params
-            current_f_NL = param_value
-        else:
-            raise ValueError(f"Unknown parameter for evaluation: {param_name}")
+    @contextmanager
+    def with_cosmology(
+        param_name: str, param_value: float
+    ) -> AbstractContextManager[CAMBCosmology]:
+        if param_name not in CosmologyParams.param_names():
+            raise ValueError(f"Unknown cosmological parameter '{param_name}'.")
+        param = getattr(base_cosmology_params, param_name)
+        clipped = float(np.clip(param_value, param.bounds[0], param.bounds[1]))
+        with param.with_value(clipped):
+            yield create_cosmology(base_cosmology_params, integration_params)
 
-        # Rebuild observables with new cosmology
-        observables, _, _ = create_observables(
-            cosmology_params=new_cosmo_params,
-            integration_params=integration_params,
-            survey_names=survey_names,
-            input_dir=input_dir,
-            alpha=alpha,
-            galaxy_bias=galaxy_bias,
-            bbh_bias=bbh_bias,
-            bbh_sky_area_uncertainty=bbh_sky_area_uncertainty,
-            cmb_survey=cmb_survey,
-            tracers=tracers,
-            f_NL=current_f_NL,
+    return with_cosmology
+
+
+def _integration_method_for_fisher(
+    integration_params: IntegrationParams,
+) -> Literal["limber"]:
+    if "limber" in integration_params.methods:
+        return "limber"
+    if "fftlog" in integration_params.methods:
+        raise NotImplementedError(
+            "Fisher derivatives with AngularClIntegrator currently support Limber only."
         )
-
-        # Compute kernels and C_ell matrix
-        for obs in observables:
-            obs.compute_kernel(ells, k)
-
-        return compute_cl_matrix(observables, ells, k, include_noise=True)
-
-    return evaluate
+    if not integration_params.methods:
+        raise ValueError("No integration method configured.")
+    raise ValueError(
+        f"Unknown integration method(s): {integration_params.methods}. "
+        "Expected to include 'limber'."
+    )
 
 
 def compute_fisher(
@@ -377,7 +323,7 @@ def compute_fisher(
     logger.info("Setting up observables for Fisher matrix computation")
 
     # Create fiducial observables to get f_sky and n_observables
-    observables, _, f_sky = create_observables(
+    observables, cosmology, f_sky = create_observables(
         cosmology_params=cosmology_params,
         integration_params=integration_params,
         survey_names=survey_names,
@@ -402,11 +348,19 @@ def compute_fisher(
         integration_params.npoints,
     )
 
-    # Pre-compute fiducial kernels and C_ell
+    # Configure common integrator (Limber-only for now).
+    method = _integration_method_for_fisher(integration_params)
+    integrator = AngularClIntegrator(
+        observables=observables,
+        cosmology=cosmology,
+        ells=ells,
+        k=k,
+        method=method,
+    )
+
+    # Compute fiducial C_ell
     logger.info("Computing fiducial C_ell matrix")
-    for obs in observables:
-        obs.compute_kernel(ells, k)
-    cl_matrix = compute_cl_matrix(observables, ells, k, include_noise=True)
+    cl_matrix = integrator.angular_cl_matrix(include_noise=True)
 
     # Build parameter list using functional approach
     active_param_names = list(fisher_params.cosmology_params)
@@ -416,6 +370,7 @@ def compute_fisher(
         f_NL_param = Parameter(
             name="f_NL",
             value=f_NL,
+            parameter_type="fnl",
             latex_label=r"$f_{\mathrm{NL}}$",
             is_active=True,
         )
@@ -430,30 +385,20 @@ def compute_fisher(
     parameter_list = base_param_list.with_active(active_param_names)
     active_params = [parameter_list.get_parameter(name) for name in active_param_names]
 
-    # Create evaluator function
-    cl_evaluator = make_cl_evaluator(
+    cosmology_context = make_cosmology_context(
         base_cosmology_params=cosmology_params,
         integration_params=integration_params,
-        survey_names=survey_names,
-        input_dir=input_dir,
-        alpha=alpha,
-        galaxy_bias=galaxy_bias,
-        bbh_bias=bbh_bias,
-        bbh_sky_area_uncertainty=bbh_sky_area_uncertainty,
-        cmb_survey=cmb_survey,
-        tracers=tracers,
-        ells=ells,
-        k=k,
-        f_NL=f_NL,
     )
 
     # Compute derivatives
     logger.info(f"Computing derivatives for {len(active_params)} parameters")
-    param_names, cl_derivatives = compute_cl_derivatives(
+    param_names, cl_derivatives = angular_cl_derivatives(
         parameters=active_params,
-        cl_evaluator=cl_evaluator,
+        integrator=integrator,
         delta=fisher_params.delta,
         relative=fisher_params.relative,
+        include_noise=True,
+        cosmology_context=cosmology_context,
     )
 
     # Compute Fisher matrix
