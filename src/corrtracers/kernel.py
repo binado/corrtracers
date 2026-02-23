@@ -827,13 +827,12 @@ class DensityPNGKernel(DensityKernel):
             bphi=bphi,
         )
 
-    def _get_bphi(self, cosmology: BaseCosmology, chi: npt.NDArray) -> npt.NDArray:
+    def bphi_value(self) -> float:
         """Resolve bphi from explicit value or universal relation."""
         if self.bphi is None:
-            bphi_val = 2 * (self.bias.value - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
+            return 2 * (self.bias.value - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
         else:
-            bphi_val = self.bphi.value
-        return bphi_val * np.ones_like(chi)
+            return self.bphi.value
 
     def window_function(
         self,
@@ -883,7 +882,7 @@ class DensityPNGKernel(DensityKernel):
         if self.f_NL.value == 0.0:
             return np.zeros_like(chi)
 
-        bphi = self._get_bphi(cosmology, chi)
+        bphi = self.bphi_value()
         dn_dchi = self._base_window(cosmology, chi)
 
         return bphi * self.f_NL.value * dn_dchi
@@ -907,7 +906,7 @@ class DensityPNGKernel(DensityKernel):
 
         base = self._base_window(cosmology, chi)
         if param_name == self.f_NL.name or param_name == "f_NL":
-            bphi = self._get_bphi(cosmology, chi)
+            bphi = self.bphi_value()
             return bphi * base
         if self.bphi is not None and param_name == self.bphi.name:
             return self.f_NL.value * base
