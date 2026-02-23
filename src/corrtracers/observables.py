@@ -15,7 +15,6 @@ from corrtracers.kernel import (
     DensityKernel,
     DensityPNGKernel,
     Kernel,
-    KernelEvalContext,
     KernelInterpolator,
     PeculiarVelocityKernel,
     WeakLensingKernel,
@@ -492,17 +491,14 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         ells: npt.NDArray[np.float64],
         grid: npt.NDArray[np.float64],
         method: Literal["fftlog", "limber"],
-        context: KernelEvalContext | None = None,
     ) -> npt.NDArray[np.float64]:
         """Evaluate a single kernel contribution on a target grid."""
         if method == "fftlog":
-            kernel.compute_kernel(
-                ells, cosmology=cosmology, z=kernel.z, context=context
-            )  # type: ignore[attr-defined]
+            kernel.compute_kernel(ells, cosmology=cosmology, z=kernel.z)  # type: ignore[attr-defined]
             return np.asarray(kernel.kernel(grid, ells), dtype=np.float64)
         if method == "limber":
             return np.asarray(
-                kernel.limber_integrand(cosmology, grid, ells, context=context),
+                kernel.limber_integrand(cosmology, grid, ells),
                 dtype=np.float64,
             )
         raise ValueError(f"Unknown method '{method}'. Expected 'fftlog' or 'limber'.")
@@ -535,13 +531,12 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         grid_arr = np.asarray(grid, dtype=np.float64)
         derivative = np.zeros((ells_arr.size, grid_arr.size), dtype=np.float64)
 
-        context = KernelEvalContext(derivative_param=param.name)
-
         for kernel in self.kernels:
             if param in kernel.parameters:
-                derivative += self._evaluate_kernel(
-                    kernel, cosmology, ells_arr, grid_arr, method, context
-                )
+                with kernel.derivative_wrt(param):
+                    derivative += self._evaluate_kernel(
+                        kernel, cosmology, ells_arr, grid_arr, method
+                    )
 
         return derivative
 

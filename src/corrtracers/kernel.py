@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+from contextlib import contextmanager
+from contextvars import ContextVar
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Self
@@ -19,17 +21,6 @@ if TYPE_CHECKING:
     from corrtracers.windows import WindowFunction
 
 SPHERICAL_COLLAPSE_THRESHOLD: Final[float] = 1.686  # Critical density for collapse
-
-
-@dataclass(frozen=True)
-class KernelEvalContext:
-    """Context object that controls kernel evaluation mode.
-
-    When ``derivative_param`` is set, ``window_function`` dispatches to
-    ``window_function_derivative`` instead of the normal computation.
-    """
-
-    derivative_param: str | Parameter | None = None
 
 
 @njit(parallel=True)
@@ -186,13 +177,26 @@ class Kernel(ABC):
     def __init__(self):
         """Initialize kernel contribution."""
         self._kernel: KernelInterpolator | None = None
+        self._derivative_parameter: ContextVar[str | None] = ContextVar(
+            "_derivative_parameter",
+            default=None,
+        )
+
+    @contextmanager
+    def derivative_wrt(self, parameter: str | Parameter):
+        """Temporarily evaluate this kernel derivative with respect to a parameter."""
+        param_name = parameter.name if isinstance(parameter, Parameter) else parameter
+        token = self._derivative_parameter.set(param_name)
+        try:
+            yield self
+        finally:
+            self._derivative_parameter.reset(token)
 
     @abstractmethod
     def window_function(
         self,
         cosmology: BaseCosmology,
         chi: npt.NDArray,
-        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute radial window function W(chi).
@@ -258,7 +262,6 @@ class Kernel(ABC):
         cosmology: BaseCosmology,
         z: npt.NDArray,
         ells: npt.NDArray,
-        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute the integrand for Limber approximation.
@@ -267,7 +270,7 @@ class Kernel(ABC):
         ells_batched_shape = ells.shape + (1,) * chi.ndim
         k = (ells + 0.5).reshape(ells_batched_shape) / chi
         return (
-            self.window_function(cosmology, chi, context)
+            self.window_function(cosmology, chi)
             * self.transfer_function(cosmology, k, z)
             * self.ell_prefactor(ells).reshape(ells_batched_shape)
         )
@@ -282,7 +285,6 @@ class Kernel(ABC):
         lowring: bool = True,
         padding_nfolds: int = 2,
         zmin: float = 1e-3,
-        context: KernelEvalContext | None = None,
     ) -> KernelInterpolator:
         """
         Compute kernel using FFTLog integration.
@@ -347,7 +349,7 @@ class Kernel(ABC):
 
         # 3. Compute radial integral
         # Integrand is W(chi) * T(z)
-        window = self.window_function(cosmology, chi, context)
+        window = self.window_function(cosmology, chi)
         integrand = window * tz
 
         # radial_integral broadcasts the 1D integrand to the 2D grid
@@ -621,7 +623,6 @@ class DensityKernel(NumberCountsKernel):
         self,
         cosmology: BaseCosmology,
         chi: npt.NDArray,
-        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute density window function.
@@ -638,19 +639,15 @@ class DensityKernel(NumberCountsKernel):
         ----------
         chi : npt.NDArray
             Comoving distance array in Mpc.
-        context : KernelEvalContext, optional
-            If provided with a ``derivative_param``, dispatches to
-            ``window_function_derivative`` instead.
 
         Returns
         -------
         npt.NDArray
             Window function values, same shape as input chi
         """
-        if context and context.derivative_param:
-            return self.window_function_derivative(
-                cosmology, context.derivative_param, chi
-            )
+        derivative_parameter = self._derivative_parameter.get()
+        if derivative_parameter is not None:
+            return self.window_function_derivative(cosmology, derivative_parameter, chi)
 
         dn_dchi = self._normalized_dn_dchi(cosmology, chi)
 
@@ -838,7 +835,6 @@ class DensityPNGKernel(DensityKernel):
         self,
         cosmology: BaseCosmology,
         chi: npt.NDArray,
-        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute density window function with PNG correction.
@@ -864,19 +860,15 @@ class DensityPNGKernel(DensityKernel):
         ----------
         chi : npt.NDArray
             Comoving distance array in Mpc.
-        context : KernelEvalContext, optional
-            If provided with a ``derivative_param``, dispatches to
-            ``window_function_derivative`` instead.
 
         Returns
         -------
         npt.NDArray
             Window function values, same shape as input chi
         """
-        if context and context.derivative_param:
-            return self.window_function_derivative(
-                cosmology, context.derivative_param, chi
-            )
+        derivative_parameter = self._derivative_parameter.get()
+        if derivative_parameter is not None:
+            return self.window_function_derivative(cosmology, derivative_parameter, chi)
 
         # Early exit if no PNG signal
         if self.f_NL.value == 0.0:
@@ -1007,7 +999,6 @@ class CMBLensingKernel(Kernel):
         self,
         cosmology: BaseCosmology,
         chi: npt.NDArray,
-        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute CMB lensing window function.
@@ -1132,7 +1123,6 @@ class WeakLensingKernel(NumberCountsKernel):
         self,
         cosmology: BaseCosmology,
         chi: npt.NDArray,
-        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute weak lensing window function with proper source integration.
@@ -1264,7 +1254,6 @@ class PeculiarVelocityKernel(NumberCountsKernel):
         self,
         cosmology: BaseCosmology,
         chi: npt.NDArray,
-        context: KernelEvalContext | None = None,
     ) -> npt.NDArray:
         """
         Compute peculiar velocity window function.
@@ -1283,8 +1272,6 @@ class PeculiarVelocityKernel(NumberCountsKernel):
         ----------
         chi : npt.NDArray
             Comoving distance array in Mpc.
-        context : KernelEvalContext, optional
-            Unused for this kernel (no analytic derivatives).
 
         Returns
         -------

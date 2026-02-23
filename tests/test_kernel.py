@@ -310,6 +310,27 @@ class TestDensityPNGKernelBphi:
         assert kernel.bphi.value == pytest.approx(3.5)
 
 
+class TestKernelDerivativeContextManager:
+    """Tests for Kernel.derivative_wrt context manager."""
+
+    def test_density_context_manager_dispatch_and_reset(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        """Derivative mode dispatches window derivative and resets on exit."""
+        bias = _bias(1.5)
+        kernel = DensityKernel.from_survey(survey, bias=bias)
+
+        chi = cosmology.comoving_radial_distance(kernel.z)
+        base = kernel._normalized_dn_dchi(cosmology, chi)
+
+        with kernel.derivative_wrt("b1"):
+            derivative_window = kernel.window_function(cosmology, chi)
+        np.testing.assert_allclose(derivative_window, base, rtol=1e-10)
+
+        standard_window = kernel.window_function(cosmology, chi)
+        np.testing.assert_allclose(standard_window, bias.value * base, rtol=1e-10)
+
+
 class TestDensityPNGKernelFromDensityKernel:
     """Test from_density_kernel factory method."""
 
