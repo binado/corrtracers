@@ -537,7 +537,7 @@ class AngularClIntegrator:
         cosmology: BaseCosmology,
         method: Literal["fftlog", "limber"] = "limber",
     ):
-        if self.method != "limber":
+        if method != "limber":
             raise NotImplementedError(
                 "AngularClIntegrator currently supports Limber-only pair integration."
             )
