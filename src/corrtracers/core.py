@@ -99,6 +99,55 @@ def build_active_obs_mask(
 
 
 @njit(cache=True, parallel=True, fastmath=False)
+def lensing_efficiency_trapz(
+    chi: npt.NDArray,
+    dn_dchi: npt.NDArray,
+) -> npt.NDArray:
+    """Compute lensing efficiency without allocating an (N, N) matrix.
+
+    For each lens position ``chi[i]``, integrates over all source positions
+    ``chi[j] > chi[i]`` using the trapezoidal rule:
+
+    .. math::
+
+        q(\\chi_i) = \\int_{\\chi_i}^{\\chi_*} d\\chi'\\, n(\\chi')
+                    \\frac{\\chi' - \\chi_i}{\\chi' \\chi_i}
+
+    Parameters
+    ----------
+    chi : ndarray, shape (n,)
+        Comoving distance grid in Mpc, assumed monotonically increasing.
+    dn_dchi : ndarray, shape (n,)
+        Normalized source distribution evaluated on ``chi``.
+
+    Returns
+    -------
+    ndarray, shape (n,)
+        Lensing efficiency ``q(chi[i])`` for each lens position.
+    """
+    n = chi.shape[0]
+    result = np.empty(n)
+    for i in prange(n):  # type: ignore[misc]
+        chi_lens = chi[i]
+        acc = 0.0
+        # Integrate f(j) = dn_dchi[j] * (chi[j] - chi_lens) / (chi[j] * chi_lens)
+        # over j = i+1 .. n-1 using the trapezoidal rule.
+        # f(i) = 0 by construction (chi_src == chi_lens), so the first interval
+        # contributes 0.5 * (0 + f(i+1)) * (chi[i+1] - chi[i]).
+        if i + 1 < n:
+            chi_src = chi[i + 1]
+            f_prev = dn_dchi[i + 1] * (chi_src - chi_lens) / (chi_src * chi_lens)
+            acc = 0.5 * f_prev * (chi[i + 1] - chi[i])
+            for j in range(i + 2, n):
+                chi_src = chi[j]
+                f_j = dn_dchi[j] * (chi_src - chi_lens) / (chi_src * chi_lens)
+                acc += 0.5 * (f_prev + f_j) * (chi[j] - chi[j - 1])
+                f_prev = f_j
+        result[i] = acc
+    return result
+
+
+@njit(cache=True, parallel=True, fastmath=False)
 def integrate_over_k(
     integrand: npt.NDArray,
     ells: npt.NDArray,

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Final, Self
 import numpy as np
 import numpy.typing as npt
 
+from corrtracers.core import lensing_efficiency_trapz
 from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.params import Parameter
@@ -1045,16 +1046,7 @@ class WeakLensingKernel(NumberCountsKernel):
             Window function values W(chi)
         """
         dn_dchi = self._normalized_dn_dchi(cosmology, chi)
-
-        chi_lens = chi[:, np.newaxis]
-        chi_source = chi[np.newaxis, :]
-
-        with np.errstate(divide="ignore", invalid="ignore"):
-            integrand = dn_dchi * (chi_source - chi_lens) / (chi_source * chi_lens)
-            integrand = np.where(chi_source > chi_lens, integrand, 0.0)
-
-        lensing_efficiency = np.trapezoid(integrand, chi, axis=1)
-
+        lensing_efficiency = lensing_efficiency_trapz(chi, dn_dchi)
         return lensing_efficiency  # type: ignore
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
