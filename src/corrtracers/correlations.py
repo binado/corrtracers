@@ -14,7 +14,6 @@ from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.tracers import TracerType
 from corrtracers.core import (
     add_noise_to_cl_matrix,
-    angular_cl_matrix as core_angular_cl_matrix,
     integrate_source_term_pairs,
     assemble_cl_matrix_from_kernel_pairs,
 )
@@ -533,20 +532,27 @@ class AngularClIntegrator:
     def __init__(
         self,
         observables: Sequence[Observable],
-        ells: npt.NDArray,
-        k: npt.NDArray,
+        ells: npt.ArrayLike,
+        k: npt.ArrayLike,
         cosmology: BaseCosmology,
         method: Literal["fftlog", "limber"] = "limber",
     ):
+        if self.method != "limber":
+            raise NotImplementedError(
+                "AngularClIntegrator currently supports Limber-only pair integration."
+            )
+
         self.observables = observables
         self.cosmology = cosmology
         self.method = method
-        self.ells = ells
-        self.k = k
+        self.ells = np.asarray(ells)
+        self.k = np.asarray(k)
 
-    def clean(self) -> None:
+    def clear(self) -> None:
         """Clear cached properties to free memory."""
         for attr in [
+            "kernels",
+            "kernel_to_observable_mapping",
             "kernel_source_terms",
             "kernel_amplitudes",
             "kernel_source_term_pairs",
@@ -554,17 +560,25 @@ class AngularClIntegrator:
             if attr in self.__dict__:
                 del self.__dict__[attr]
 
-    @property
-    def kernels(self) -> Sequence[Kernel]:
-        return [kernel for obs in self.observables for kernel in obs.kernels]
+    def set_cosmology(
+        self, cosmology: BaseCosmology, *, clear_cache: bool = True
+    ) -> None:
+        self.cosmology = cosmology
+        if clear_cache:
+            self.clear()
 
-    def kernel_to_observable_mapping(self) -> list[int]:
+    @cached_property
+    def kernels(self) -> tuple[Kernel, ...]:
+        return tuple(kernel for obs in self.observables for kernel in obs.kernels)
+
+    @cached_property
+    def kernel_to_observable_mapping(self) -> npt.NDArray[np.int32]:
         """Create a mapping from kernel index to observable index."""
         kernel_to_obs = []
         for iobs, obs in enumerate(self.observables):
             for _ in obs.kernels:
                 kernel_to_obs.append(iobs)
-        return kernel_to_obs
+        return np.asarray(kernel_to_obs, dtype=np.int32)
 
     @cached_property
     def kernel_source_terms(self) -> npt.NDArray:
@@ -610,12 +624,8 @@ class AngularClIntegrator:
             axis=-1,
         )
 
-    def angular_cl_matrix(self) -> npt.NDArray:
+    def angular_cl_matrix(self, include_noise: bool = True) -> npt.NDArray:
         source_term_pairs = self.kernel_source_term_pairs
-        kernel_to_observable_mapping = self.kernel_to_observable_mapping()
-        kernel_to_observable_mapping = np.asarray(
-            kernel_to_observable_mapping, dtype=int
-        )
         amplitudes = self.kernel_amplitudes
         ell_prefactors = self.observable_ell_prefactors()
         n_ells = self.ells.shape[0]
@@ -623,23 +633,23 @@ class AngularClIntegrator:
         out = np.empty((n_ells, n_obs, n_obs), dtype=np.float64)
         assemble_cl_matrix_from_kernel_pairs(
             source_term_pairs,
-            kernel_to_observable_mapping,
+            self.kernel_to_observable_mapping,
             ell_prefactors,
             amplitudes,
             out,
         )
 
-        # Add noise
-        noise = self.observable_noise_spectra()
-        add_noise_to_cl_matrix(out, noise)
+        if include_noise:
+            noise = self.observable_noise_spectra()
+            add_noise_to_cl_matrix(out, noise)
         return out
 
 
 def angular_cl_matrix(
     observables: Sequence[Observable],
     cosmology: BaseCosmology,
-    ells: npt.NDArray,
-    k: npt.NDArray,
+    ells: npt.ArrayLike,
+    k: npt.ArrayLike,
     method: Literal["fftlog", "limber"] = "fftlog",
 ) -> npt.NDArray:
     r"""
@@ -649,9 +659,9 @@ def angular_cl_matrix(
     ----------
     observables : Sequence[Observable]
         List of observable instances to compute cross-correlations for.
-    ells : npt.NDArray
+    ells : npt.ArrayLike
         Array of multipole moments to compute.
-    k : npt.NDArray
+    k : npt.ArrayLike
         Common k grid for integration in 1/Mpc (only used for "fftlog" method).
     method : {"fftlog", "limber"}, default="fftlog"
         Integration method to use. "fftlog" performs full integration, while "limber"
@@ -685,57 +695,11 @@ def angular_cl_matrix(
     >>> k_grid = np.logspace(-4, 1, 500)
     >>> cl_matrix_fftlog = angular_cl_matrix(observables, ells, k_grid, method="fftlog")
     """
-    n_obs = len(observables)
-    n_ells = ells.shape[0]
-    n_k = k.shape[0]
-    dlogk = np.log(k[1] / k[0])
-    cl_matrix = np.empty((n_ells, n_obs, n_obs), dtype=np.float64)
-    sources = np.zeros((n_obs, n_ells, n_k), dtype=np.float64)
-    pk = cosmology.primordial_power_spectrum(k)
-    transfer_cache: dict[TransferFunction, npt.NDArray] = {}
-    if method == "limber":
-        chi = (ells[:, None] + 0.5) / k  # (n_ell, n_k)
-        z = cosmology.comoving_radial_distance_to_redshift(chi)
-
-        # pre-compute limber integrands for all observables and store in sources array
-        for iobs, observable in enumerate(observables):
-            for kernel in observable.kernels:
-                # Cache misses will happen at most once per unique transfer function type
-                if kernel.transfer_function_type not in transfer_cache:
-                    transfer_cache[kernel.transfer_function_type] = (
-                        kernel.transfer_function(cosmology, k, z)
-                    )
-                sources[iobs] += (
-                    kernel.ell_prefactor(ells)[:, None]
-                    * kernel.window_function(cosmology, chi)
-                    * transfer_cache[kernel.transfer_function_type]
-                    * kernel.amplitude()
-                )
-
-        # Reshape sources to (n_ells, n_obs, n_k)
-        sources = np.swapaxes(sources, 0, 1)  # (n_ells, n_obs, n_k)
-
-        ell_prefactor = np.stack(
-            [observable.ell_prefactor(ells) for observable in observables], axis=-1
-        )
-        core_angular_cl_matrix(
-            sources,
-            pk,
-            k,
-            ells,
-            ell_prefactor,
-            dlogk,
-            cl_matrix,
-            use_limber_approximation=True,
-        )
-
-    elif method == "fftlog":
-        raise NotImplementedError("FFTLog method for full matrix not implemented yet.")
-
-    # Add noise
-    noise = np.stack(
-        [obs.noise_spectrum(ells, cosmology) for obs in observables], axis=-1
-    )  # (n_ell, n_obs)
-
-    add_noise_to_cl_matrix(cl_matrix, noise)
-    return cl_matrix
+    integrator = AngularClIntegrator(
+        observables=observables,
+        cosmology=cosmology,
+        ells=ells,
+        k=k,
+        method=method,
+    )
+    return integrator.angular_cl_matrix(include_noise=True)
