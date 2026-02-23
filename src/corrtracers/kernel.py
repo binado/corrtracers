@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import copy
-from contextlib import contextmanager
-from contextvars import ContextVar
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Self
@@ -177,20 +175,6 @@ class Kernel(ABC):
     def __init__(self):
         """Initialize kernel contribution."""
         self._kernel: KernelInterpolator | None = None
-        self._derivative_parameter: ContextVar[str | None] = ContextVar(
-            "_derivative_parameter",
-            default=None,
-        )
-
-    @contextmanager
-    def derivative_wrt(self, parameter: str | Parameter):
-        """Temporarily evaluate this kernel derivative with respect to a parameter."""
-        param_name = parameter.name if isinstance(parameter, Parameter) else parameter
-        token = self._derivative_parameter.set(param_name)
-        try:
-            yield self
-        finally:
-            self._derivative_parameter.reset(token)
 
     @abstractmethod
     def window_function(
@@ -374,6 +358,19 @@ class Kernel(ABC):
         """Non-cosmological parameters owned by this kernel."""
         return ()
 
+    def amplitude(self) -> float:
+        """Scalar amplitude multiplying this kernel source term."""
+        return 1.0
+
+    def amplitude_gradients(self) -> dict[str, float]:
+        """Analytic derivatives of ``amplitude`` with respect to tracer parameters."""
+        return {}
+
+    def amplitude_gradient(self, parameter: str | Parameter) -> float:
+        """Convenience scalar derivative ``d(amplitude)/d(parameter)``."""
+        name = parameter.name if isinstance(parameter, Parameter) else parameter
+        return self.amplitude_gradients().get(name, 0.0)
+
     @property
     def kernel(self) -> KernelInterpolator:
         """
@@ -512,11 +509,11 @@ class DensityKernel(NumberCountsKernel):
     the correlation between galaxies and the underlying matter density field,
     modulated by a bias parameter.
 
-    Window function:
+    Source term:
 
     .. math::
 
-        W(\\chi) = b(z) \\times \\frac{dn}{d\\chi}
+        W(\\chi) = \\frac{dn}{d\\chi}
 
     Transfer function: T(k) = 1.0
 
@@ -615,10 +612,6 @@ class DensityKernel(NumberCountsKernel):
             return cls(z_new, nz_new, bias)
         return cls(survey.z, survey.normalized_nz, bias)
 
-    def _base_window(self, cosmology: BaseCosmology, chi: npt.NDArray) -> npt.NDArray:
-        """Bias-free window: dn/dchi."""
-        return self._normalized_dn_dchi(cosmology, chi)
-
     def window_function(
         self,
         cosmology: BaseCosmology,
@@ -629,11 +622,11 @@ class DensityKernel(NumberCountsKernel):
 
         .. math::
 
-            W^{\\mathrm{density}}(\\chi) = b(z) \\times \\frac{dn}{d\\chi}
+            W^{\\mathrm{density}}(\\chi) = \\frac{dn}{d\\chi}
 
-        The window function combines the galaxy bias with the comoving
-        number density. The factor dn/dchi is obtained by converting the
-        survey's dn/dz using dn/dchi = dn/dz * H(z).
+        This method returns only the source term. The tracer amplitude
+        (galaxy bias) is provided by :meth:`amplitude` and applied by
+        downstream C_ell assembly.
 
         Parameters
         ----------
@@ -645,43 +638,13 @@ class DensityKernel(NumberCountsKernel):
         npt.NDArray
             Window function values, same shape as input chi
         """
-        derivative_parameter = self._derivative_parameter.get()
-        if derivative_parameter is not None:
-            return self._window_function_derivative(
-                cosmology, derivative_parameter, chi
-            )
+        return self._normalized_dn_dchi(cosmology, chi)
 
-        dn_dchi = self._normalized_dn_dchi(cosmology, chi)
+    def amplitude(self) -> float:
+        return float(self.bias.value)
 
-        # W^density(chi) = b(z) * dn/dchi
-        return self.bias.value * dn_dchi
-
-    def _window_function_derivative(
-        self,
-        cosmology: BaseCosmology,
-        parameter: str | Parameter,
-        chi: npt.NDArray,
-    ) -> npt.NDArray:
-        """Compute dW/dparameter analytically.
-
-        Parameters
-        ----------
-        parameter : str | Parameter
-            Parameter instance or parameter name (``"b1"`` or the bias parameter's name).
-        chi : npt.NDArray
-            Comoving distance array.
-
-        Returns
-        -------
-        npt.NDArray
-        """
-        param_name = parameter.name if isinstance(parameter, Parameter) else parameter
-
-        if param_name == "b1" or param_name == self.bias.name:
-            return self._base_window(cosmology, chi)
-        raise ValueError(
-            f"Unknown derivative parameter '{param_name}' for {type(self).__name__}"
-        )
+    def amplitude_gradients(self) -> dict[str, float]:
+        return {self.bias.name: 1.0}
 
 
 class DensityPNGKernel(DensityKernel):
@@ -839,24 +802,11 @@ class DensityPNGKernel(DensityKernel):
         chi: npt.NDArray,
     ) -> npt.NDArray:
         """
-        Compute density window function with PNG correction.
+        Compute PNG source term.
 
-        If bphi is provided, uses that directly. Otherwise, assumes the
-        universal relation for the local PNG bias coefficient:
-
-            b_phi = 2(b - p) * delta_c
-
-        where delta_c approx. 1.686 is the spherical collapse threshold.
-
-        .. math::
-
-            W^{\\mathrm{PNG}}(\\chi) = b_\\phi f_{\\mathrm{NL}} \\frac{dn}{d\\chi}
-
-        The full PNG bias correction in Fourier space is:
-
-        .. math::
-
-            \\Delta b_{\\mathrm{PNG}}(k, z) = 3 b_\\phi f_{\\mathrm{NL}} \\frac{\\Omega_m H_0^2}{k^2 T(k) D(z)}
+        This method returns only the source term ``dn/dchi``. The PNG
+        amplitude is provided by :meth:`amplitude` and applied by downstream
+        C_ell assembly.
 
         Parameters
         ----------
@@ -868,45 +818,21 @@ class DensityPNGKernel(DensityKernel):
         npt.NDArray
             Window function values, same shape as input chi
         """
-        derivative_parameter = self._derivative_parameter.get()
-        if derivative_parameter is not None:
-            return self._window_function_derivative(
-                cosmology, derivative_parameter, chi
-            )
+        return self._normalized_dn_dchi(cosmology, chi)
 
-        # Early exit if no PNG signal
-        if self.f_NL.value == 0.0:
-            return np.zeros_like(chi)
+    def amplitude(self) -> float:
+        return float(self.f_NL.value * self.bphi_value())
 
-        bphi = self.bphi_value()
-        dn_dchi = self._base_window(cosmology, chi)
-
-        return bphi * self.f_NL.value * dn_dchi
-
-    def _window_function_derivative(
-        self,
-        cosmology: BaseCosmology,
-        parameter: str | Parameter,
-        chi: npt.NDArray,
-    ) -> npt.NDArray:
-        """Compute dW/dparameter analytically for PNG kernel.
-
-        Supported parameters:
-
-        - ``"f_NL"`` or the f_NL parameter's name: dW/df_NL = bphi * dn/dchi
-        - The bphi parameter's name: dW/dbphi = f_NL * dn/dchi  (requires explicit bphi)
-
-        Falls back to ``DensityKernel._window_function_derivative`` for bias parameters.
-        """
-        param_name = parameter.name if isinstance(parameter, Parameter) else parameter
-
-        base = self._base_window(cosmology, chi)
-        if param_name == self.f_NL.name or param_name == "f_NL":
-            bphi = self.bphi_value()
-            return bphi * base
-        if self.bphi is not None and param_name == self.bphi.name:
-            return self.f_NL.value * base
-        return super()._window_function_derivative(cosmology, parameter, chi)
+    def amplitude_gradients(self) -> dict[str, float]:
+        if self.bphi is None:
+            return {
+                self.f_NL.name: self.bphi_value(),
+                self.bias.name: 2.0 * SPHERICAL_COLLAPSE_THRESHOLD * self.f_NL.value,
+            }
+        return {
+            self.f_NL.name: self.bphi.value,
+            self.bphi.name: self.f_NL.value,
+        }
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """

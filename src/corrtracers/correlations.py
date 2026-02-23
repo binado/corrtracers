@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal, Sequence
+from typing import TYPE_CHECKING, Final, Literal, Sequence, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -14,6 +15,8 @@ from corrtracers.tracers import TracerType
 from corrtracers.core import (
     add_noise_to_cl_matrix,
     angular_cl_matrix as core_angular_cl_matrix,
+    integrate_source_term_pairs,
+    assemble_cl_matrix_from_kernel_pairs,
 )
 
 if TYPE_CHECKING:
@@ -430,7 +433,7 @@ def compute_angular_cl_limber(
     return res * prefactor
 
 
-def source_terms_per_kernel(
+def kernel_source_terms(
     kernels: Sequence[Kernel],
     cosmology: BaseCosmology,
     ells: npt.NDArray,
@@ -456,7 +459,8 @@ def source_terms_per_kernel(
     Returns
     -------
     npt.NDArray
-        Array of shape (n_kernels, n_ells, n_k) containing the source terms for each kernel on the (ells, k) grid.
+        Array of shape (n_ells, n_kernels, n_k) containing the source terms for each
+        kernel on the (ells, k) grid. Kernel amplitudes are not applied here.
 
     Raises
     ------
@@ -494,6 +498,141 @@ def source_terms_per_kernel(
         )
 
     return sources
+
+
+def kernel_amplitudes(kernels: Sequence[Kernel]) -> npt.NDArray:
+    """
+    Extract the amplitude factors for each kernel.
+
+    Parameters
+    ----------
+    kernels : Sequence[Kernel]
+        List of kernel instances for which to extract amplitudes
+
+    Returns
+    -------
+    npt.NDArray
+        Array of shape (n_kernels,) containing the amplitude factor for each kernel.
+        This includes any bias factors or other multiplicative constants defined by
+        the kernel, but does not include the k- and ell-dependent parts of the kernel.
+
+    Examples
+    --------
+    >>> from corrtracers.kernel import DensityKernel, CMBLensingKernel
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> cosmology = CAMBCosmology(...)
+    >>> density_kernel = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> lensing_kernel = CMBLensingKernel.from_survey(cosmology, survey, z_source=1100)
+    >>> kernels = [density_kernel, lensing_kernel]
+    >>> amplitudes = kernel_amplitudes(kernels)
+    """
+    return np.array([kernel.amplitude() for kernel in kernels], dtype=np.float64)
+
+
+class AngularClIntegrator:
+    def __init__(
+        self,
+        observables: Sequence[Observable],
+        ells: npt.NDArray,
+        k: npt.NDArray,
+        cosmology: BaseCosmology,
+        method: Literal["fftlog", "limber"] = "limber",
+    ):
+        self.observables = observables
+        self.cosmology = cosmology
+        self.method = method
+        self.ells = ells
+        self.k = k
+
+    def clean(self) -> None:
+        """Clear cached properties to free memory."""
+        for attr in [
+            "kernel_source_terms",
+            "kernel_amplitudes",
+            "kernel_source_term_pairs",
+        ]:
+            if attr in self.__dict__:
+                del self.__dict__[attr]
+
+    @property
+    def kernels(self) -> Sequence[Kernel]:
+        return [kernel for obs in self.observables for kernel in obs.kernels]
+
+    def kernel_to_observable_mapping(self) -> list[int]:
+        """Create a mapping from kernel index to observable index."""
+        kernel_to_obs = []
+        for iobs, obs in enumerate(self.observables):
+            for _ in obs.kernels:
+                kernel_to_obs.append(iobs)
+        return kernel_to_obs
+
+    @cached_property
+    def kernel_source_terms(self) -> npt.NDArray:
+        return kernel_source_terms(
+            self.kernels,
+            self.cosmology,
+            self.ells,
+            self.k,
+            method=cast(Literal["fftlog", "limber"], self.method),
+        )
+
+    @cached_property
+    def kernel_amplitudes(self) -> npt.NDArray:
+        return kernel_amplitudes(self.kernels)
+
+    @cached_property
+    def kernel_source_term_pairs(self) -> npt.NDArray:
+        n_kernels = len(self.kernels)
+        n_ells = self.ells.shape[0]
+        out = np.empty((n_ells, n_kernels, n_kernels), dtype=np.float64)
+        pk = self.cosmology.primordial_power_spectrum(self.k)
+        dlogk = np.log(self.k[1] / self.k[0])
+        use_limber_approximation = self.method == "limber"
+        integrate_source_term_pairs(
+            self.kernel_source_terms,
+            pk,
+            self.k,
+            self.ells,
+            dlogk,
+            out,
+            use_limber_approximation=use_limber_approximation,
+        )
+        return out
+
+    def observable_ell_prefactors(self) -> npt.NDArray:
+        return np.stack(
+            [obs.ell_prefactor(self.ells) for obs in self.observables], axis=-1
+        )
+
+    def observable_noise_spectra(self) -> npt.NDArray:
+        return np.stack(
+            [obs.noise_spectrum(self.ells, self.cosmology) for obs in self.observables],
+            axis=-1,
+        )
+
+    def angular_cl_matrix(self) -> npt.NDArray:
+        source_term_pairs = self.kernel_source_term_pairs
+        kernel_to_observable_mapping = self.kernel_to_observable_mapping()
+        kernel_to_observable_mapping = np.asarray(
+            kernel_to_observable_mapping, dtype=int
+        )
+        amplitudes = self.kernel_amplitudes
+        ell_prefactors = self.observable_ell_prefactors()
+        n_ells = self.ells.shape[0]
+        n_obs = len(self.observables)
+        out = np.empty((n_ells, n_obs, n_obs), dtype=np.float64)
+        assemble_cl_matrix_from_kernel_pairs(
+            source_term_pairs,
+            kernel_to_observable_mapping,
+            ell_prefactors,
+            amplitudes,
+            out,
+        )
+
+        # Add noise
+        noise = self.observable_noise_spectra()
+        add_noise_to_cl_matrix(out, noise)
+        return out
 
 
 def angular_cl_matrix(
@@ -570,6 +709,7 @@ def angular_cl_matrix(
                     kernel.ell_prefactor(ells)[:, None]
                     * kernel.window_function(cosmology, chi)
                     * transfer_cache[kernel.transfer_function_type]
+                    * kernel.amplitude()
                 )
 
         # Reshape sources to (n_ells, n_obs, n_k)

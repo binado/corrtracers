@@ -184,7 +184,7 @@ def angular_cl_fftlog(
     return out
 
 
-@njit(cache=True, fastmath=False)
+@njit(cache=True, fastmath=True)
 def angular_cl(
     source_1: npt.NDArray,
     source_2: npt.NDArray,
@@ -198,6 +198,36 @@ def angular_cl(
         return angular_cl_limber(source_1, source_2, pk, k, ell, dlogk)
     else:
         return angular_cl_fftlog(source_1, source_2, pk, k, dlogk)
+
+
+@njit(cache=True, parallel=True, fastmath=True)
+def integrate_source_term_pairs(
+    sources: npt.NDArray[np.floating],
+    pk: npt.NDArray[np.floating],
+    k: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.integer],
+    dlogk: float,
+    out: npt.NDArray[np.floating],
+    use_limber_approximation: bool = True,
+) -> None:
+    # sources has shape (n_ell, n_source, n_k)
+    n_sources = sources.shape[1]
+    n_ell = ells.shape[0]
+    for iell in prange(n_ell):  # type: ignore[misc]
+        ell = ells[iell]
+        for i in range(n_sources):
+            for j in range(i, n_sources):
+                result = angular_cl(
+                    sources[iell, i],
+                    sources[iell, j],
+                    pk,
+                    k,
+                    ell,
+                    dlogk,
+                    use_limber_approximation=use_limber_approximation,
+                )
+                out[iell, i, j] = result
+                out[iell, j, i] = result
 
 
 @njit(cache=True, parallel=True, fastmath=False)
@@ -274,7 +304,7 @@ def angular_cl_matrix_bias_derivatives(
 
 @njit(cache=True, parallel=True, fastmath=False)
 def assemble_cl_matrix_from_kernel_pairs(
-    pair_cl_base: npt.NDArray[np.floating],
+    source_term_pairs: npt.NDArray[np.floating],
     kernel_to_obs: npt.NDArray[np.integer],
     obs_prefactor: npt.NDArray[np.floating],
     kernel_amplitude: npt.NDArray[np.floating],
@@ -284,7 +314,7 @@ def assemble_cl_matrix_from_kernel_pairs(
 
     Parameters
     ----------
-    pair_cl_base : ndarray, shape (n_ell, n_kernel, n_kernel)
+    source_term_pairs : ndarray, shape (n_ell, n_kernel, n_kernel)
         Base spectra for kernel pairs. Should be symmetric in the last two axes.
     kernel_to_obs : ndarray, shape (n_kernel,)
         Mapping from kernel index to observable index.
@@ -308,7 +338,7 @@ def assemble_cl_matrix_from_kernel_pairs(
                 oj = int(kernel_to_obs[kb])
                 pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
                 val = (
-                    pair_cl_base[ell_idx, ka, kb]
+                    source_term_pairs[ell_idx, ka, kb]
                     * kernel_amplitude[ka]
                     * kernel_amplitude[kb]
                     * pref

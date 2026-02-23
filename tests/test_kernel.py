@@ -188,7 +188,7 @@ class TestDensityPNGKernelBphi:
     def test_bphi_none_uses_universal_relation(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """When bphi=None, should compute from universal relation."""
+        """When bphi=None, amplitude should use universal relation."""
         bias_val = 1.5
         p = 1.0
         f_NL_val = 10.0
@@ -196,73 +196,49 @@ class TestDensityPNGKernelBphi:
             survey, bias=_bias(bias_val), f_NL=_fnl(f_NL_val), p=p, bphi=None
         )
 
-        chi = cosmology.comoving_radial_distance(kernel.z)
-        window = kernel.window_function(cosmology, chi)
-
         expected_bphi = 2 * (bias_val - p) * SPHERICAL_COLLAPSE_THRESHOLD
-        dn_dchi = kernel._normalized_dn_dchi(cosmology, chi)
-        expected_window = expected_bphi * f_NL_val * dn_dchi
-
-        np.testing.assert_allclose(window, expected_window, rtol=1e-10)
+        assert kernel.amplitude() == pytest.approx(expected_bphi * f_NL_val)
 
     def test_bphi_parameter_bypasses_universal_relation(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """When bphi is provided as Parameter, should use its value directly."""
+        """When bphi is provided, amplitude should use it directly."""
         bphi_val = 3.5
         f_NL_val = 10.0
         kernel = DensityPNGKernel.from_survey(
             survey, bias=_bias(), f_NL=_fnl(f_NL_val), p=1.0, bphi=_bphi(bphi_val)
         )
 
-        chi = cosmology.comoving_radial_distance(kernel.z)
-        window = kernel.window_function(cosmology, chi)
-
-        dn_dchi = kernel._normalized_dn_dchi(cosmology, chi)
-        expected_window = bphi_val * f_NL_val * dn_dchi
-
-        np.testing.assert_allclose(window, expected_window, rtol=1e-10)
+        assert kernel.amplitude() == pytest.approx(bphi_val * f_NL_val)
 
     def test_bphi_zero(self, cosmology: CAMBCosmology, survey: NumberCountsSurvey):
-        """Test bphi=0.0 produces zero window function."""
+        """Test bphi=0.0 produces zero amplitude."""
         kernel = DensityPNGKernel.from_survey(
             survey, bias=_bias(), f_NL=_fnl(), bphi=_bphi(0.0)
         )
 
-        chi = cosmology.comoving_radial_distance(kernel.z)
-        window = kernel.window_function(cosmology, chi)
-
-        np.testing.assert_allclose(window, 0.0, atol=1e-15)
+        assert kernel.amplitude() == pytest.approx(0.0)
 
     def test_negative_bphi(self, cosmology: CAMBCosmology, survey: NumberCountsSurvey):
-        """Test negative bphi values work (physically allowed)."""
+        """Test negative bphi values work (physically allowed) in amplitude."""
         bphi_val = -2.5
         f_NL_val = 10.0
         kernel = DensityPNGKernel.from_survey(
             survey, bias=_bias(), f_NL=_fnl(f_NL_val), bphi=_bphi(bphi_val)
         )
 
-        chi = cosmology.comoving_radial_distance(kernel.z)
-        window = kernel.window_function(cosmology, chi)
-
-        dn_dchi = kernel._normalized_dn_dchi(cosmology, chi)
-        expected_window = bphi_val * f_NL_val * dn_dchi
-
-        np.testing.assert_allclose(window, expected_window, rtol=1e-10)
-        assert np.all(window <= 0.0)
+        assert kernel.amplitude() == pytest.approx(bphi_val * f_NL_val)
+        assert kernel.amplitude() < 0.0
 
     def test_f_NL_zero_with_bphi(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """Test f_NL=0.0 with non-zero bphi produces zero window."""
+        """Test f_NL=0.0 with non-zero bphi produces zero amplitude."""
         kernel = DensityPNGKernel.from_survey(
             survey, bias=_bias(), f_NL=_fnl(0.0), bphi=_bphi(3.5)
         )
 
-        chi = cosmology.comoving_radial_distance(kernel.z)
-        window = kernel.window_function(cosmology, chi)
-
-        np.testing.assert_allclose(window, 0.0, atol=1e-15)
+        assert kernel.amplitude() == pytest.approx(0.0)
 
     def test_bphi_parameter_with_custom_chi(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
@@ -274,9 +250,10 @@ class TestDensityPNGKernelBphi:
 
         chi_custom = cosmology.comoving_radial_distance(kernel.z)[::10]
         window = kernel.window_function(cosmology, chi_custom)
+        expected_window = kernel._normalized_dn_dchi(cosmology, chi_custom)
 
         assert window.shape == chi_custom.shape
-        assert np.any(window != 0.0)
+        np.testing.assert_allclose(window, expected_window, rtol=1e-10)
 
     def test_bphi_parameter_value_is_stored(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
@@ -308,27 +285,6 @@ class TestDensityPNGKernelBphi:
         assert kernel.bphi is not None
         assert kernel.bphi.name == "bphi_g1"
         assert kernel.bphi.value == pytest.approx(3.5)
-
-
-class TestKernelDerivativeContextManager:
-    """Tests for Kernel.derivative_wrt context manager."""
-
-    def test_density_context_manager_dispatch_and_reset(
-        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
-    ):
-        """Derivative mode dispatches window derivative and resets on exit."""
-        bias = _bias(1.5)
-        kernel = DensityKernel.from_survey(survey, bias=bias)
-
-        chi = cosmology.comoving_radial_distance(kernel.z)
-        base = kernel._normalized_dn_dchi(cosmology, chi)
-
-        with kernel.derivative_wrt("b1"):
-            derivative_window = kernel.window_function(cosmology, chi)
-        np.testing.assert_allclose(derivative_window, base, rtol=1e-10)
-
-        standard_window = kernel.window_function(cosmology, chi)
-        np.testing.assert_allclose(standard_window, bias.value * base, rtol=1e-10)
 
 
 class TestDensityPNGKernelFromDensityKernel:
@@ -435,7 +391,7 @@ class TestDensityPNGKernelIntegration:
     def test_equivalence_universal_relation_vs_explicit_bphi(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """Test universal relation gives same result as explicit bphi Parameter."""
+        """Test universal relation gives same amplitude as explicit bphi Parameter."""
         bias_val = 1.5
         p = 1.0
         f_NL_val = 10.0
@@ -453,11 +409,9 @@ class TestDensityPNGKernelIntegration:
             bphi=_bphi(bphi_explicit),
         )
 
-        chi = cosmology.comoving_radial_distance(kernel_universal.z)
-        window_universal = kernel_universal.window_function(cosmology, chi)
-        window_explicit = kernel_explicit.window_function(cosmology, chi)
-
-        np.testing.assert_allclose(window_universal, window_explicit, rtol=1e-10)
+        assert kernel_universal.amplitude() == pytest.approx(
+            kernel_explicit.amplitude()
+        )
 
     def test_from_density_kernel_then_apply_window(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
@@ -475,10 +429,10 @@ class TestDensityPNGKernelIntegration:
         assert binned.f_NL.value == pytest.approx(10.0)
         assert binned.p == 1.0
 
-    def test_different_bphi_produces_different_windows(
+    def test_different_bphi_produces_different_amplitudes(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
-        """Test different bphi Parameter values produce different window functions."""
+        """Test different bphi Parameter values produce different amplitudes."""
         f_NL_val = 10.0
 
         kernel1 = DensityPNGKernel.from_survey(
@@ -488,14 +442,41 @@ class TestDensityPNGKernelIntegration:
             survey, bias=_bias(), f_NL=_fnl(f_NL_val), bphi=_bphi(3.0)
         )
 
-        chi = cosmology.comoving_radial_distance(kernel1.z)
-        window1 = kernel1.window_function(cosmology, chi)
-        window2 = kernel2.window_function(cosmology, chi)
+        assert kernel2.amplitude() == pytest.approx(1.5 * kernel1.amplitude())
 
-        assert not np.allclose(window1, window2)
 
-        ratio = window2 / (window1 + 1e-30)
-        expected_ratio = 3.0 / 2.0
+class TestKernelAmplitudeGradients:
+    def test_density_amplitude_and_gradient(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        bias = _bias(1.7)
+        kernel = DensityKernel.from_survey(survey, bias=bias)
+        assert kernel.amplitude() == pytest.approx(1.7)
+        assert kernel.amplitude_gradient(bias) == pytest.approx(1.0)
 
-        mask = np.abs(window1) > 1e-10
-        np.testing.assert_allclose(ratio[mask], expected_ratio, rtol=1e-10)
+    def test_png_universal_amplitude_gradients(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        bias = _bias(1.8)
+        fnl = _fnl(12.0)
+        kernel = DensityPNGKernel.from_survey(survey, bias=bias, f_NL=fnl, p=1.0)
+
+        expected_bphi = 2 * (bias.value - 1.0) * SPHERICAL_COLLAPSE_THRESHOLD
+        assert kernel.amplitude_gradient(fnl) == pytest.approx(expected_bphi)
+        assert kernel.amplitude_gradient(bias) == pytest.approx(
+            2 * SPHERICAL_COLLAPSE_THRESHOLD * fnl.value
+        )
+
+    def test_png_explicit_bphi_amplitude_gradients(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        bias = _bias(1.2)
+        fnl = _fnl(8.0)
+        bphi = _bphi(2.5)
+        kernel = DensityPNGKernel.from_survey(
+            survey, bias=bias, f_NL=fnl, p=1.0, bphi=bphi
+        )
+
+        assert kernel.amplitude_gradient(fnl) == pytest.approx(bphi.value)
+        assert kernel.amplitude_gradient(bphi) == pytest.approx(fnl.value)
+        assert kernel.amplitude_gradient(bias) == pytest.approx(0.0)

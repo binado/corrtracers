@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Generic, Literal, Self, TypeVar
+from typing import Generic, Self, TypeVar
 
 import numpy as np
 import numpy.typing as npt
@@ -121,7 +121,7 @@ class Observable(ABC, Generic[S]):
         """
         total_window = np.zeros_like(chi)
         for kernel in self.kernels:
-            total_window += kernel.window_function(cosmology, chi)
+            total_window += kernel.amplitude() * kernel.window_function(cosmology, chi)
         return total_window
 
     def limber_integrand(
@@ -146,7 +146,10 @@ class Observable(ABC, Generic[S]):
             Integrand values
         """
         return np.sum(
-            [kernel.limber_integrand(cosmology, z, ells) for kernel in self.kernels],
+            [
+                kernel.amplitude() * kernel.limber_integrand(cosmology, z, ells)
+                for kernel in self.kernels
+            ],
             axis=0,
         )
 
@@ -177,48 +180,6 @@ class Observable(ABC, Generic[S]):
     def parameters(self) -> tuple[Parameter, ...]:
         """Non-cosmological parameters owned by the kernels of this observable."""
         return ()
-
-    def kernel_derivative(
-        self,
-        cosmology: BaseCosmology,
-        param: Parameter,
-        ells: npt.ArrayLike,
-        grid: npt.ArrayLike,
-        *,
-        method: Literal["fftlog", "limber"],
-    ) -> npt.NDArray:
-        """Return ``dDelta/dparam`` for this observable.
-
-        Parameters
-        ----------
-        param : Parameter
-            Parameter to differentiate with respect to.
-        ells : array_like
-            Multipole array.
-        grid : array_like
-            Integration grid. Use ``k`` for ``method='fftlog'`` and ``z`` for
-            ``method='limber'``.
-        method : {"fftlog", "limber"}
-            Kernel evaluation path.
-
-        Raises
-        ------
-        ValueError
-            If the parameter is unsupported.
-        NotImplementedError
-            If the parameter is declared supported but no derivative
-            implementation exists.
-        """
-        if param not in self.parameters:
-            param_names = ", ".join(p.name for p in self.parameters) or "<none>"
-            raise ValueError(
-                f"Parameter '{param.name}' is not supported by {self.__class__.__name__}. "
-                f"Supported parameters: {param_names}"
-            )
-        raise NotImplementedError(
-            f"{self.__class__.__name__}.kernel_derivative() does not implement "
-            f"parameter '{param.name}'."
-        )
 
     def _get_kernel_z(self, kernel: Kernel) -> npt.NDArray:
         """Return the redshift grid to use when computing a kernel.
@@ -327,9 +288,9 @@ class Observable(ABC, Generic[S]):
 
         # Sum interpolated kernels on common k grid
         total_kernel_vals = np.zeros((len(ells), len(k)))
-        for kernel_obj in kernel_results:
+        for kernel, kernel_obj in zip(self.kernels, kernel_results, strict=True):
             kernel_interp = kernel_obj(k, ells)
-            total_kernel_vals += kernel_interp
+            total_kernel_vals += kernel.amplitude() * kernel_interp
 
         return total_kernel_vals
 
@@ -484,25 +445,6 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         self.kernels.append(kernel)
         return self
 
-    @staticmethod
-    def _evaluate_kernel(
-        kernel: Kernel,
-        cosmology: BaseCosmology,
-        ells: npt.NDArray[np.float64],
-        grid: npt.NDArray[np.float64],
-        method: Literal["fftlog", "limber"],
-    ) -> npt.NDArray[np.float64]:
-        """Evaluate a single kernel contribution on a target grid."""
-        if method == "fftlog":
-            kernel.compute_kernel(ells, cosmology=cosmology, z=kernel.z)  # type: ignore[attr-defined]
-            return np.asarray(kernel.kernel(grid, ells), dtype=np.float64)
-        if method == "limber":
-            return np.asarray(
-                kernel.limber_integrand(cosmology, grid, ells),
-                dtype=np.float64,
-            )
-        raise ValueError(f"Unknown method '{method}'. Expected 'fftlog' or 'limber'.")
-
     @property
     def parameters(self) -> tuple[Parameter, ...]:
         """All non-cosmological parameters from all kernels, deduplicated by name."""
@@ -510,35 +452,6 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         for kernel in self.kernels:
             seen.update(kernel.parameters)
         return tuple(seen)
-
-    def kernel_derivative(
-        self,
-        cosmology: BaseCosmology,
-        param: Parameter,
-        ells: npt.ArrayLike,
-        grid: npt.ArrayLike,
-        *,
-        method: Literal["fftlog", "limber"],
-    ) -> npt.NDArray:
-        if param not in self.parameters:
-            param_names = ", ".join(p.name for p in self.parameters) or "<none>"
-            raise ValueError(
-                f"Parameter '{param.name}' is not supported by {self.__class__.__name__}. "
-                f"Supported parameters: {param_names}"
-            )
-
-        ells_arr = np.asarray(ells, dtype=np.float64)
-        grid_arr = np.asarray(grid, dtype=np.float64)
-        derivative = np.zeros((ells_arr.size, grid_arr.size), dtype=np.float64)
-
-        for kernel in self.kernels:
-            if param in kernel.parameters:
-                with kernel.derivative_wrt(param):
-                    derivative += self._evaluate_kernel(
-                        kernel, cosmology, ells_arr, grid_arr, method
-                    )
-
-        return derivative
 
     @property
     def shot_noise(self) -> float:
