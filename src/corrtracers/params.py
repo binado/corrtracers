@@ -43,6 +43,21 @@ class Parameter:
             return self.name == other.name
         return NotImplemented
 
+    def is_compatible_with(self, other: "Parameter") -> bool:
+        """Return whether two parameters can be treated as the same model degree of freedom.
+
+        Compatibility is stricter than ``__eq__`` (which is intentionally name-based)
+        and is used when the same name appears in multiple kernels/observables.
+        """
+        return (
+            self.name == other.name
+            and self.parameter_type == other.parameter_type
+            and self.bounds == other.bounds
+            and self.finite_differencing_step == other.finite_differencing_step
+            and self.finite_differencing_is_relative
+            == other.finite_differencing_is_relative
+        )
+
     @property
     def is_fnl(self) -> bool:
         return self.parameter_type == "fnl"
@@ -56,32 +71,30 @@ class Parameter:
         return self.parameter_type == "bias"
 
     @contextmanager
+    def with_value(self, value: float) -> Generator[Parameter, None, None]:
+        """Temporarily set this parameter's value and restore it on exit."""
+        original_value = self.value
+        try:
+            self.value = float(value)
+            yield self
+        finally:
+            self.value = original_value
+
+    @contextmanager
     def shift(
         self, direction: Literal["left", "right"]
     ) -> Generator[Parameter, None, None]:
-        """
-        Return a new Parameter with the value shifted.
-
-        Returns
-        -------
-        Parameter
-            New Parameter instance with shifted value.
-        """
+        """Temporarily shift this parameter value left/right by its finite-difference step."""
         delta = self.finite_differencing_step
         if direction == "left":
             delta = -delta
-        relative = self.finite_differencing_is_relative
-        if relative:
+        if self.finite_differencing_is_relative:
             new_value = self.value * (1 + delta)
         else:
             new_value = self.value + delta
         new_value = np.clip(new_value, self.bounds[0], self.bounds[1]).item()
-        original_value = self.value
-        try:
-            self.value = new_value
-            yield self
-        finally:
-            self.value = original_value
+        with self.with_value(new_value) as shifted:
+            yield shifted
 
     def to_dict(self) -> dict[str, str | float | tuple[float, float] | bool]:
         """

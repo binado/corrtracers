@@ -18,6 +18,7 @@ from corrtracers.core import (
 
 if TYPE_CHECKING:
     from corrtracers.observables import Observable
+    from corrtracers.kernel import Kernel
 
 TWO_OVER_PI: Final[float] = 2 / np.pi
 FOUR_PI: Final[float] = 4 * np.pi
@@ -427,6 +428,72 @@ def compute_angular_cl_limber(
     res = np.trapezoid(integrand, x=chi_arr, axis=-1)
     prefactor = tracer_i.ell_prefactor(ells) * tracer_j.ell_prefactor(ells)
     return res * prefactor
+
+
+def source_terms_per_kernel(
+    kernels: Sequence[Kernel],
+    cosmology: BaseCosmology,
+    ells: npt.NDArray,
+    k: npt.NDArray,
+    method: Literal["fftlog", "limber"] = "limber",
+) -> npt.NDArray:
+    """
+    Compute the source terms for each kernel on a common (ells, k) grid.
+
+    Parameters
+    ----------
+    kernels : Sequence[Kernel]
+        List of kernel instances for which to compute source terms
+    cosmology : BaseCosmology
+        Cosmology instance for computing transfer functions and distances
+    ells : npt.NDArray
+        Array of multipole moments to compute.
+    k : npt.NDArray
+        k grid to define source terms (used both for FFTLog and Limber methods)
+    method : {"fftlog", "limber"}, optional
+        Integration method to use. "fftlog" performs full integration, while "limber"
+        uses the Limber approximation.
+    Returns
+    -------
+    npt.NDArray
+        Array of shape (n_kernels, n_ells, n_k) containing the source terms for each kernel on the (ells, k) grid.
+
+    Raises
+    ------
+    NotImplementedError
+        fftlog method for per-kernel sources not implemented yet.
+    """
+    n_kernels = len(kernels)
+    n_ells = ells.shape[0]
+    n_k = k.shape[0]
+    sources = np.empty((n_kernels, n_ells, n_k), dtype=np.float64)
+    transfer_cache: dict[TransferFunction, npt.NDArray] = {}
+
+    if method == "limber":
+        chi = (ells[:, None] + 0.5) / k  # (n_ell, n_k)
+        z = cosmology.comoving_radial_distance_to_redshift(chi)
+
+        # pre-compute limber integrands for all observables and store in sources array
+        for ik, kernel in enumerate(kernels):
+            # Cache misses will happen at most once per unique transfer function type
+            if kernel.transfer_function_type not in transfer_cache:
+                transfer_cache[kernel.transfer_function_type] = (
+                    cosmology.transfer_function(k, z, kernel.transfer_function_type)
+                )
+            sources[ik] = (
+                kernel.ell_prefactor(ells)[:, None]
+                * kernel.window_function(cosmology, chi)
+                * transfer_cache[kernel.transfer_function_type]
+            )
+
+        # Reshape sources to (n_ells, n_kernels, n_k)
+        sources = np.swapaxes(sources, 0, 1)  # (n_ells, n_kernels, n_k)
+    else:
+        raise NotImplementedError(
+            "FFTLog method for per-kernel sources not implemented yet."
+        )
+
+    return sources
 
 
 def angular_cl_matrix(

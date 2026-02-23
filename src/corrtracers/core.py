@@ -272,6 +272,109 @@ def angular_cl_matrix_bias_derivatives(
                 out[ell, ideriv, ideriv, i] = term
 
 
+@njit(cache=True, parallel=True, fastmath=False)
+def assemble_cl_matrix_from_kernel_pairs(
+    pair_cl_base: npt.NDArray[np.floating],
+    kernel_to_obs: npt.NDArray[np.integer],
+    obs_prefactor: npt.NDArray[np.floating],
+    kernel_amplitude: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    """Assemble observable C_ell matrix from kernel-pair base spectra.
+
+    Parameters
+    ----------
+    pair_cl_base : ndarray, shape (n_ell, n_kernel, n_kernel)
+        Base spectra for kernel pairs. Should be symmetric in the last two axes.
+    kernel_to_obs : ndarray, shape (n_kernel,)
+        Mapping from kernel index to observable index.
+    obs_prefactor : ndarray, shape (n_ell, n_obs)
+        Observable ell prefactors.
+    kernel_amplitude : ndarray, shape (n_kernel,)
+        Fiducial scalar amplitude per kernel.
+    out : ndarray, shape (n_ell, n_obs, n_obs)
+        Output C_ell matrix (filled in-place).
+    """
+    n_kernel = kernel_to_obs.shape[0]
+    n_ell = out.shape[0]
+
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        # Reset this ell block.
+        out[ell_idx] = 0.0
+
+        for ka in range(n_kernel):
+            oi = int(kernel_to_obs[ka])
+            for kb in range(ka, n_kernel):
+                oj = int(kernel_to_obs[kb])
+                pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
+                val = (
+                    pair_cl_base[ell_idx, ka, kb]
+                    * kernel_amplitude[ka]
+                    * kernel_amplitude[kb]
+                    * pref
+                )
+                out[ell_idx, oi, oj] += val
+                if oi != oj:
+                    out[ell_idx, oj, oi] += val
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def assemble_dcl_matrix_from_kernel_pairs(
+    pair_cl_base: npt.NDArray[np.floating],
+    kernel_to_obs: npt.NDArray[np.integer],
+    obs_prefactor: npt.NDArray[np.floating],
+    kernel_amplitude: npt.NDArray[np.floating],
+    dkernel_amplitude: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    """Assemble tracer-parameter derivatives from kernel-pair base spectra.
+
+    Parameters
+    ----------
+    pair_cl_base : ndarray, shape (n_ell, n_kernel, n_kernel)
+        Base spectra for kernel pairs. Should be symmetric in the last two axes.
+    kernel_to_obs : ndarray, shape (n_kernel,)
+        Mapping from kernel index to observable index.
+    obs_prefactor : ndarray, shape (n_ell, n_obs)
+        Observable ell prefactors.
+    kernel_amplitude : ndarray, shape (n_kernel,)
+        Fiducial scalar amplitude per kernel.
+    dkernel_amplitude : ndarray, shape (n_param, n_kernel)
+        Derivative of kernel amplitudes with respect to each parameter.
+    out : ndarray, shape (n_param, n_ell, n_obs, n_obs)
+        Output derivative matrix (filled in-place).
+    """
+    n_param = dkernel_amplitude.shape[0]
+    n_kernel = kernel_to_obs.shape[0]
+    n_ell = out.shape[1]
+
+    for param_idx in prange(n_param):  # type: ignore[misc]
+        # Reset this parameter block.
+        for ell_idx in range(n_ell):
+            # Reset this ell block.
+            out[ell_idx] = 0.0
+
+        for ka in range(n_kernel):
+            oi = int(kernel_to_obs[ka])
+            for kb in range(ka, n_kernel):
+                oj = int(kernel_to_obs[kb])
+                dka = dkernel_amplitude[param_idx, ka]
+                dkb = dkernel_amplitude[param_idx, kb]
+                if dka == 0.0 and dkb == 0.0:
+                    continue
+
+                for ell_idx in range(n_ell):
+                    pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
+                    val = (
+                        pair_cl_base[ell_idx, ka, kb]
+                        * (dka * kernel_amplitude[kb] + kernel_amplitude[ka] * dkb)
+                        * pref
+                    )
+                    out[param_idx, ell_idx, oi, oj] += val
+                    if oi != oj:
+                        out[param_idx, ell_idx, oj, oi] += val
+
+
 def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
     """Invert C_ell matrix for each ell using Cholesky decomposition.
 

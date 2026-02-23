@@ -258,6 +258,55 @@ class TestCosmologyParamsSerialization:
         assert params.wa.value == params2.wa.value
 
 
+class TestParameterContextManagers:
+    """Tests for Parameter temporary-value context managers."""
+
+    def test_with_value_sets_and_restores(self) -> None:
+        param = Parameter(
+            name="b1", value=1.5, parameter_type="bias", latex_label="$b_1$"
+        )
+        with param.with_value(2.0) as shifted:
+            assert shifted is param
+            assert param.value == 2.0
+        assert param.value == 1.5
+
+    def test_with_value_restores_on_exception(self) -> None:
+        param = Parameter(
+            name="b1", value=1.5, parameter_type="bias", latex_label="$b_1$"
+        )
+        with pytest.raises(RuntimeError, match="boom"):
+            with param.with_value(2.0):
+                assert param.value == 2.0
+                raise RuntimeError("boom")
+        assert param.value == 1.5
+
+    def test_shift_right_relative(self) -> None:
+        param = Parameter(
+            name="b1",
+            value=2.0,
+            parameter_type="bias",
+            latex_label="$b_1$",
+            finite_differencing_step=0.1,
+            finite_differencing_is_relative=True,
+        )
+        with param.shift("right"):
+            assert param.value == pytest.approx(2.2)
+        assert param.value == 2.0
+
+    def test_shift_left_absolute(self) -> None:
+        param = Parameter(
+            name="b1",
+            value=2.0,
+            parameter_type="bias",
+            latex_label="$b_1$",
+            finite_differencing_step=0.25,
+            finite_differencing_is_relative=False,
+        )
+        with param.shift("left"):
+            assert param.value == pytest.approx(1.75)
+        assert param.value == 2.0
+
+
 class TestParameterHashability:
     """Tests for Parameter hashing and equality by name."""
 
@@ -292,6 +341,60 @@ class TestParameterHashability:
         )
         params = (p1,)
         assert p_lookup in params
+
+    def test_is_compatible_with_true(self) -> None:
+        p1 = Parameter(
+            name="b1",
+            value=1.5,
+            parameter_type="bias",
+            latex_label="$b_1$",
+            bounds=(0.0, 5.0),
+            finite_differencing_step=1e-3,
+            finite_differencing_is_relative=True,
+        )
+        p2 = Parameter(
+            name="b1",
+            value=9.0,
+            parameter_type="bias",
+            latex_label="other label",
+            bounds=(0.0, 5.0),
+            finite_differencing_step=1e-3,
+            finite_differencing_is_relative=True,
+        )
+        assert p1.is_compatible_with(p2)
+
+    def test_is_compatible_with_false_for_type(self) -> None:
+        p1 = Parameter(name="x", value=1.0, parameter_type="bias", latex_label="$x$")
+        p2 = Parameter(name="x", value=1.0, parameter_type="fnl", latex_label="$x$")
+        assert not p1.is_compatible_with(p2)
+
+    def test_is_compatible_with_false_for_bounds(self) -> None:
+        p1 = Parameter(
+            name="x", value=1.0, parameter_type="bias", latex_label="$x$", bounds=(0, 1)
+        )
+        p2 = Parameter(
+            name="x", value=1.0, parameter_type="bias", latex_label="$x$", bounds=(0, 2)
+        )
+        assert not p1.is_compatible_with(p2)
+
+    def test_is_compatible_with_false_for_fd_settings(self) -> None:
+        p1 = Parameter(
+            name="x",
+            value=1.0,
+            parameter_type="bias",
+            latex_label="$x$",
+            finite_differencing_step=1e-3,
+            finite_differencing_is_relative=True,
+        )
+        p2 = Parameter(
+            name="x",
+            value=1.0,
+            parameter_type="bias",
+            latex_label="$x$",
+            finite_differencing_step=1e-2,
+            finite_differencing_is_relative=False,
+        )
+        assert not p1.is_compatible_with(p2)
 
 
 class TestCosmologyParamsCAMBConversion:
