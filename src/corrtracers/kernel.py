@@ -647,14 +647,16 @@ class DensityKernel(NumberCountsKernel):
         """
         derivative_parameter = self._derivative_parameter.get()
         if derivative_parameter is not None:
-            return self.window_function_derivative(cosmology, derivative_parameter, chi)
+            return self._window_function_derivative(
+                cosmology, derivative_parameter, chi
+            )
 
         dn_dchi = self._normalized_dn_dchi(cosmology, chi)
 
         # W^density(chi) = b(z) * dn/dchi
         return self.bias.value * dn_dchi
 
-    def window_function_derivative(
+    def _window_function_derivative(
         self,
         cosmology: BaseCosmology,
         parameter: str | Parameter,
@@ -868,7 +870,9 @@ class DensityPNGKernel(DensityKernel):
         """
         derivative_parameter = self._derivative_parameter.get()
         if derivative_parameter is not None:
-            return self.window_function_derivative(cosmology, derivative_parameter, chi)
+            return self._window_function_derivative(
+                cosmology, derivative_parameter, chi
+            )
 
         # Early exit if no PNG signal
         if self.f_NL.value == 0.0:
@@ -879,7 +883,7 @@ class DensityPNGKernel(DensityKernel):
 
         return bphi * self.f_NL.value * dn_dchi
 
-    def window_function_derivative(
+    def _window_function_derivative(
         self,
         cosmology: BaseCosmology,
         parameter: str | Parameter,
@@ -892,7 +896,7 @@ class DensityPNGKernel(DensityKernel):
         - ``"f_NL"`` or the f_NL parameter's name: dW/df_NL = bphi * dn/dchi
         - The bphi parameter's name: dW/dbphi = f_NL * dn/dchi  (requires explicit bphi)
 
-        Falls back to ``DensityKernel.window_function_derivative`` for bias parameters.
+        Falls back to ``DensityKernel._window_function_derivative`` for bias parameters.
         """
         param_name = parameter.name if isinstance(parameter, Parameter) else parameter
 
@@ -902,7 +906,7 @@ class DensityPNGKernel(DensityKernel):
             return bphi * base
         if self.bphi is not None and param_name == self.bphi.name:
             return self.f_NL.value * base
-        return super().window_function_derivative(cosmology, parameter, chi)
+        return super()._window_function_derivative(cosmology, parameter, chi)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
