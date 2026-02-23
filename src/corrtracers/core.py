@@ -211,13 +211,13 @@ def angular_cl_matrix(
     out: npt.NDArray[np.floating],
     use_limber_approximation: bool = True,
 ) -> None:
-    n_obs = sources.shape[0]
+    n_sources = sources.shape[0]
     n_ell = ells.shape[0]
     for iell in prange(n_ell):  # type: ignore[misc]
         ell = ells[iell]
-        for i in range(n_obs):
+        for i in range(n_sources):
             pi = ell_prefix[iell, i]
-            for j in range(i, n_obs):
+            for j in range(i, n_sources):
                 pj = ell_prefix[iell, j]
                 result = angular_cl(
                     sources[iell, i],
@@ -352,7 +352,7 @@ def assemble_dcl_matrix_from_kernel_pairs(
         # Reset this parameter block.
         for ell_idx in range(n_ell):
             # Reset this ell block.
-            out[ell_idx] = 0.0
+            out[param_idx, ell_idx] = 0.0
 
         for ka in range(n_kernel):
             oi = int(kernel_to_obs[ka])
