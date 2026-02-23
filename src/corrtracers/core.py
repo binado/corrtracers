@@ -98,12 +98,12 @@ def build_active_obs_mask(
             )
 
 
-@njit(cache=True, parallel=True, fastmath=False)
-def lensing_efficiency_trapz(
+@njit(cache=True, fastmath=False)
+def _lensing_efficiency_trapz_1d(
     chi: npt.NDArray,
     dn_dchi: npt.NDArray,
 ) -> npt.NDArray:
-    """Compute lensing efficiency without allocating an (N, N) matrix.
+    """Compute lensing efficiency for a single 1D chi grid.
 
     For each lens position ``chi[i]``, integrates over all source positions
     ``chi[j] > chi[i]`` using the trapezoidal rule:
@@ -127,13 +127,9 @@ def lensing_efficiency_trapz(
     """
     n = chi.shape[0]
     result = np.empty(n)
-    for i in prange(n):  # type: ignore[misc]
+    for i in range(n):
         chi_lens = chi[i]
         acc = 0.0
-        # Integrate f(j) = dn_dchi[j] * (chi[j] - chi_lens) / (chi[j] * chi_lens)
-        # over j = i+1 .. n-1 using the trapezoidal rule.
-        # f(i) = 0 by construction (chi_src == chi_lens), so the first interval
-        # contributes 0.5 * (0 + f(i+1)) * (chi[i+1] - chi[i]).
         if i + 1 < n:
             chi_src = chi[i + 1]
             f_prev = dn_dchi[i + 1] * (chi_src - chi_lens) / (chi_src * chi_lens)
@@ -145,6 +141,60 @@ def lensing_efficiency_trapz(
                 f_prev = f_j
         result[i] = acc
     return result
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def _lensing_efficiency_trapz_2d(
+    chi: npt.NDArray,
+    dn_dchi: npt.NDArray,
+) -> npt.NDArray:
+    """Compute lensing efficiency for a batch of 1D chi grids in parallel.
+
+    Parameters
+    ----------
+    chi : ndarray, shape (n_batch, n)
+        Each row is a comoving distance grid in Mpc, monotonically increasing.
+    dn_dchi : ndarray, shape (n_batch, n)
+        Normalized source distribution evaluated on each row of ``chi``.
+
+    Returns
+    -------
+    ndarray, shape (n_batch, n)
+        Lensing efficiency ``q(chi[b, i])`` for each batch and lens position.
+    """
+    n_batch = chi.shape[0]
+    n = chi.shape[1]
+    result = np.empty((n_batch, n))
+    for b in prange(n_batch):  # type: ignore[misc]
+        result[b] = _lensing_efficiency_trapz_1d(chi[b], dn_dchi[b])
+    return result
+
+
+def lensing_efficiency_trapz(
+    chi: npt.NDArray,
+    dn_dchi: npt.NDArray,
+) -> npt.NDArray:
+    """Dispatch lensing efficiency computation based on the dimensionality of ``chi``.
+
+    Calls :func:`_lensing_efficiency_trapz_1d` for a 1D grid or
+    :func:`_lensing_efficiency_trapz_2d` for a batched 2D grid.
+
+    Parameters
+    ----------
+    chi : ndarray, shape (n,) or (n_batch, n)
+        Comoving distance grid(s) in Mpc, assumed monotonically increasing.
+        When 2D, each row is an independent chi grid (e.g. one per ell).
+    dn_dchi : ndarray, shape (n,) or (n_batch, n)
+        Normalized source distribution evaluated on ``chi``.
+
+    Returns
+    -------
+    ndarray, shape (n,) or (n_batch, n)
+        Lensing efficiency ``q(chi[i])`` for each lens position.
+    """
+    if chi.ndim == 1:
+        return _lensing_efficiency_trapz_1d(chi, dn_dchi)
+    return _lensing_efficiency_trapz_2d(chi, dn_dchi)
 
 
 @njit(cache=True, parallel=True, fastmath=False)
