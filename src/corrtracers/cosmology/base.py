@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Final, Literal
 import numpy as np
 import numpy.typing as npt
 
+from corrtracers.utils import batch_interp
+
 if TYPE_CHECKING:
     from corrtracers.params import CosmologyParams
 
@@ -106,10 +108,15 @@ class BaseCosmology(ABC):
     def comoving_radial_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         raise NotImplementedError
 
-    @abstractmethod
     def comoving_radial_distance_to_redshift(self, chi: npt.ArrayLike) -> npt.NDArray:
-        """Convert comoving radial distance to redshift."""
-        raise NotImplementedError
+        """Convert comoving radial distance to redshift via linear interpolation."""
+        chi = np.asarray(chi)
+        z_grid = np.geomspace(1e-4, 1e4, 1024)
+        chi_grid = self.comoving_radial_distance(z_grid)
+        result = batch_interp(
+            chi_grid[np.newaxis], z_grid[np.newaxis], chi.ravel()[np.newaxis]
+        )
+        return result[0].reshape(chi.shape)
 
     @abstractmethod
     def hubble_parameter(

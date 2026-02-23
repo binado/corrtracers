@@ -7,50 +7,17 @@ from typing import TYPE_CHECKING, Final, Self
 
 import numpy as np
 import numpy.typing as npt
-from numba import njit, prange
 
 from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.params import Parameter
 from corrtracers.surveys import NumberCountsSurvey
-from corrtracers.utils import safe_interpolate
+from corrtracers.utils import batch_interp, safe_interpolate
 
 if TYPE_CHECKING:
     from corrtracers.windows import WindowFunction
 
 SPHERICAL_COLLAPSE_THRESHOLD: Final[float] = 1.686  # Critical density for collapse
-
-
-@njit(parallel=True)
-def batch_interp(
-    x_grid: npt.NDArray, y_grid: npt.NDArray, x_new: npt.NDArray
-) -> npt.NDArray:
-    """
-    Numba optimized batch linear interpolation.
-
-    Parameters
-    ----------
-    x_grid : ndarray
-        Grid x values, shape (n_batch, n_grid)
-    y_grid : ndarray
-        Grid y values, shape (n_batch, n_grid)
-    x_new : ndarray
-        Target x values, shape (n_batch, n_target)
-
-    Returns
-    -------
-    out : ndarray
-        Interpolated values, shape (n_batch, n_target)
-    """
-    n_batch = x_grid.shape[0]
-    n_out = x_new.shape[1]
-    out = np.empty((n_batch, n_out), dtype=y_grid.dtype)
-
-    for i in prange(n_batch):  # type: ignore[misc]
-        # np.interp is supported natively in Numba
-        out[i, :] = np.interp(x_new[i], x_grid[i], y_grid[i])
-
-    return out
 
 
 @dataclass
