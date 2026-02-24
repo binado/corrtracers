@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+import warnings
 
 import numpy as np
 import numpy.typing as npt
@@ -517,10 +518,17 @@ def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floa
     ndarray, shape (n_ell, n_obs, n_obs)
         Inverse of the input C_ell matrix for each ell.
     """
-    n = cl_matrix.shape[-1]
-    cho = np.linalg.cholesky(cl_matrix)
-    cho_inv = np.linalg.solve(cho, np.eye(n, dtype=np.float64))
-    return np.swapaxes(cho_inv, -1, -2) @ cho_inv
+    try:
+        n = cl_matrix.shape[-1]
+        cho = np.linalg.cholesky(cl_matrix)
+        cho_inv = np.linalg.solve(cho, np.eye(n, dtype=np.float64))
+        return np.swapaxes(cho_inv, -1, -2) @ cho_inv
+    except np.linalg.LinAlgError as e:
+        warnings.warn(
+            f"Cholesky decomposition failed for C_ell matrix: {e}"
+            "Falling back to pseudo-inverse",
+        )
+        return np.linalg.pinv(cl_matrix)
 
 
 @njit(cache=True, parallel=True, fastmath=True)
