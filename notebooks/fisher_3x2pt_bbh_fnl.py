@@ -242,6 +242,8 @@ class LSSTRedshiftBin:
     zc: float
     bias: float
     number_density: float  # arcmin2
+    ell_min: float
+    ell_max: float
     galaxy_type: Literal["source", "lens"]
 
     @property
@@ -304,6 +306,8 @@ lsst_lens_samples_bins = [
         zc=row[1],
         number_density=row[2],
         bias=row[3],
+        ell_min=row[4],
+        ell_max=row[5],
         galaxy_type="lens",
     )
     for row in lens_data
@@ -328,6 +332,8 @@ lsst_source_samples_bins = [
         zc=row[1],
         number_density=row[2],
         bias=row[3],
+        ell_min=row[4],
+        ell_max=row[5],
         galaxy_type="source",
     )
     for row in source_data
@@ -458,9 +464,14 @@ obs_g_source = [
     GalaxyClustering(
         survey,
         kernels=[density_kernel, density_kernel_png],
+        ell_min=bin.ell_min,
+        ell_max=bin.ell_max,
     )
-    for density_kernel, density_kernel_png in zip(
-        density_kernels_source, density_kernels_png_source
+    for density_kernel, density_kernel_png, bin in zip(
+        density_kernels_source,
+        density_kernels_png_source,
+        lsst_source_samples_bins,
+        strict=True,
     )
 ]
 obs_wl_source = [
@@ -468,17 +479,24 @@ obs_wl_source = [
         survey,
         kernels=[wl_kernel],
         shape_noise=WL_SHAPE_NOISE,
+        ell_min=bin.ell_min,
+        ell_max=bin.ell_max,
     )
-    for wl_kernel in wl_kernels_source
+    for wl_kernel, bin in zip(wl_kernels_source, lsst_source_samples_bins, strict=True)
 ]
 # Lens galaxies have only position information
 obs_g_lens = [
     GalaxyClustering(
         survey,
         kernels=[density_kernel, density_kernel_png],
+        ell_min=bin.ell_min,
+        ell_max=bin.ell_max,
     )
-    for density_kernel, density_kernel_png in zip(
-        density_kernels_lens, density_kernels_png_lens
+    for density_kernel, density_kernel_png, bin in zip(
+        density_kernels_lens,
+        density_kernels_png_lens,
+        lsst_lens_samples_bins,
+        strict=True,
     )
 ]
 
@@ -551,6 +569,8 @@ class BBHBin:
     zc: float
     bias: float
     number_density: float  # arcmin
+    ell_min: float
+    ell_max: float
 
     @property
     def number_density_sr(self):
@@ -644,7 +664,14 @@ data_setup_3 = np.array(
     ]
 )
 bbh_bins_setup3 = [
-    BBHBin(zc=row[5], bias=row[6], number_density=row[2]) for row in data_setup_3
+    BBHBin(
+        zc=row[5],
+        bias=row[6],
+        number_density=row[2],
+        ell_min=row[3],
+        ell_max=row[4],
+    )
+    for row in data_setup_3
 ]
 
 bbh_bias_params = [
@@ -706,9 +733,11 @@ obs_bbh = [
         sky_area_uncertainty=(
             BBH_SKY_AREA_UNCERTAINTY_DEG2 if APPLY_BBH_DAMPING else None
         ),
+        ell_min=bin.ell_min,
+        ell_max=bin.ell_max,
     )
-    for kernel, kernel_png in zip(
-        bbh_kernels_setup3, bbh_png_kernels_setup3, strict=True
+    for kernel, kernel_png, bin in zip(
+        bbh_kernels_setup3, bbh_png_kernels_setup3, bbh_bins_setup3, strict=True
     )
 ]
 
@@ -886,6 +915,7 @@ fisher_3x2pt = FisherResult.from_derivatives(
     cl_matrix=cl_matrix_3x2pt,
     parameters=active_params_3x2pt,
     ells=ells,
+    observables=observables_3x2pt,
     f_sky=f_sky_3x2pt,
 )
 
@@ -910,6 +940,7 @@ fisher_full = FisherResult.from_derivatives(
     cl_matrix=cl_matrix_full,
     parameters=active_params_full,
     ells=ells,
+    observables=observables_full,
     f_sky=f_sky_full,
 )
 
