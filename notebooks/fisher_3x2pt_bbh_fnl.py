@@ -880,7 +880,6 @@ fisher_3x2pt = FisherResult.from_derivatives(
     parameters=active_params_3x2pt,
     ells=ells,
     observables=observables_3x2pt,
-    f_sky=f_sky_3x2pt,
 )
 
 # %%
@@ -905,7 +904,6 @@ fisher_full = FisherResult.from_derivatives(
     parameters=active_params_full,
     ells=ells,
     observables=observables_full,
-    f_sky=f_sky_full,
 )
 
 # %% [markdown]
