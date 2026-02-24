@@ -201,6 +201,11 @@ class Observable(ABC, Generic[S]):
         return np.ones_like(ells, dtype=float)
 
     @property
+    def f_sky(self) -> float:
+        """Sky fraction covered by this observable's survey."""
+        return self.survey.sky_area / (4.0 * np.pi)
+
+    @property
     def parameters(self) -> tuple[Parameter, ...]:
         """Non-cosmological parameters owned by the kernels of this observable."""
         return ()
