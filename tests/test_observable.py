@@ -61,6 +61,15 @@ def test_observable_ell_limits(
     assert obs.ell_max == 200.0
 
 
+def test_observable_f_sky(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
+    density_kernel = DensityKernel.from_survey(survey, bias=_bias())
+    obs = GalaxyClustering(survey, kernels=[density_kernel])
+    expected = survey.sky_area / (4.0 * np.pi)
+    assert obs.f_sky == pytest.approx(expected)
+
+
 def test_observable_ell_limits_invalid_range(
     cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
 ) -> None:

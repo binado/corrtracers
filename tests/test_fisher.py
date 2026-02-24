@@ -10,15 +10,20 @@ from corrtracers.fisher import (
     FisherResult,
     compute_fisher_analysis,
     compute_fisher_matrix,
-    fisher_matrix,
 )
 from corrtracers.params import CosmologyParams, Parameter, ParameterList
 
 
 class _DummyObservable:
-    def __init__(self, ell_min: float | None = None, ell_max: float | None = None):
+    def __init__(
+        self,
+        ell_min: float | None = None,
+        ell_max: float | None = None,
+        f_sky: float = 1.0,
+    ):
         self.ell_min = ell_min
         self.ell_max = ell_max
+        self.f_sky = f_sky
 
 
 def _parameter(
@@ -35,6 +40,52 @@ def _parameter(
         latex_label=rf"${name}$",
         is_active=is_active,
     )
+
+
+def _masked_fisher_reference(
+    cl_matrix: np.ndarray,
+    cl_derivatives: np.ndarray,
+    ells: np.ndarray,
+    observables: list[_DummyObservable],
+) -> np.ndarray:
+    """Reference Fisher using per-ell active submatrix inversion."""
+    n_params = cl_derivatives.shape[0]
+    out = np.zeros((n_params, n_params), dtype=np.float64)
+
+    for iell, ell in enumerate(ells):
+        active = np.array(
+            [
+                idx
+                for idx, obs in enumerate(observables)
+                if (obs.ell_min is None or ell >= obs.ell_min)
+                and (obs.ell_max is None or ell <= obs.ell_max)
+            ],
+            dtype=np.int64,
+        )
+        if active.size == 0:
+            continue
+
+        c_sub = cl_matrix[iell][np.ix_(active, active)]
+        c_inv = np.linalg.inv(c_sub)
+        weight = (2.0 * ell + 1.0) / 2.0
+
+        for p in range(n_params):
+            d_p = cl_derivatives[p, iell][np.ix_(active, active)]
+            a_p = c_inv @ d_p
+            for q in range(n_params):
+                d_q = cl_derivatives[q, iell][np.ix_(active, active)]
+                a_q = c_inv @ d_q
+                pairwise_sum = 0.0
+                for r in range(active.size):
+                    obs_r = observables[int(active[r])]
+                    for c in range(active.size):
+                        obs_c = observables[int(active[c])]
+                        pairwise_sum += (
+                            min(obs_r.f_sky, obs_c.f_sky) * a_p[r, c] * a_q[c, r]
+                        )
+                out[p, q] += weight * pairwise_sum
+
+    return out
 
 
 class TestComputeFisherMatrix:
@@ -153,7 +204,6 @@ class TestFisherResult:
                 _parameter("Omega_c", 0.25, "cosmology"),
             ],
             ells=np.arange(2, 102),
-            f_sky=0.5,
         )
 
     def test_n_params(self, sample_result: FisherResult):
@@ -191,6 +241,39 @@ class TestFisherResult:
         for name in marg:
             assert marg[name] >= cond[name] - 1e-10
 
+    def test_covariance_well_conditioned_uses_inverse(self):
+        """Well-conditioned Fisher matrix should use direct inverse."""
+        fisher_matrix = np.array([[100.0, 10.0], [10.0, 50.0]])
+        result = FisherResult(
+            matrix=fisher_matrix,
+            parameters=(
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("Omega_c", 0.25, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        cov = result.covariance()
+        expected = np.linalg.inv(fisher_matrix)
+        np.testing.assert_allclose(cov, expected, rtol=1e-12, atol=0.0)
+
+    def test_covariance_ill_conditioned_uses_pinv(self):
+        """Ill-conditioned Fisher matrix should fall back to pseudo-inverse."""
+        fisher_matrix = np.array([[1.0, 0.0], [0.0, 1e-14]])
+        result = FisherResult(
+            matrix=fisher_matrix,
+            parameters=(
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("Omega_c", 0.25, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        with pytest.warns(RuntimeWarning, match="ill-conditioned"):
+            cov = result.covariance()
+        expected = np.linalg.pinv(fisher_matrix, rcond=1e-12, hermitian=True)
+        np.testing.assert_allclose(cov, expected, rtol=1e-12, atol=0.0)
+
     def test_to_file_hdf5(self, sample_result: FisherResult, tmp_path):
         """Test HDF5 save functionality."""
         filepath = tmp_path / "fisher_test.h5"
@@ -199,7 +282,7 @@ class TestFisherResult:
         with h5py.File(filepath, "r") as f:
             np.testing.assert_array_equal(f["matrix"][()], sample_result.matrix)
             np.testing.assert_array_equal(f["ells"][()], sample_result.ells)
-            assert f.attrs["f_sky"] == sample_result.f_sky
+            assert "f_sky" not in f.attrs
             parameters = json.loads(f.attrs["parameters_json"])
 
         assert [parameter["name"] for parameter in parameters] == ["h", "Omega_c"]
@@ -234,7 +317,7 @@ class TestFisherResult:
                 _parameter("n_s", 0.96, "cosmology"),
             ],
             ells=ells,
-            f_sky=0.5,
+            observables=[_DummyObservable(), _DummyObservable()],
         )
 
         assert result.n_params == 2
@@ -259,9 +342,9 @@ class TestFisherResult:
             cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
 
         observables = [
-            _DummyObservable(ell_min=2, ell_max=31),
-            _DummyObservable(ell_min=10, ell_max=25),
-            _DummyObservable(ell_min=15, ell_max=20),
+            _DummyObservable(ell_min=2, ell_max=31, f_sky=0.8),
+            _DummyObservable(ell_min=10, ell_max=25, f_sky=0.6),
+            _DummyObservable(ell_min=15, ell_max=20, f_sky=0.3),
         ]
 
         result = FisherResult.from_derivatives(
@@ -273,15 +356,13 @@ class TestFisherResult:
             ],
             ells=ells,
             observables=observables,
-            f_sky=0.5,
         )
 
-        expected = fisher_matrix(
+        expected = _masked_fisher_reference(
             cl_matrix=cl_matrix,
             cl_derivatives=cl_derivatives,
             ells=ells,
             observables=observables,
-            f_sky=0.5,
         )
 
         np.testing.assert_allclose(result.matrix, expected, rtol=1e-12, atol=0.0)
@@ -305,7 +386,27 @@ class TestFisherResult:
                 parameters=[_parameter("h", 0.67, "cosmology")],
                 ells=ells,
                 observables=[_DummyObservable(), _DummyObservable()],
-                f_sky=0.5,
+            )
+
+    def test_from_derivatives_requires_observables(self):
+        """from_derivatives should require observables for pairwise f_sky."""
+        n_ell = 10
+        n_obs = 2
+        n_params = 1
+        ells = np.arange(2, n_ell + 2)
+
+        rng = np.random.default_rng(123)
+        a = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", a, a) + 0.5 * np.eye(n_obs)
+        cl_derivatives = np.zeros((n_params, n_ell, n_obs, n_obs))
+
+        with pytest.raises(ValueError, match="observables are required"):
+            FisherResult.from_derivatives(
+                cl_derivatives=cl_derivatives,
+                cl_matrix=cl_matrix,
+                parameters=[_parameter("h", 0.67, "cosmology")],
+                ells=ells,
+                observables=None,  # type: ignore[arg-type]
             )
 
     def test_marginalize_bias_parameters(self):
@@ -326,7 +427,6 @@ class TestFisherResult:
             matrix=fisher,
             parameters=parameters,
             ells=np.arange(2, 10),
-            f_sky=0.5,
         )
 
         marginalized = result.marginalize_bias_parameters()
@@ -349,7 +449,6 @@ class TestFisherResult:
                 _parameter("n_s", 0.96, "cosmology"),
             ),
             ells=np.arange(2, 10),
-            f_sky=0.4,
         )
 
         marginalized = result.marginalize_bias_parameters()
@@ -362,7 +461,6 @@ class TestFisherResult:
             matrix=np.array([[2.0]]),
             parameters=(_parameter("b_g", 1.5, "bias"),),
             ells=np.arange(2, 6),
-            f_sky=0.3,
         )
 
         with pytest.raises(ValueError, match="Cannot marginalize over all parameters"):
@@ -498,7 +596,7 @@ class TestComputeFisherAnalysis:
             cl_matrix=cl_matrix,
             ells=ells,
             parameters=param_list,
-            f_sky=0.5,
+            observables=[_DummyObservable(), _DummyObservable()],
         )
 
         assert result.n_params == 2
@@ -536,7 +634,7 @@ class TestComputeFisherAnalysis:
                 cl_matrix=cl_matrix,
                 ells=ells,
                 parameters=param_list,
-                f_sky=0.5,
+                observables=[_DummyObservable(), _DummyObservable()],
             )
 
     def test_error_message_contains_parameter_info(
@@ -566,7 +664,7 @@ class TestComputeFisherAnalysis:
                 cl_matrix=cl_matrix,
                 ells=ells,
                 parameters=param_list,
-                f_sky=0.5,
+                observables=[_DummyObservable(), _DummyObservable()],
             )
 
         error_msg = str(exc_info.value)
@@ -574,3 +672,21 @@ class TestComputeFisherAnalysis:
         assert "2 active parameters" in error_msg
         assert "h" in error_msg
         assert "n_s" in error_msg
+
+    def test_requires_observables(self, cosmology_params: CosmologyParams):
+        """compute_fisher_analysis should require observables."""
+        n_ell = 10
+        n_obs = 2
+        ells = np.arange(2, n_ell + 2)
+        cl_matrix = np.repeat(np.eye(n_obs)[None, :, :], n_ell, axis=0)
+        cl_derivatives = np.zeros((1, n_ell, n_obs, n_obs))
+        param_list = ParameterList(cosmology_params=cosmology_params).with_active(["h"])
+
+        with pytest.raises(ValueError, match="observables are required"):
+            compute_fisher_analysis(
+                cl_derivatives=cl_derivatives,
+                cl_matrix=cl_matrix,
+                ells=ells,
+                parameters=param_list,
+                observables=None,  # type: ignore[arg-type]
+            )
