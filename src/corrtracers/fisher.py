@@ -110,39 +110,59 @@ class FisherResult:
         self,
         *,
         condition_threshold: float = 1e10,
-        rcond: float = 1e-12,
+        rcond: float | None = None,
+        inverse_residual_threshold: float = 1e-6,
     ) -> npt.NDArray:
         """
         Compute parameter covariance matrix.
 
-        This method uses a numerically stable auto strategy:
-        - use direct inverse for well-conditioned Fisher matrices
-        - use pseudo-inverse for ill-conditioned or singular Fisher matrices
+        This method uses a numerically robust strategy:
+        - attempt a direct inverse first and validate it via residual
+        - fall back to pseudo-inverse only if direct inversion fails or is unstable
+        - report ill-conditioning through warnings, without automatically discarding
+          weak-but-finite modes
 
         Returns
         -------
         npt.NDArray
             Covariance matrix derived from the Fisher matrix.
         """
+        if rcond is None:
+            # Align with numpy's machine-precision scale by default.
+            rcond = np.finfo(np.float64).eps * max(self.matrix.shape)
+
         cond = float(np.linalg.cond(self.matrix))
-        if not np.isfinite(cond) or cond > condition_threshold:
+        try:
+            cov = np.linalg.inv(self.matrix)
+            identity = np.eye(self.n_params, dtype=np.float64)
+            residual = float(np.linalg.norm(self.matrix @ cov - identity, ord=np.inf))
+
+            if np.isfinite(residual) and residual <= inverse_residual_threshold:
+                if not np.isfinite(cond) or cond > condition_threshold:
+                    warnings.warn(
+                        "Fisher matrix is ill-conditioned "
+                        f"(cond={cond:.3e} > {condition_threshold:.3e}), "
+                        "but direct inverse residual is acceptable "
+                        f"(||F F^-1 - I||_inf={residual:.3e}).",
+                        RuntimeWarning,
+                    )
+                return cov
+
             warnings.warn(
-                "Fisher matrix is ill-conditioned "
-                f"(cond={cond:.3e} > {condition_threshold:.3e}); "
-                f"using pseudo-inverse with rcond={rcond:.1e}.",
+                "Direct Fisher inverse appears numerically unstable "
+                f"(||F F^-1 - I||_inf={residual:.3e} > "
+                f"{inverse_residual_threshold:.3e}); "
+                f"using pseudo-inverse with rcond={rcond:.3e}.",
                 RuntimeWarning,
             )
-            return np.linalg.pinv(self.matrix, rcond=rcond, hermitian=True)
-
-        try:
-            return np.linalg.inv(self.matrix)
         except np.linalg.LinAlgError as e:
             warnings.warn(
                 "Fisher matrix inversion failed "
-                f"({e}); using pseudo-inverse with rcond={rcond:.1e}.",
+                f"({e}); using pseudo-inverse with rcond={rcond:.3e}.",
                 RuntimeWarning,
             )
-            return np.linalg.pinv(self.matrix, rcond=rcond, hermitian=True)
+
+        return np.linalg.pinv(self.matrix, rcond=rcond, hermitian=True)
 
     def marginalized_errors(self) -> dict[str, float]:
         """
