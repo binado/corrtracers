@@ -344,10 +344,11 @@ class CAMBCosmology(BaseCosmology):
         self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
     ) -> npt.NDArray:
         z = np.asarray(z)
+        shape = z.shape
         if units == "inverse_Mpc":
-            return self.results.h_of_z(z)
+            return self.results.h_of_z(z.ravel()).reshape(shape)
         else:
-            return self.results.hubble_parameter(z)
+            return self.results.hubble_parameter(z.ravel()).reshape(shape)
 
     def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute linear growth factor D(z) normalized to D(z=0)=1."""
