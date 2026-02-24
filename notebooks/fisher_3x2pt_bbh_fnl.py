@@ -113,6 +113,7 @@ ZMAX_BBH = 3.0
 # --- 3x2pt Survey ---
 SURVEY_3X2PT = "LSST"
 CMB_SURVEY = "SO"
+INCLUDE_CMB_LENSING = False
 SURVEY_SKY_FRACTION = 0.3466
 
 # --- Weak Lensing ---
@@ -192,8 +193,11 @@ z_bbh = np.linspace(ZMIN, ZMAX_BBH, NPOINTS)
 logger.info("Loading '%s' number counts survey", SURVEY_3X2PT)
 survey = NumberCountsSurvey.from_file(SURVEY_3X2PT, cosmology, input_dir=INPUT_DIR)
 
-logger.info("Loading '%s' CMB lensing survey", CMB_SURVEY)
-cmb_survey = CMBLensingSurvey.from_noise_file(CMB_SURVEY, input_dir=INPUT_DIR)
+if INCLUDE_CMB_LENSING:
+    logger.info("Loading '%s' CMB lensing survey", CMB_SURVEY)
+    cmb_survey = CMBLensingSurvey.from_noise_file(CMB_SURVEY, input_dir=INPUT_DIR)
+else:
+    cmb_survey = None
 
 # %% [markdown]
 # ## Defining number density for LSST sources
@@ -745,8 +749,12 @@ obs_bbh = [
 # ## CMB Lensing
 
 # %%
-logger.info("Setting up CMB lensing observable")
-obs_k = CMBLensing(cmb_survey)
+if INCLUDE_CMB_LENSING and cmb_survey is not None:
+    logger.info("Setting up CMB lensing observable")
+    obs_k = CMBLensing(cmb_survey)
+else:
+    logger.info("Skipping CMB lensing observable (INCLUDE_CMB_LENSING=False)")
+    obs_k = None
 
 
 # %% [markdown]
@@ -785,8 +793,12 @@ cl_gg = compute_pair_cl(obs_g, obs_g)
 cl_wlwl = compute_pair_cl(obs_wl, obs_wl)
 cl_gwl = compute_pair_cl(obs_g, obs_wl)
 cl_bb = compute_pair_cl(obs_b, obs_b)
-cl_bk = compute_pair_cl(obs_b, obs_k)
-cl_kk = compute_pair_cl(obs_k, obs_k)
+if INCLUDE_CMB_LENSING and obs_k is not None:
+    cl_bk = compute_pair_cl(obs_b, obs_k)
+    cl_kk = compute_pair_cl(obs_k, obs_k)
+else:
+    cl_bk = np.full_like(ells, np.nan, dtype=float)
+    cl_kk = np.full_like(ells, np.nan, dtype=float)
 
 # %% [markdown]
 # ## Fisher Matrix Computation
@@ -803,7 +815,10 @@ def min_f_sky(observables):
 
 # %%
 observables_3x2pt = obs_lsst
-observables_full = obs_lsst + obs_bbh + [obs_k]
+if INCLUDE_CMB_LENSING and obs_k is not None:
+    observables_full = obs_lsst + obs_bbh + [obs_k]
+else:
+    observables_full = obs_lsst + obs_bbh
 
 f_sky_3x2pt = min_f_sky(observables_3x2pt)
 f_sky_full = min_f_sky(observables_full)
@@ -975,6 +990,7 @@ fig.savefig(OUTPUT_DIR / "sigma_fnl_comparison.png")
 # %%
 np.savez(
     OUTPUT_DIR / "fisher_3x2pt_bbh_fnl_results.npz",
+    include_cmb_lensing=INCLUDE_CMB_LENSING,
     ells=ells,
     cl_gg=cl_gg,
     cl_wlwl=cl_wlwl,
