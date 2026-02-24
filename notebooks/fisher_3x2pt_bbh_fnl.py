@@ -10,22 +10,12 @@
 # %%
 import os
 
-# Limit threading from BLAS/OpenMP libraries to 1 to avoid oversubscription
-# when Numba's own thread pool is active. NUMBA_NUM_THREADS is intentionally
-# left unset so Numba uses all available cores.
-for _var in (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "BLAS_NUM_THREADS",
-):
-    os.environ.setdefault(_var, "1")
 
 import logging
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Literal, Sequence
+from typing import Callable, Iterator, Literal, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -54,6 +44,17 @@ from corrtracers.windows import GaussianWindow
 
 configure_logging()
 logger = logging.getLogger(__name__)
+
+# Limit threading from BLAS/OpenMP libraries to 1 to avoid oversubscription
+# when Numba's own thread pool is active. NUMBA_NUM_THREADS is intentionally
+# left unset so Numba uses all available cores.
+for _var in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLAS_NUM_THREADS",
+):
+    os.environ.setdefault(_var, "1")
 
 
 def compute_cl_matrix(
@@ -135,7 +136,7 @@ BBH_SKY_AREA_UNCERTAINTY_DEG2 = 200
 APPLY_BBH_DAMPING = True
 
 # --- Fisher parameters ---
-F_NL_FIDUCIAL = 50.0
+F_NL_FIDUCIAL = 0.0
 DELTA_F_NL = 1e-3
 DELTA_F_NL_RELATIVE = False
 
@@ -807,9 +808,7 @@ def make_cosmology_context(
     base_cosmology_params: CosmologyParams,
 ) -> Callable[[str, float], AbstractContextManager[CAMBCosmology]]:
     @contextmanager
-    def with_cosmology(
-        param_name: str, param_value: float
-    ) -> AbstractContextManager[CAMBCosmology]:
+    def with_cosmology(param_name: str, param_value: float) -> Iterator[CAMBCosmology]:
         if param_name not in CosmologyParams.param_names():
             raise ValueError(f"Unknown cosmological parameter '{param_name}'.")
 
