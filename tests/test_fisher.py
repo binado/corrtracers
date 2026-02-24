@@ -15,6 +15,12 @@ from corrtracers.fisher import (
 from corrtracers.params import CosmologyParams, Parameter, ParameterList
 
 
+class _DummyObservable:
+    def __init__(self, ell_min: float | None = None, ell_max: float | None = None):
+        self.ell_min = ell_min
+        self.ell_max = ell_max
+
+
 def _parameter(
     name: str,
     value: float,
@@ -235,8 +241,8 @@ class TestFisherResult:
         assert result.matrix.shape == (2, 2)
         assert np.allclose(result.matrix, result.matrix.T)
 
-    def test_from_derivatives_with_per_observable_ell_limits(self):
-        """from_derivatives should honor per-observable ell limits."""
+    def test_from_derivatives_with_observable_ell_limits(self):
+        """from_derivatives should honor ell limits set on observables."""
         n_ell = 30
         n_obs = 3
         n_params = 2
@@ -252,8 +258,11 @@ class TestFisherResult:
             d = rng.random((n_ell, n_obs, n_obs))
             cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
 
-        ell_min_per_obs = np.array([2, 10, 15], dtype=float)
-        ell_max_per_obs = np.array([31, 25, 20], dtype=float)
+        observables = [
+            _DummyObservable(ell_min=2, ell_max=31),
+            _DummyObservable(ell_min=10, ell_max=25),
+            _DummyObservable(ell_min=15, ell_max=20),
+        ]
 
         result = FisherResult.from_derivatives(
             cl_derivatives=cl_derivatives,
@@ -263,8 +272,7 @@ class TestFisherResult:
                 _parameter("n_s", 0.96, "cosmology"),
             ],
             ells=ells,
-            ell_min_per_obs=ell_min_per_obs,
-            ell_max_per_obs=ell_max_per_obs,
+            observables=observables,
             f_sky=0.5,
         )
 
@@ -272,12 +280,33 @@ class TestFisherResult:
             cl_matrix=cl_matrix,
             cl_derivatives=cl_derivatives,
             ells=ells,
-            ell_min_per_obs=ell_min_per_obs,
-            ell_max_per_obs=ell_max_per_obs,
+            observables=observables,
             f_sky=0.5,
         )
 
         np.testing.assert_allclose(result.matrix, expected, rtol=1e-12, atol=0.0)
+
+    def test_from_derivatives_invalid_observable_length(self):
+        """from_derivatives should validate observable count."""
+        n_ell = 10
+        n_obs = 3
+        n_params = 1
+        ells = np.arange(2, n_ell + 2)
+
+        rng = np.random.default_rng(12)
+        a = rng.random((n_ell, n_obs, n_obs))
+        cl_matrix = np.einsum("lij,lkj->lik", a, a) + 0.5 * np.eye(n_obs)
+        cl_derivatives = np.zeros((n_params, n_ell, n_obs, n_obs))
+
+        with pytest.raises(ValueError, match="Expected 3, got 2"):
+            FisherResult.from_derivatives(
+                cl_derivatives=cl_derivatives,
+                cl_matrix=cl_matrix,
+                parameters=[_parameter("h", 0.67, "cosmology")],
+                ells=ells,
+                observables=[_DummyObservable(), _DummyObservable()],
+                f_sky=0.5,
+            )
 
     def test_marginalize_bias_parameters(self):
         """Marginalizing over bias should remove only bias parameters."""

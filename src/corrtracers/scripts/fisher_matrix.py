@@ -410,6 +410,7 @@ def compute_fisher(
         cl_matrix=cl_matrix,
         parameters=ordered_params,
         ells=ells,
+        observables=observables,
         f_sky=f_sky,
     )
 

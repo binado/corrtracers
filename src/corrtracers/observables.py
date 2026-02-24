@@ -50,6 +50,10 @@ class Observable(ABC, Generic[S]):
         Survey data (can be any Survey subclass)
     kernels : list[Kernel]
         List of kernel contributions
+    ell_min : float | None
+        Optional minimum multipole to include in Fisher analyses
+    ell_max : float | None
+        Optional maximum multipole to include in Fisher analyses
     _total_kernel : KernelInterpolator | None
         Cached summed kernel
 
@@ -72,6 +76,8 @@ class Observable(ABC, Generic[S]):
         self,
         survey: S,
         kernels: list[Kernel],
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
         """
         Initialize observable.
@@ -82,6 +88,12 @@ class Observable(ABC, Generic[S]):
             Survey data (can be any Survey subclass)
         kernels : list[Kernel]
             List of kernel contributions to sum
+        ell_min : float | None, optional
+            Minimum multipole for this observable in Fisher analyses.
+            If None, Fisher routines use the global minimum ell.
+        ell_max : float | None, optional
+            Maximum multipole for this observable in Fisher analyses.
+            If None, Fisher routines use the global maximum ell.
 
         Raises
         ------
@@ -90,8 +102,20 @@ class Observable(ABC, Generic[S]):
         """
         self.survey = survey
         self.kernels = kernels
+        self.ell_min = float(ell_min) if ell_min is not None else None
+        self.ell_max = float(ell_max) if ell_max is not None else None
         self._total_kernel: KernelInterpolator | None = None
         self._kernel_cache: dict[tuple, list[KernelInterpolator]] = {}
+
+        if (
+            self.ell_min is not None
+            and self.ell_max is not None
+            and self.ell_min > self.ell_max
+        ):
+            raise ValueError(
+                f"Observable '{self.__class__.__name__}' has ell_min={self.ell_min} "
+                f"greater than ell_max={self.ell_max}."
+            )
 
         # Validate all kernels use same cosmology
         # Note: We relaxed this check because CMBLensingKernel creates a new
@@ -385,6 +409,8 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         self,
         survey: NumberCountsSurvey,
         kernels: list[Kernel],
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
         """
         Initialize number counts observable.
@@ -395,13 +421,17 @@ class NumberCounts(Observable[NumberCountsSurvey]):
             Survey with number counts distribution
         kernels : list[Kernel]
             Kernel contributions to sum
+        ell_min : float | None, optional
+            Minimum multipole for this observable in Fisher analyses.
+        ell_max : float | None, optional
+            Maximum multipole for this observable in Fisher analyses.
 
         Raises
         ------
         ValueError
             If kernels use different cosmology instances
         """
-        super().__init__(survey, kernels)
+        super().__init__(survey, kernels, ell_min=ell_min, ell_max=ell_max)
 
     def add_density_kernel(self, bias: Parameter) -> Self:
         """
@@ -510,8 +540,10 @@ class BinaryBlackHoleClustering(NumberCounts):
         survey: NumberCountsSurvey,
         kernels: list[Kernel],
         sky_area_uncertainty: float | None = None,
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
-        super().__init__(survey, kernels)
+        super().__init__(survey, kernels, ell_min=ell_min, ell_max=ell_max)
         self._ell_dampen: float | None = None
         if sky_area_uncertainty is not None:
             self._ell_dampen = self._ell_dampen_from_sky_area_uncertainty(
@@ -577,6 +609,8 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         survey: NumberCountsSurvey,
         kernels: list[Kernel] | None = None,
         alpha: float = 0.2,
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
         """
         Initialize peculiar velocity observable.
@@ -591,13 +625,17 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
             Kernel contributions to sum. If None, creates default PeculiarVelocityKernel.
         alpha : float, optional
             Velocity uncertainty parameter, by default 0.2
+        ell_min : float | None, optional
+            Minimum multipole for this observable in Fisher analyses.
+        ell_max : float | None, optional
+            Maximum multipole for this observable in Fisher analyses.
 
         Raises
         ------
         ValueError
             If kernels use different cosmology instances
         """
-        super().__init__(survey, kernels or [])
+        super().__init__(survey, kernels or [], ell_min=ell_min, ell_max=ell_max)
         self.alpha = alpha
 
     def add_peculiar_velocity_kernel(self, z: npt.ArrayLike | None = None) -> Self:
@@ -689,6 +727,8 @@ class CMBLensing(Observable[CMBLensingSurvey]):
         z_star: float = 1100.0,
         zmin: float = 1e-3,
         npoints: int = 1024,
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
         if kernels is None:
             kernel = CMBLensingKernel(z_star=z_star)
@@ -700,7 +740,7 @@ class CMBLensing(Observable[CMBLensingSurvey]):
                     z_star = k.z_star
                     break
         self._z_grid = np.geomspace(zmin, z_star, npoints)
-        super().__init__(survey, kernels)
+        super().__init__(survey, kernels, ell_min=ell_min, ell_max=ell_max)
 
     def _get_kernel_z(self, kernel: Kernel) -> npt.NDArray:
         """Return the z-grid for CMB lensing kernel integration."""
@@ -769,6 +809,8 @@ class WeakLensing(Observable[NumberCountsSurvey]):
         survey: NumberCountsSurvey,
         kernels: list[Kernel] | None = None,
         shape_noise: float = 0.3,
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
         """
         Initialize weak lensing observable.
@@ -783,6 +825,10 @@ class WeakLensing(Observable[NumberCountsSurvey]):
             Kernel contributions to sum. If None, creates default WeakLensingKernel.
         shape_noise : float, optional
             Intrinsic ellipticity dispersion per component, by default 0.3
+        ell_min : float | None, optional
+            Minimum multipole for this observable in Fisher analyses.
+        ell_max : float | None, optional
+            Maximum multipole for this observable in Fisher analyses.
         """
         self.shape_noise = shape_noise
 
@@ -790,7 +836,7 @@ class WeakLensing(Observable[NumberCountsSurvey]):
             kernel = WeakLensingKernel.from_survey(survey)
             kernels = [kernel]
 
-        super().__init__(survey, kernels)
+        super().__init__(survey, kernels, ell_min=ell_min, ell_max=ell_max)
 
     @property
     def weak_lensing_kernel(self) -> WeakLensingKernel:

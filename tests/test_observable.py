@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pytest
 
 from corrtracers.kernel import (
     CMBLensingKernel,
@@ -49,6 +50,23 @@ def test_instantiation_galaxy(
     assert obs.tracer_type == TracerType.GALAXY_CLUSTERING
     assert len(obs.kernels) == 1
     assert isinstance(obs.kernels[0], DensityKernel)
+
+
+def test_observable_ell_limits(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
+    density_kernel = DensityKernel.from_survey(survey, bias=_bias())
+    obs = GalaxyClustering(survey, kernels=[density_kernel], ell_min=10, ell_max=200)
+    assert obs.ell_min == 10.0
+    assert obs.ell_max == 200.0
+
+
+def test_observable_ell_limits_invalid_range(
+    cosmology: "BaseCosmology", survey: "NumberCountsSurvey"
+) -> None:
+    density_kernel = DensityKernel.from_survey(survey, bias=_bias())
+    with pytest.raises(ValueError, match="ell_min=200.0"):
+        GalaxyClustering(survey, kernels=[density_kernel], ell_min=200, ell_max=10)
 
 
 def test_instantiation_velocity(

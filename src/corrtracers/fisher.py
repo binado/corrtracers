@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import TYPE_CHECKING, Sequence
 
 import h5py
 import numpy as np
@@ -11,6 +11,43 @@ import numpy.typing as npt
 
 from corrtracers.core import fisher_matrix as _fisher_matrix_core
 from corrtracers.params import Parameter, ParameterList
+
+if TYPE_CHECKING:
+    from corrtracers.observables import Observable
+
+
+def _ell_limits_from_observables(
+    ells: npt.NDArray,
+    n_obs: int,
+    observables: Sequence["Observable"] | None,
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Build per-observable ell limits with defaults from the global ell range."""
+    global_ell_min = float(ells[0])
+    global_ell_max = float(ells[-1])
+    ell_min_per_obs = np.full(n_obs, global_ell_min, dtype=np.float64)
+    ell_max_per_obs = np.full(n_obs, global_ell_max, dtype=np.float64)
+
+    if observables is None:
+        return ell_min_per_obs, ell_max_per_obs
+
+    if len(observables) != n_obs:
+        raise ValueError(
+            "observables must have length matching cl_matrix shape[-1]. "
+            f"Expected {n_obs}, got {len(observables)}."
+        )
+
+    for iobs, obs in enumerate(observables):
+        obs_ell_min = global_ell_min if obs.ell_min is None else float(obs.ell_min)
+        obs_ell_max = global_ell_max if obs.ell_max is None else float(obs.ell_max)
+        if obs_ell_min > obs_ell_max:
+            raise ValueError(
+                f"Observable index {iobs} has ell_min={obs_ell_min} greater than "
+                f"ell_max={obs_ell_max}."
+            )
+        ell_min_per_obs[iobs] = obs_ell_min
+        ell_max_per_obs[iobs] = obs_ell_max
+
+    return ell_min_per_obs, ell_max_per_obs
 
 
 @dataclass
@@ -180,8 +217,7 @@ class FisherResult:
         cl_matrix: npt.NDArray,
         parameters: Sequence[Parameter],
         ells: npt.NDArray,
-        ell_min_per_obs: npt.NDArray | None = None,
-        ell_max_per_obs: npt.NDArray | None = None,
+        observables: Sequence["Observable"] | None = None,
         f_sky: float = 1.0,
     ) -> "FisherResult":
         """
@@ -197,12 +233,11 @@ class FisherResult:
             Parameters in order, matching ``cl_derivatives``
         ells : npt.NDArray
             Multipole array
-        ell_min_per_obs : npt.NDArray, optional
-            Minimum multipole for each observable. If None, all observables use
-            the global minimum from ``ells``.
-        ell_max_per_obs : npt.NDArray, optional
-            Maximum multipole for each observable. If None, all observables use
-            the global maximum from ``ells``.
+        observables : Sequence[Observable] | None, optional
+            Observables in the same order as ``cl_matrix``. If provided,
+            per-observable ``ell_min``/``ell_max`` values are used to gate
+            multipole ranges in the Fisher sum. If None, all observables use
+            the global range from ``ells``.
         f_sky : float
             Sky fraction
 
@@ -219,32 +254,11 @@ class FisherResult:
                 f"in first dimension, but {n_params_expected} parameters were provided."
             )
 
-        n_obs = cl_matrix.shape[-1]
-        if (ell_min_per_obs is None) != (ell_max_per_obs is None):
-            raise ValueError(
-                "ell_min_per_obs and ell_max_per_obs must be provided together."
-            )
-
-        if ell_min_per_obs is None:
-            ell_min_per_obs = np.full(n_obs, ells[0], dtype=np.float64)
-            ell_max_per_obs = np.full(n_obs, ells[-1], dtype=np.float64)
-        else:
-            ell_min_per_obs = np.asarray(ell_min_per_obs, dtype=np.float64)
-            ell_max_per_obs = np.asarray(ell_max_per_obs, dtype=np.float64)
-
-            if ell_min_per_obs.shape != (n_obs,) or ell_max_per_obs.shape != (n_obs,):
-                raise ValueError(
-                    "ell_min_per_obs and ell_max_per_obs must both have shape "
-                    f"({n_obs},), got {ell_min_per_obs.shape} and "
-                    f"{ell_max_per_obs.shape}."
-                )
-
         matrix = fisher_matrix(
             cl_matrix=cl_matrix,
             cl_derivatives=cl_derivatives,
             ells=ells,
-            ell_min_per_obs=ell_min_per_obs,
-            ell_max_per_obs=ell_max_per_obs,
+            observables=observables,
             f_sky=f_sky,
         )
         return cls(
@@ -259,8 +273,7 @@ def fisher_matrix(
     cl_matrix: npt.NDArray,
     cl_derivatives: npt.NDArray,
     ells: npt.NDArray,
-    ell_min_per_obs: npt.NDArray,
-    ell_max_per_obs: npt.NDArray,
+    observables: Sequence["Observable"] | None = None,
     f_sky: float = 1.0,
 ) -> npt.NDArray:
     """
@@ -276,6 +289,10 @@ def fisher_matrix(
         Derivative array with shape (n_params, n_ell, n_obs, n_obs)
     ells : npt.NDArray
         Multipole array
+    observables : Sequence[Observable] | None, optional
+        Observables in the same order as ``cl_matrix``. If provided, their
+        ``ell_min``/``ell_max`` values define per-observable multipole masks.
+        If None, all observables use the full ``ells`` range.
     f_sky : float
         Sky fraction of the overlap between all observables
 
@@ -285,6 +302,10 @@ def fisher_matrix(
         Fisher matrix with shape (n_params, n_params)
     """
     n_params = cl_derivatives.shape[0]
+    n_obs = cl_matrix.shape[-1]
+    ell_min_per_obs, ell_max_per_obs = _ell_limits_from_observables(
+        ells=ells, n_obs=n_obs, observables=observables
+    )
     out = np.empty((n_params, n_params), dtype=np.float64)
     _fisher_matrix_core(
         cl_matrix, cl_derivatives, ells, ell_min_per_obs, ell_max_per_obs, f_sky, out
@@ -359,8 +380,7 @@ def compute_fisher_analysis(
     cl_matrix: npt.NDArray,
     ells: npt.NDArray,
     parameters: ParameterList,
-    ell_min_per_obs: npt.NDArray | None = None,
-    ell_max_per_obs: npt.NDArray | None = None,
+    observables: Sequence["Observable"] | None = None,
     f_sky: float = 1.0,
 ) -> FisherResult:
     """
@@ -379,12 +399,10 @@ def compute_fisher_analysis(
         Multipole array
     parameters : ParameterList
         Parameter list with cosmology and tracer parameters
-    ell_min_per_obs : npt.NDArray, optional
-        Minimum multipole for each observable. If None, all observables use
-        the global minimum from ``ells``.
-    ell_max_per_obs : npt.NDArray, optional
-        Maximum multipole for each observable. If None, all observables use
-        the global maximum from ``ells``.
+    observables : Sequence[Observable] | None, optional
+        Observables in the same order as ``cl_matrix``. If provided, their
+        ``ell_min``/``ell_max`` values define per-observable multipole masks.
+        If None, all observables use the full ``ells`` range.
     f_sky : float
         Sky fraction
 
@@ -418,7 +436,6 @@ def compute_fisher_analysis(
         cl_matrix=cl_matrix,
         parameters=active_params,
         ells=ells,
-        ell_min_per_obs=ell_min_per_obs,
-        ell_max_per_obs=ell_max_per_obs,
+        observables=observables,
         f_sky=f_sky,
     )
