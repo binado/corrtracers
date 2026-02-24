@@ -340,6 +340,9 @@ class CAMBCosmology(BaseCosmology):
         res = self.results.comoving_radial_distance(z)
         return res.squeeze(0) if res.size == 1 else res
 
+    def conformal_time(self, z: npt.ArrayLike) -> npt.NDArray:
+        return self.results.conformal_time(np.atleast_1d(z))
+
     def hubble_parameter(
         self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
     ) -> npt.NDArray:

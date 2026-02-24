@@ -108,15 +108,29 @@ class BaseCosmology(ABC):
     def comoving_radial_distance(self, z: npt.ArrayLike) -> npt.NDArray:
         raise NotImplementedError
 
+    @abstractmethod
+    def conformal_time(self, z: npt.ArrayLike) -> npt.NDArray:
+        """Conformal time (comoving horizon distance) at redshift z, in Mpc/h."""
+        raise NotImplementedError
+
     def comoving_radial_distance_to_redshift(self, chi: npt.ArrayLike) -> npt.NDArray:
-        """Convert comoving radial distance to redshift via linear interpolation."""
+        """Convert comoving radial distance to redshift via linear interpolation.
+
+        Chi values beyond the particle horizon (conformal_time(0)) are
+        unphysical and returned as NaN so callers can handle them explicitly.
+        Chi values below the lower bound are clamped by np.interp (fill with
+        boundary value), which is acceptable since n(z) -> 0 at z -> 0.
+        """
         chi = np.asarray(chi)
         z_grid = np.geomspace(1e-4, 1e4, 1024)
         chi_grid = self.comoving_radial_distance(z_grid)
         result = batch_interp(
             chi_grid[np.newaxis], z_grid[np.newaxis], chi.ravel()[np.newaxis]
         )
-        return result[0].reshape(chi.shape)
+        z = result[0].reshape(chi.shape)
+        chi_horizon = self.conformal_time(0)
+        z[chi > chi_horizon] = np.nan
+        return z
 
     @abstractmethod
     def hubble_parameter(

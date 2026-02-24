@@ -483,7 +483,7 @@ def kernel_source_terms(
                 transfer_cache[kernel.transfer_function_type] = (
                     cosmology.transfer_function(k, z, kernel.transfer_function_type)
                 )
-            sources[ik] = (
+            sources[ik] = np.nan_to_num(
                 kernel.ell_prefactor(ells)[:, None]
                 * kernel.window_function(cosmology, chi)
                 * transfer_cache[kernel.transfer_function_type]
