@@ -8,10 +8,8 @@
 # We forecast constraints on primordial non-Gaussianity (f_NL) and cosmological parameters.
 
 # %%
-import os
-
-
 import logging
+import os
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path

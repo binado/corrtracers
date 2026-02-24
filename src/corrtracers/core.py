@@ -12,9 +12,9 @@ FFTLog and Limber pipelines.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-import warnings
 
 import numpy as np
 import numpy.typing as npt

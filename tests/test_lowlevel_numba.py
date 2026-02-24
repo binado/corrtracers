@@ -5,16 +5,16 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from corrtracers.fisher import compute_fisher_matrix_masked
 from corrtracers.core import (
-    assemble_dcl_from_kernel_derivatives,
     assemble_cl_matrix_with_bias,
+    assemble_dcl_from_kernel_derivatives,
     compute_cl_derivatives_fftlog_lowlevel,
     compute_cl_derivatives_limber_lowlevel,
     fill_dcl_dbias_all,
     integrate_pairs_trapz,
     upper_triangle_pairs,
 )
+from corrtracers.fisher import compute_fisher_matrix_masked
 
 
 def test_integrate_pairs_trapz_matches_numpy() -> None:

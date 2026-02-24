@@ -1,7 +1,7 @@
 from .base import Survey
-from .cmb import CMBLensingSurvey, CMBLensingNoiseData
-from .number_counts import NumberCountsSurvey
+from .cmb import CMBLensingNoiseData, CMBLensingSurvey
 from .gw import GWSurvey
+from .number_counts import NumberCountsSurvey
 
 __all__ = [
     "Survey",

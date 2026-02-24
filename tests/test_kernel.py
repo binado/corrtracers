@@ -18,8 +18,8 @@ from corrtracers.kernel import (
     DensityPNGKernel,
     WeakLensingKernel,
 )
-from corrtracers.params import Parameter
 from corrtracers.observables import WeakLensing
+from corrtracers.params import Parameter
 from corrtracers.surveys import NumberCountsSurvey
 
 

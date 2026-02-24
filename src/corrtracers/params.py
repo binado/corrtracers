@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
-from typing import Any, Self, Literal, Generator
+from typing import Any, Generator, Literal, Self
 
 import numpy as np
 

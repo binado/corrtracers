@@ -54,7 +54,7 @@ ty = ">=0.0.13,<0.0.14"
 [tool.pixi.feature.dev.tasks]
 test = "pytest"
 format = "ruff format"
-lint = "ruff check"
+lint = "ruff check --fix"
 type-check = "ty check"
 check-all = [
     { task = "format" },
@@ -63,6 +63,13 @@ check-all = [
 ]
 run-notebook = "bash scripts/run-notebook.sh"
 clear-notebook = "bash scripts/run-notebook.sh --clear"
+
+[tool.ruff]
+# Enable the isort (I) rule in addition to the default Error (E) and Pyflakes (F) rules.
+lint.select = ["E", "F", "I"]
+
+# Ignore line length violations (E501) for comments and docstrings.
+lint.extend-ignore = ["E501"]
 
 [tool.pixi.environments]
 dev = ["dev", "class"]

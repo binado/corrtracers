@@ -5,11 +5,9 @@ from typing import Callable, Final
 
 import numpy as np
 import numpy.typing as npt
+from scipy.interpolate import BSpline, make_smoothing_spline
 
-from scipy.interpolate import make_smoothing_spline, BSpline
-
-from corrtracers.surveys.base import Survey, DATA_DIR
-
+from corrtracers.surveys.base import DATA_DIR, Survey
 
 TWO_THIRDS: Final[float] = 0.67 * 4 * np.pi
 

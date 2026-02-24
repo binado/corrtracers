@@ -10,17 +10,17 @@ from typing import TYPE_CHECKING, Final, Literal, Sequence, cast
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.cosmology import BaseCosmology, TransferFunction
-from corrtracers.tracers import TracerType
 from corrtracers.core import (
     add_noise_to_cl_matrix,
-    integrate_source_term_pairs,
     assemble_cl_matrix_from_kernel_pairs,
+    integrate_source_term_pairs,
 )
+from corrtracers.cosmology import BaseCosmology, TransferFunction
+from corrtracers.tracers import TracerType
 
 if TYPE_CHECKING:
-    from corrtracers.observables import Observable
     from corrtracers.kernel import Kernel
+    from corrtracers.observables import Observable
 
 TWO_OVER_PI: Final[float] = 2 / np.pi
 FOUR_PI: Final[float] = 4 * np.pi
