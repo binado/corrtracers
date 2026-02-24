@@ -142,6 +142,12 @@ DELTA_F_NL_RELATIVE = False
 DELTA_h = 1e-3
 DELTA_h_RELATIVE = True
 
+OMEGA_B_ACTIVE = True
+OMEGA_C_ACTIVE = True
+A_S_ACTIVE = True
+N_S_ACTIVE = True
+USE_LOG_1E9_A_S = True
+
 DELTA_B_G = 1e-3
 DELTA_B_G_RELATIVE = True
 
@@ -159,6 +165,17 @@ f_nl_param = Parameter(
     finite_differencing_is_relative=DELTA_F_NL_RELATIVE,
 )
 
+
+def a_s_to_log_1e9_a_s(a_s: float) -> float:
+    """Convert A_s to log(1e9 * A_s)."""
+    return float(np.log(1e9 * a_s))
+
+
+def log_1e9_a_s_to_a_s(log_1e9_a_s: float) -> float:
+    """Convert log(1e9 * A_s) back to A_s."""
+    return float(np.exp(log_1e9_a_s) / 1e9)
+
+
 # %% [markdown]
 # ## Cosmology Setup
 
@@ -166,6 +183,23 @@ f_nl_param = Parameter(
 logger.info("Initializing cosmology with params: %s", COSMOLOGY)
 cosmology_params = CosmologyParams.from_dict(COSMOLOGY)
 cosmology_params.h.is_active = True
+cosmology_params.Omega_b.is_active = OMEGA_B_ACTIVE
+cosmology_params.Omega_c.is_active = OMEGA_C_ACTIVE
+cosmology_params.A_s.is_active = A_S_ACTIVE
+cosmology_params.n_s.is_active = N_S_ACTIVE
+
+log_1e9_a_s_bounds = (
+    a_s_to_log_1e9_a_s(cosmology_params.A_s.bounds[0]),
+    a_s_to_log_1e9_a_s(cosmology_params.A_s.bounds[1]),
+)
+log_1e9_a_s_param = Parameter(
+    name="log_1e9_A_s",
+    value=a_s_to_log_1e9_a_s(cosmology_params.A_s.value),
+    parameter_type="cosmology",
+    latex_label=r"$\log(10^9 A_s)$",
+    bounds=log_1e9_a_s_bounds,
+    is_active=A_S_ACTIVE,
+)
 
 cosmology = CAMBCosmology.from_params(
     cosmology_params,
@@ -762,7 +796,41 @@ else:
 
 # %%
 def min_f_sky(observables):
-    return min(obs.survey.sky_area / (4 * np.pi) for obs in observables)
+    return min(obs.f_sky for obs in observables)
+
+
+# %%
+def log_cl_matrix_condition_numbers(label: str, cl_matrix: np.ndarray) -> None:
+    conds = np.array([np.linalg.cond(cl) for cl in cl_matrix], dtype=np.float64)
+    finite = np.isfinite(conds)
+
+    if not np.any(finite):
+        logger.warning("%s C_ell condition numbers are all non-finite.", label)
+        return
+
+    finite_conds = conds[finite]
+    logger.info(
+        "%s C_ell condition numbers: min=%.3e, median=%.3e, max=%.3e",
+        label,
+        float(np.min(finite_conds)),
+        float(np.median(finite_conds)),
+        float(np.max(finite_conds)),
+    )
+
+    n_bad = int(np.sum(~finite))
+    if n_bad > 0:
+        logger.warning(
+            "%s C_ell has %d/%d non-finite condition numbers.",
+            label,
+            n_bad,
+            conds.size,
+        )
+
+
+# %%
+def log_matrix_condition_number(label: str, matrix: np.ndarray) -> None:
+    cond = float(np.linalg.cond(matrix))
+    logger.info("%s condition number: %.3e", label, cond)
 
 
 # %%
@@ -777,18 +845,36 @@ f_sky_full = min_f_sky(observables_full)
 logger.info("f_sky: 3x2pt=%.4f, full=%.4f", f_sky_3x2pt, f_sky_full)
 
 logger.info(
-    "Active parameters: h (cosmological), f_NL, %d galaxy bias (source), "
-    "%d galaxy bias (lens), %d BBH bias",
-    len(galaxy_bias_params_source),
+    "Active parameters: cosmology=%s, f_NL, %d galaxy bias (lens), %d BBH bias",
+    [
+        p.name
+        for p in [
+            cosmology_params.h,
+            cosmology_params.Omega_b,
+            cosmology_params.Omega_c,
+            log_1e9_a_s_param if USE_LOG_1E9_A_S else cosmology_params.A_s,
+            cosmology_params.n_s,
+        ]
+        if p.is_active
+    ],
     len(galaxy_bias_params_lens),
     len(bbh_bias_params),
 )
+
+active_cosmology_params = [cosmology_params.h]
+if OMEGA_B_ACTIVE:
+    active_cosmology_params.append(cosmology_params.Omega_b)
+if OMEGA_C_ACTIVE:
+    active_cosmology_params.append(cosmology_params.Omega_c)
+if A_S_ACTIVE:
+    active_cosmology_params.append(
+        log_1e9_a_s_param if USE_LOG_1E9_A_S else cosmology_params.A_s
+    )
+if N_S_ACTIVE:
+    active_cosmology_params.append(cosmology_params.n_s)
+
 # Active parameters for 3x2pt and full analyses
-active_params_3x2pt = (
-    galaxy_bias_params_source
-    + galaxy_bias_params_lens
-    + [cosmology_params.h, f_nl_param]
-)
+active_params_3x2pt = galaxy_bias_params_lens + active_cosmology_params + [f_nl_param]
 active_params_full = (
     galaxy_bias_params_lens + bbh_bias_params + active_cosmology_params + [f_nl_param]
 )
@@ -800,6 +886,26 @@ def make_cosmology_context(
 ) -> Callable[[str, float], AbstractContextManager[CAMBCosmology]]:
     @contextmanager
     def with_cosmology(param_name: str, param_value: float) -> Iterator[CAMBCosmology]:
+        if USE_LOG_1E9_A_S and param_name == "log_1e9_A_s":
+            param = base_cosmology_params.A_s
+            clipped = float(
+                np.clip(
+                    log_1e9_a_s_to_a_s(param_value),
+                    param.bounds[0],
+                    param.bounds[1],
+                )
+            )
+            with param.with_value(clipped):
+                yield CAMBCosmology.from_params(
+                    base_cosmology_params,
+                    zmin=ZMIN,
+                    zmax=ZMAX_BBH,
+                    kmax=KMAX,
+                    lmax=LMAX,
+                    npoints=NPOINTS,
+                )
+            return
+
         if param_name not in CosmologyParams.param_names():
             raise ValueError(f"Unknown cosmological parameter '{param_name}'.")
 
@@ -848,6 +954,7 @@ if not np.all(np.isfinite(cl_matrix_3x2pt)):
     logger.warning(
         "3x2pt C_ell matrix contains %d non-finite value(s) (NaN or Inf).", n_bad
     )
+log_cl_matrix_condition_numbers("3x2pt", cl_matrix_3x2pt)
 logger.info(
     "Computing fiducial C_ell matrix for full analysis (%d observables)",
     len(observables_full),
@@ -859,6 +966,7 @@ if not np.all(np.isfinite(cl_matrix_full)):
     logger.warning(
         "Full C_ell matrix contains %d non-finite value(s) (NaN or Inf).", n_bad
     )
+log_cl_matrix_condition_numbers("full", cl_matrix_full)
 
 # %%
 # Compute derivatives for Fisher parameters (3x2pt)
@@ -881,6 +989,7 @@ fisher_3x2pt = FisherResult.from_derivatives(
     ells=ells,
     observables=observables_3x2pt,
 )
+log_matrix_condition_number("3x2pt Fisher matrix", fisher_3x2pt.matrix)
 
 # %%
 # Compute derivatives for Fisher parameters (full)
@@ -905,6 +1014,7 @@ fisher_full = FisherResult.from_derivatives(
     ells=ells,
     observables=observables_full,
 )
+log_matrix_condition_number("full Fisher matrix", fisher_full.matrix)
 
 # %% [markdown]
 # ## Results Comparison
@@ -914,12 +1024,102 @@ logger.info("Computing marginalized errors")
 marg_3x2pt = fisher_3x2pt.marginalized_errors()
 marg_full = fisher_full.marginalized_errors()
 
-logger.info("Marginalized 1-sigma errors:")
-logger.info("  3x2pt only:  sigma(f_NL) = %.3f", marg_3x2pt["f_NL"])
-logger.info("  3x2pt + BBH: sigma(f_NL) = %.3f", marg_full["f_NL"])
-print("Marginalized 1-sigma errors:")
-print(f"  3x2pt only: sigma(f_NL) = {marg_3x2pt['f_NL']:.3f}")
-print(f"  3x2pt + BBH: sigma(f_NL) = {marg_full['f_NL']:.3f}")
+print("=" * 60)
+print("Marginalized 1-sigma errors (ALL parameters, before bias marginalization):")
+print("-" * 60)
+print(f"{'Parameter':<25} {'3x2pt':>15} {'3x2pt+BBH':>15}")
+print("-" * 60)
+for parameter in fisher_3x2pt.parameters:
+    sigma_3x2pt = marg_3x2pt[parameter.name]
+    sigma_full = marg_full.get(parameter.name)
+    full_str = f"{sigma_full:.6g}" if sigma_full is not None else "N/A"
+    print(f"  {parameter.name:<23} {sigma_3x2pt:>15.6g} {full_str:>15}")
+# Print parameters only in full analysis (BBH bias params)
+for parameter in fisher_full.parameters:
+    if parameter.name not in marg_3x2pt:
+        print(f"  {parameter.name:<23} {'N/A':>15} {marg_full[parameter.name]:>15.6g}")
+print("=" * 60)
+
+# %% [markdown]
+# ### Diagnostic: unmarginalized vs marginalized errors
+#
+# Unmarginalized errors (1/sqrt(F_ii)) show the raw Fisher information on each
+# parameter, ignoring correlations. Comparing with marginalized errors reveals
+# how much information is lost to parameter degeneracies.
+
+# %%
+print("\n" + "=" * 70)
+print("DIAGNOSTIC: Unmarginalized (1/sqrt(F_ii)) vs Marginalized errors")
+print("-" * 70)
+print(
+    f"{'Parameter':<20} {'unmarg 3x2pt':>12} {'marg 3x2pt':>12} {'unmarg full':>12} {'marg full':>12}"
+)
+print("-" * 70)
+for i, parameter in enumerate(fisher_3x2pt.parameters):
+    unmarg_3x2pt = 1.0 / np.sqrt(fisher_3x2pt.matrix[i, i])
+    j_full = next(
+        k for k, p in enumerate(fisher_full.parameters) if p.name == parameter.name
+    )
+    unmarg_full = 1.0 / np.sqrt(fisher_full.matrix[j_full, j_full])
+    print(
+        f"  {parameter.name:<18} {unmarg_3x2pt:>12.6g} {marg_3x2pt[parameter.name]:>12.6g}"
+        f" {unmarg_full:>12.6g} {marg_full[parameter.name]:>12.6g}"
+    )
+for i, parameter in enumerate(fisher_full.parameters):
+    if parameter.name not in marg_3x2pt:
+        unmarg_full = 1.0 / np.sqrt(fisher_full.matrix[i, i])
+        print(
+            f"  {parameter.name:<18} {'N/A':>12} {'N/A':>12}"
+            f" {unmarg_full:>12.6g} {marg_full[parameter.name]:>12.6g}"
+        )
+print("=" * 70)
+
+# %%
+# Correlation matrix for the full Fisher analysis
+cov_full = fisher_full.covariance()
+std_full = np.sqrt(np.diag(cov_full))
+corr_full = cov_full / np.outer(std_full, std_full)
+
+fnl_idx_full = next(i for i, p in enumerate(fisher_full.parameters) if p.name == "f_NL")
+print("\n" + "=" * 60)
+print("DIAGNOSTIC: Correlation of f_NL with other parameters (full)")
+print("-" * 60)
+for i, parameter in enumerate(fisher_full.parameters):
+    r = corr_full[fnl_idx_full, i]
+    marker = " <-- STRONG" if abs(r) > 0.5 else ""
+    print(f"  {parameter.name:<25} r = {r:+.4f}{marker}")
+print("=" * 60)
+
+# %%
+# Test: full analysis with BBH biases FIXED (not active)
+# This isolates whether BBH data improves f_NL when biases aren't marginalised
+active_params_full_fixed_bbh_bias = (
+    galaxy_bias_params_lens + active_cosmology_params + [f_nl_param]
+)
+fisher_full_fixed_bbh_bias = FisherResult.from_derivatives(
+    cl_derivatives=np.stack(
+        [
+            cl_derivatives_full[i]
+            for i, p in enumerate(fisher_full.parameters)
+            if p.name in {pp.name for pp in active_params_full_fixed_bbh_bias}
+        ],
+        axis=0,
+    ),
+    cl_matrix=cl_matrix_full,
+    parameters=active_params_full_fixed_bbh_bias,
+    ells=ells,
+    observables=observables_full,
+)
+marg_full_fixed_bbh_bias = fisher_full_fixed_bbh_bias.marginalized_errors()
+print("\n" + "=" * 60)
+print("DIAGNOSTIC: f_NL constraint with BBH data but BBH biases FIXED")
+print("-" * 60)
+print(f"  3x2pt only:                   sigma(f_NL) = {marg_3x2pt['f_NL']:.6g}")
+print(
+    f"  3x2pt+BBH (BBH bias fixed):   sigma(f_NL) = {marg_full_fixed_bbh_bias['f_NL']:.6g}"
+)
+print(f"  3x2pt+BBH (BBH bias free):    sigma(f_NL) = {marg_full['f_NL']:.6g}")
+print("=" * 60)
 
 labels = ["3x2pt", "3x2pt+BBH"]
 vals = [marg_3x2pt["f_NL"], marg_full["f_NL"]]
@@ -961,11 +1161,22 @@ np.savez(
     ),
 )
 
+fisher_3x2pt_no_bias = fisher_3x2pt.marginalize_bias_parameters()
+marg_3x2pt_no_bias = fisher_3x2pt_no_bias.marginalized_errors()
 fisher_full_no_bias = fisher_full.marginalize_bias_parameters()
 marg_full_no_bias = fisher_full_no_bias.marginalized_errors()
-print("\n3x2pt + BBH 1-sigma errors after marginalizing over bias parameters:")
+
+print("\n" + "=" * 60)
+print("1-sigma errors AFTER marginalizing over bias parameters:")
+print("-" * 60)
+print(f"{'Parameter':<25} {'3x2pt':>15} {'3x2pt+BBH':>15}")
+print("-" * 60)
 for parameter in fisher_full_no_bias.parameters:
-    print(f"  {parameter.name}: {marg_full_no_bias[parameter.name]:.6g}")
+    sigma_3x2pt = marg_3x2pt_no_bias.get(parameter.name)
+    sigma_full = marg_full_no_bias[parameter.name]
+    s3 = f"{sigma_3x2pt:.6g}" if sigma_3x2pt is not None else "N/A"
+    print(f"  {parameter.name:<23} {s3:>15} {sigma_full:>15.6g}")
+print("=" * 60)
 
 logger.info("Results saved to %s", OUTPUT_DIR)
 logger.info("Done.")
