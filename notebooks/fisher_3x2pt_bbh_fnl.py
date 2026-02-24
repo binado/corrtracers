@@ -345,19 +345,6 @@ lsst_source_samples_bins = [
 num_lens_bins = len(lsst_lens_samples_bins)
 num_source_bins = len(lsst_source_samples_bins)
 
-galaxy_bias_params_source = [
-    Parameter(
-        name=f"b_g_source_{bin.bin}",
-        value=bin.bias,
-        parameter_type="bias",
-        latex_label=rf"$b_{{g,\mathrm{{src}}}}^{{{bin.bin}}}$",
-        is_active=True,
-        finite_differencing_step=DELTA_B_G,
-        finite_differencing_is_relative=DELTA_B_G_RELATIVE,
-    )
-    for bin in lsst_source_samples_bins
-]
-
 galaxy_bias_params_lens = [
     Parameter(
         name=f"b_g_lens_{bin.bin}",
@@ -383,28 +370,8 @@ logger.info(
     num_lens_bins,
     num_source_bins,
 )
-density_kernels_source = [
-    bin.to_density_kernel(
-        z_source,
-        source_number_density,
-        SURVEY_SKY_FRACTION,
-        bias=bias_param,
-    )
-    for bin, bias_param in zip(
-        lsst_source_samples_bins, galaxy_bias_params_source, strict=True
-    )
-]
-density_kernels_png_source = [
-    DensityPNGKernel.from_density_kernel(
-        kernel,
-        f_nl_param,
-        p=UNIVERSALITY_RELATION_P,
-    )
-    for kernel in density_kernels_source
-]
-
 wl_kernels_source = [
-    bin.to_weak_lensing_kernel(z_source, lens_number_density, SURVEY_SKY_FRACTION)
+    bin.to_weak_lensing_kernel(z_source, source_number_density, SURVEY_SKY_FRACTION)
     for bin in lsst_source_samples_bins
 ]
 
@@ -436,7 +403,7 @@ density_kernels_png_lens = [
 # %%
 def plot_kernels(
     ax: Axes,
-    kernels: Sequence[DensityKernel],
+    kernels: Sequence[DensityKernel | WeakLensingKernel],
     **kwargs,
 ):
     for kernel in kernels:
@@ -454,7 +421,7 @@ plot_kernels(
 )
 plot_kernels(
     ax_source,
-    density_kernels_source,
+    wl_kernels_source,
     xlabel=r"$z$",
     ylabel=r"$n(z)$",
     title="LSST source galaxies",
@@ -464,20 +431,6 @@ plt.show()
 
 
 # Observables
-obs_g_source = [
-    GalaxyClustering(
-        survey,
-        kernels=[density_kernel, density_kernel_png],
-        ell_min=bin.ell_min,
-        ell_max=bin.ell_max,
-    )
-    for density_kernel, density_kernel_png, bin in zip(
-        density_kernels_source,
-        density_kernels_png_source,
-        lsst_source_samples_bins,
-        strict=True,
-    )
-]
 obs_wl_source = [
     WeakLensing(
         survey,
@@ -505,13 +458,12 @@ obs_g_lens = [
 ]
 
 logger.info(
-    "Created %d LSST observables (%d GC source, %d WL, %d GC lens)",
-    len(obs_g_source) + len(obs_wl_source) + len(obs_g_lens),
-    len(obs_g_source),
+    "Created %d LSST observables (%d WL, %d GC lens)",
+    len(obs_wl_source) + len(obs_g_lens),
     len(obs_wl_source),
     len(obs_g_lens),
 )
-obs_lsst = obs_g_source + obs_wl_source + obs_g_lens
+obs_lsst = obs_wl_source + obs_g_lens
 logger.info("Computing LSST C_ell matrix (shape check)")
 cls_lsst = compute_cl_matrix(
     obs_lsst, cosmology=cosmology, ells=ells, k_arr=k_arr, include_noise=False
@@ -838,10 +790,7 @@ active_params_3x2pt = (
     + [cosmology_params.h, f_nl_param]
 )
 active_params_full = (
-    galaxy_bias_params_source
-    + galaxy_bias_params_lens
-    + bbh_bias_params
-    + [cosmology_params.h, f_nl_param]
+    galaxy_bias_params_lens + bbh_bias_params + active_cosmology_params + [f_nl_param]
 )
 
 
