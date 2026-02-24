@@ -871,7 +871,7 @@ if not np.all(np.isfinite(cl_matrix_full)):
 # Compute derivatives for Fisher parameters (3x2pt)
 logger.info("Computing Fisher derivatives (3x2pt)")
 
-param_names_3x2pt, cl_derivatives_3x2pt = angular_cl_derivatives(
+_, cl_derivatives_3x2pt = angular_cl_derivatives(
     parameters=active_params_3x2pt,
     integrator=integrator_3x2pt,
     delta=DELTA_h,
@@ -880,14 +880,11 @@ param_names_3x2pt, cl_derivatives_3x2pt = angular_cl_derivatives(
     cosmology_context=cosmology_context,
 )
 
-param_values_3x2pt = [p.value for p in active_params_3x2pt]
-
 logger.info("Computing 3x2pt Fisher matrix (%d parameters)", len(active_params_3x2pt))
 fisher_3x2pt = FisherResult.from_derivatives(
     cl_derivatives=cl_derivatives_3x2pt,
     cl_matrix=cl_matrix_3x2pt,
-    parameter_names=param_names_3x2pt,
-    parameter_values=param_values_3x2pt,
+    parameters=active_params_3x2pt,
     ells=ells,
     f_sky=f_sky_3x2pt,
 )
@@ -896,7 +893,7 @@ fisher_3x2pt = FisherResult.from_derivatives(
 # Compute derivatives for Fisher parameters (full)
 logger.info("Computing Fisher derivatives (full)")
 
-param_names_full, cl_derivatives_full = angular_cl_derivatives(
+_, cl_derivatives_full = angular_cl_derivatives(
     parameters=active_params_full,
     integrator=integrator_full,
     delta=DELTA_h,
@@ -907,14 +904,11 @@ param_names_full, cl_derivatives_full = angular_cl_derivatives(
 
 # BBH damping is applied via the observable prefactor.
 
-param_values_full = [p.value for p in active_params_full]
-
 logger.info("Computing full Fisher matrix (%d parameters)", len(active_params_full))
 fisher_full = FisherResult.from_derivatives(
     cl_derivatives=cl_derivatives_full,
     cl_matrix=cl_matrix_full,
-    parameter_names=param_names_full,
-    parameter_values=param_values_full,
+    parameters=active_params_full,
     ells=ells,
     f_sky=f_sky_full,
 )
@@ -961,11 +955,23 @@ np.savez(
     f_sky_full=f_sky_full,
     fisher_matrix_3x2pt=fisher_3x2pt.matrix,
     fisher_matrix_full=fisher_full.matrix,
-    parameter_names=np.array(fisher_full.parameter_names),
-    parameter_values=np.array(fisher_full.parameter_values),
-    sigma_marg_3x2pt=np.array([marg_3x2pt[p] for p in fisher_3x2pt.parameter_names]),
-    sigma_marg_full=np.array([marg_full[p] for p in fisher_full.parameter_names]),
+    parameter_names=np.array([parameter.name for parameter in fisher_full.parameters]),
+    parameter_values=np.array(
+        [parameter.value for parameter in fisher_full.parameters]
+    ),
+    sigma_marg_3x2pt=np.array(
+        [marg_3x2pt[parameter.name] for parameter in fisher_3x2pt.parameters]
+    ),
+    sigma_marg_full=np.array(
+        [marg_full[parameter.name] for parameter in fisher_full.parameters]
+    ),
 )
+
+fisher_full_no_bias = fisher_full.marginalize_bias_parameters()
+marg_full_no_bias = fisher_full_no_bias.marginalized_errors()
+print("\n3x2pt + BBH 1-sigma errors after marginalizing over bias parameters:")
+for parameter in fisher_full_no_bias.parameters:
+    print(f"  {parameter.name}: {marg_full_no_bias[parameter.name]:.6g}")
 
 logger.info("Results saved to %s", OUTPUT_DIR)
 logger.info("Done.")
