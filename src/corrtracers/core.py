@@ -531,6 +531,83 @@ def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floa
         return np.linalg.pinv(cl_matrix)
 
 
+@njit(cache=True, parallel=True, fastmath=False)
+def _invert_cl_matrix_masked_numba(
+    cl_matrix: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.floating],
+    ell_min_per_obs: npt.NDArray[np.floating],
+    ell_max_per_obs: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    """Invert per-ell active observable block and scatter into full matrix."""
+    n_ell = cl_matrix.shape[0]
+    n_obs = cl_matrix.shape[1]
+
+    for iell in prange(n_ell):  # type: ignore[misc]
+        ell = ells[iell]
+
+        active_idx = np.empty(n_obs, dtype=np.int64)
+        n_active = 0
+        for obs_idx in range(n_obs):
+            if ell_min_per_obs[obs_idx] <= ell <= ell_max_per_obs[obs_idx]:
+                active_idx[n_active] = obs_idx
+                n_active += 1
+
+        out[iell] = 0.0
+        if n_active == 0:
+            continue
+
+        cl_active = np.empty((n_active, n_active), dtype=cl_matrix.dtype)
+        for i in range(n_active):
+            oi = active_idx[i]
+            for j in range(n_active):
+                oj = active_idx[j]
+                cl_active[i, j] = cl_matrix[iell, oi, oj]
+
+        cl_active_inv = np.linalg.inv(cl_active)
+        for i in range(n_active):
+            oi = active_idx[i]
+            for j in range(n_active):
+                oj = active_idx[j]
+                out[iell, oi, oj] = cl_active_inv[i, j]
+
+
+def invert_cl_matrix_masked(
+    cl_matrix: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.floating],
+    ell_min_per_obs: npt.NDArray[np.floating],
+    ell_max_per_obs: npt.NDArray[np.floating],
+) -> npt.NDArray[np.floating]:
+    """Invert per-ell active observable covariance blocks.
+
+    For each ell, only observables that satisfy the per-observable ell limits
+    are included in the inversion. The active inverse block is then scattered
+    back into a full-size matrix, while inactive rows/columns are kept at zero.
+    """
+    out = np.empty_like(cl_matrix, dtype=np.float64)
+    try:
+        _invert_cl_matrix_masked_numba(
+            cl_matrix, ells, ell_min_per_obs, ell_max_per_obs, out
+        )
+    except np.linalg.LinAlgError as e:
+        warnings.warn(
+            f"Masked C_ell inversion failed: {e}. Falling back to pseudo-inverse."
+        )
+        n_ell = cl_matrix.shape[0]
+        out[:] = 0.0
+        for iell in range(n_ell):
+            ell = ells[iell]
+            active_idx = np.where((ell_min_per_obs <= ell) & (ell <= ell_max_per_obs))[
+                0
+            ]
+            if active_idx.size == 0:
+                continue
+            active_block = cl_matrix[iell][np.ix_(active_idx, active_idx)]
+            active_inv = np.linalg.pinv(active_block)
+            out[iell][np.ix_(active_idx, active_idx)] = active_inv
+    return out
+
+
 @njit(cache=True, parallel=True, fastmath=True)
 def add_noise_to_cl_matrix(
     cl_matrix: npt.NDArray[np.floating], noise: npt.NDArray[np.floating]
@@ -562,7 +639,7 @@ def _fisher_matrix_trace(
     ells: npt.NDArray[np.floating],
     ell_min_per_obs: npt.NDArray[np.floating],
     ell_max_per_obs: npt.NDArray[np.floating],
-    f_sky: float,
+    f_sky_per_obs: npt.NDArray[np.floating],
     out: npt.NDArray[np.floating],
 ) -> None:
     n_params = cl_derivatives.shape[0]
@@ -604,7 +681,11 @@ def _fisher_matrix_trace(
                     r = active_idx[ar]
                     for ac in range(n_active):
                         c = active_idx[ac]
-                        tr += M[i, r, c] * M[j, c, r]
+                        if f_sky_per_obs[r] < f_sky_per_obs[c]:
+                            f_sky_rc = f_sky_per_obs[r]
+                        else:
+                            f_sky_rc = f_sky_per_obs[c]
+                        tr += f_sky_rc * M[i, r, c] * M[j, c, r]
 
                 val = tr * weight
                 fisher_per_ell[iell, i, j] += val
@@ -616,8 +697,6 @@ def _fisher_matrix_trace(
     for iell in range(n_ells):
         out += fisher_per_ell[iell]
 
-    out *= f_sky
-
 
 def fisher_matrix(
     cl_matrix: npt.NDArray[np.floating],
@@ -625,10 +704,21 @@ def fisher_matrix(
     ells: npt.NDArray[np.floating],
     ell_min_per_obs: npt.NDArray[np.floating],
     ell_max_per_obs: npt.NDArray[np.floating],
-    f_sky: float,
+    f_sky_per_obs: npt.NDArray[np.floating],
     out: npt.NDArray[np.floating],
 ) -> None:
-    cl_inv = invert_cl_matrix(cl_matrix)
+    if np.all(ell_min_per_obs <= ells[0]) and np.all(ell_max_per_obs >= ells[-1]):
+        cl_inv = invert_cl_matrix(cl_matrix)
+    else:
+        cl_inv = invert_cl_matrix_masked(
+            cl_matrix, ells, ell_min_per_obs, ell_max_per_obs
+        )
     _fisher_matrix_trace(
-        cl_inv, cl_derivatives, ells, ell_min_per_obs, ell_max_per_obs, f_sky, out
+        cl_inv,
+        cl_derivatives,
+        ells,
+        ell_min_per_obs,
+        ell_max_per_obs,
+        f_sky_per_obs,
+        out,
     )
