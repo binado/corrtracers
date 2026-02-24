@@ -1,5 +1,8 @@
 """Tests for Fisher matrix computation."""
 
+import json
+
+import h5py
 import numpy as np
 import pytest
 
@@ -9,7 +12,23 @@ from corrtracers.fisher import (
     compute_fisher_matrix,
     fisher_matrix,
 )
-from corrtracers.params import CosmologyParams, ParameterList
+from corrtracers.params import CosmologyParams, Parameter, ParameterList
+
+
+def _parameter(
+    name: str,
+    value: float,
+    parameter_type: str = "cosmology",
+    *,
+    is_active: bool = True,
+) -> Parameter:
+    return Parameter(
+        name=name,
+        value=value,
+        parameter_type=parameter_type,
+        latex_label=rf"${name}$",
+        is_active=is_active,
+    )
 
 
 class TestComputeFisherMatrix:
@@ -123,8 +142,10 @@ class TestFisherResult:
 
         return FisherResult(
             matrix=fisher_matrix,
-            parameter_names=["h", "Omega_c"],
-            parameter_values=[0.67, 0.25],
+            parameters=[
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("Omega_c", 0.25, "cosmology"),
+            ],
             ells=np.arange(2, 102),
             f_sky=0.5,
         )
@@ -164,19 +185,23 @@ class TestFisherResult:
         for name in marg:
             assert marg[name] >= cond[name] - 1e-10
 
-    def test_save_and_load(self, sample_result: FisherResult, tmp_path):
-        """Test save and load functionality."""
-        filepath = tmp_path / "fisher_test.npz"
+    def test_to_file_hdf5(self, sample_result: FisherResult, tmp_path):
+        """Test HDF5 save functionality."""
+        filepath = tmp_path / "fisher_test.h5"
         sample_result.to_file(filepath)
 
-        # Load without needing parameters
-        loaded = FisherResult.from_file(filepath)
+        with h5py.File(filepath, "r") as f:
+            np.testing.assert_array_equal(f["matrix"][()], sample_result.matrix)
+            np.testing.assert_array_equal(f["ells"][()], sample_result.ells)
+            assert f.attrs["f_sky"] == sample_result.f_sky
+            parameters = json.loads(f.attrs["parameters_json"])
 
-        np.testing.assert_array_equal(loaded.matrix, sample_result.matrix)
-        np.testing.assert_array_equal(loaded.ells, sample_result.ells)
-        assert loaded.f_sky == sample_result.f_sky
-        assert loaded.parameter_names == sample_result.parameter_names
-        assert loaded.parameter_values == sample_result.parameter_values
+        assert [parameter["name"] for parameter in parameters] == ["h", "Omega_c"]
+        assert [parameter["value"] for parameter in parameters] == [0.67, 0.25]
+        assert [parameter["parameter_type"] for parameter in parameters] == [
+            "cosmology",
+            "cosmology",
+        ]
 
     def test_from_derivatives(self):
         """Test from_derivatives factory method."""
@@ -198,8 +223,10 @@ class TestFisherResult:
         result = FisherResult.from_derivatives(
             cl_derivatives=cl_derivatives,
             cl_matrix=cl_matrix,
-            parameter_names=["h", "n_s"],
-            parameter_values=[0.67, 0.96],
+            parameters=[
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("n_s", 0.96, "cosmology"),
+            ],
             ells=ells,
             f_sky=0.5,
         )
@@ -231,8 +258,10 @@ class TestFisherResult:
         result = FisherResult.from_derivatives(
             cl_derivatives=cl_derivatives,
             cl_matrix=cl_matrix,
-            parameter_names=["h", "n_s"],
-            parameter_values=[0.67, 0.96],
+            parameters=[
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("n_s", 0.96, "cosmology"),
+            ],
             ells=ells,
             ell_min_per_obs=ell_min_per_obs,
             ell_max_per_obs=ell_max_per_obs,
@@ -249,6 +278,66 @@ class TestFisherResult:
         )
 
         np.testing.assert_allclose(result.matrix, expected, rtol=1e-12, atol=0.0)
+
+    def test_marginalize_bias_parameters(self):
+        """Marginalizing over bias should remove only bias parameters."""
+        fisher = np.array(
+            [
+                [10.0, 2.0, 1.0],
+                [2.0, 8.0, 0.5],
+                [1.0, 0.5, 5.0],
+            ]
+        )
+        parameters = (
+            _parameter("h", 0.67, "cosmology"),
+            _parameter("b_g", 1.5, "bias"),
+            _parameter("n_s", 0.96, "cosmology"),
+        )
+        result = FisherResult(
+            matrix=fisher,
+            parameters=parameters,
+            ells=np.arange(2, 10),
+            f_sky=0.5,
+        )
+
+        marginalized = result.marginalize_bias_parameters()
+        expected = (
+            fisher[np.ix_([0, 2], [0, 2])]
+            - fisher[np.ix_([0, 2], [1])]
+            @ np.linalg.inv(fisher[np.ix_([1], [1])])
+            @ fisher[np.ix_([1], [0, 2])]
+        )
+
+        np.testing.assert_allclose(marginalized.matrix, expected)
+        assert [parameter.name for parameter in marginalized.parameters] == ["h", "n_s"]
+
+    def test_marginalize_bias_parameters_no_bias(self):
+        """No bias parameters should return an equivalent Fisher result."""
+        result = FisherResult(
+            matrix=np.array([[4.0, 1.0], [1.0, 3.0]]),
+            parameters=(
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("n_s", 0.96, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+            f_sky=0.4,
+        )
+
+        marginalized = result.marginalize_bias_parameters()
+        np.testing.assert_allclose(marginalized.matrix, result.matrix)
+        assert [parameter.name for parameter in marginalized.parameters] == ["h", "n_s"]
+
+    def test_marginalize_bias_parameters_all_bias_raises(self):
+        """Marginalizing all parameters should raise ValueError."""
+        result = FisherResult(
+            matrix=np.array([[2.0]]),
+            parameters=(_parameter("b_g", 1.5, "bias"),),
+            ells=np.arange(2, 6),
+            f_sky=0.3,
+        )
+
+        with pytest.raises(ValueError, match="Cannot marginalize over all parameters"):
+            result.marginalize_bias_parameters()
 
 
 class TestCosmologyParamsPerturbation:
@@ -327,11 +416,10 @@ class TestParameterListWithActive:
 
     def test_with_active_tracer_params(self, cosmology_params: CosmologyParams):
         """with_active should work with tracer parameters."""
-        from corrtracers.params import Parameter
-
         f_NL_param = Parameter(
             name="f_NL",
             value=0.0,
+            parameter_type="fnl",
             latex_label=r"$f_{\mathrm{NL}}$",
         )
         param_list = ParameterList(
@@ -385,7 +473,7 @@ class TestComputeFisherAnalysis:
         )
 
         assert result.n_params == 2
-        assert result.parameter_names == ["h", "Omega_c"]
+        assert [parameter.name for parameter in result.parameters] == ["h", "Omega_c"]
 
     def test_parameter_shape_validation_mismatch(
         self, cosmology_params: CosmologyParams

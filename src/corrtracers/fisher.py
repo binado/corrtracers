@@ -1,14 +1,16 @@
 """Fisher Matrix computation for angular power spectra."""
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List
+from typing import Sequence
 
+import h5py
 import numpy as np
 import numpy.typing as npt
 
 from corrtracers.core import fisher_matrix as _fisher_matrix_core
-from corrtracers.params import ParameterList
+from corrtracers.params import Parameter, ParameterList
 
 
 @dataclass
@@ -20,10 +22,8 @@ class FisherResult:
     ----------
     matrix : npt.NDArray
         Fisher matrix with shape (n_params, n_params)
-    parameter_names : List[str]
-        Names of parameters in order
-    parameter_values : List[float]
-        Fiducial values of parameters in order
+    parameters : Sequence[Parameter]
+        Parameters in derivative/Fisher-matrix order
     ells : npt.NDArray
         Multipole array used in calculation
     f_sky : float
@@ -31,15 +31,22 @@ class FisherResult:
     """
 
     matrix: npt.NDArray
-    parameter_names: List[str]
-    parameter_values: List[float]
+    parameters: Sequence[Parameter]
     ells: npt.NDArray
     f_sky: float
+
+    def __post_init__(self) -> None:
+        self.parameters = tuple(self.parameters)
+        if self.matrix.shape != (self.n_params, self.n_params):
+            raise ValueError(
+                "matrix must have shape (n_params, n_params); got "
+                f"{self.matrix.shape} for n_params={self.n_params}."
+            )
 
     @property
     def n_params(self) -> int:
         """Number of parameters."""
-        return len(self.parameter_names)
+        return len(self.parameters)
 
     def covariance(self) -> npt.NDArray:
         """
@@ -52,7 +59,7 @@ class FisherResult:
         """
         return np.linalg.inv(self.matrix)
 
-    def marginalized_errors(self) -> Dict[str, float]:
+    def marginalized_errors(self) -> dict[str, float]:
         """
         Compute 1-sigma marginalized errors.
 
@@ -61,16 +68,16 @@ class FisherResult:
 
         Returns
         -------
-        Dict[str, float]
+        dict[str, float]
             Parameter name to marginalized 1-sigma error
         """
         cov = self.covariance()
         return {
-            name: float(np.sqrt(cov[i, i]))
-            for i, name in enumerate(self.parameter_names)
+            parameter.name: float(np.sqrt(cov[i, i]))
+            for i, parameter in enumerate(self.parameters)
         }
 
-    def conditional_errors(self) -> Dict[str, float]:
+    def conditional_errors(self) -> dict[str, float]:
         """
         Compute 1-sigma conditional (fixed) errors.
 
@@ -79,54 +86,91 @@ class FisherResult:
 
         Returns
         -------
-        Dict[str, float]
+        dict[str, float]
             Parameter name to conditional 1-sigma error
         """
         return {
-            name: float(1.0 / np.sqrt(self.matrix[i, i]))
-            for i, name in enumerate(self.parameter_names)
+            parameter.name: float(1.0 / np.sqrt(self.matrix[i, i]))
+            for i, parameter in enumerate(self.parameters)
+        }
+
+    @staticmethod
+    def _parameter_to_dict(parameter: Parameter) -> dict[str, object]:
+        return {
+            "name": parameter.name,
+            "value": parameter.value,
+            "parameter_type": parameter.parameter_type,
+            "latex_label": parameter.latex_label,
+            "bounds": parameter.bounds,
+            "is_active": parameter.is_active,
+            "finite_differencing_step": parameter.finite_differencing_step,
+            "finite_differencing_is_relative": parameter.finite_differencing_is_relative,
         }
 
     def to_file(self, path: Path) -> None:
         """
-        Save Fisher result to .npz file.
+        Save Fisher result to HDF5.
 
         Parameters
         ----------
         path : Path
-            Output file path (should end in .npz)
+            Output file path (typically .h5)
         """
-        np.savez(
-            path,
-            matrix=self.matrix,
-            ells=self.ells,
-            f_sky=self.f_sky,
-            parameter_names=self.parameter_names,
-            parameter_values=self.parameter_values,
+        parameters_json = json.dumps(
+            [self._parameter_to_dict(parameter) for parameter in self.parameters]
         )
+        with h5py.File(path, "w") as f:
+            f.create_dataset("matrix", data=self.matrix)
+            f.create_dataset("ells", data=self.ells)
+            f.attrs["f_sky"] = self.f_sky
+            f.attrs["parameters_json"] = parameters_json
 
-    @classmethod
-    def from_file(cls, path: Path) -> "FisherResult":
+    def _marginalize_over_indices(
+        self, marginalized_indices: Sequence[int]
+    ) -> tuple[npt.NDArray[np.float64], tuple[int, ...]]:
+        marginalized = tuple(sorted(set(marginalized_indices)))
+        if not marginalized:
+            return np.array(self.matrix, copy=True), tuple(range(self.n_params))
+
+        keep = tuple(i for i in range(self.n_params) if i not in marginalized)
+        if not keep:
+            raise ValueError("Cannot marginalize over all parameters.")
+
+        fisher_kk = self.matrix[np.ix_(keep, keep)]
+        fisher_km = self.matrix[np.ix_(keep, marginalized)]
+        fisher_mk = self.matrix[np.ix_(marginalized, keep)]
+        fisher_mm = self.matrix[np.ix_(marginalized, marginalized)]
+        reduced = fisher_kk - fisher_km @ np.linalg.inv(fisher_mm) @ fisher_mk
+        return reduced, keep
+
+    def marginalize_bias_parameters(self) -> "FisherResult":
         """
-        Load Fisher result from .npz file.
-
-        Parameters
-        ----------
-        path : Path
-            Input file path
+        Marginalize over parameters with ``parameter_type='bias'``.
 
         Returns
         -------
         FisherResult
-            Loaded Fisher result
+            Fisher result for non-bias parameters only.
         """
-        data = np.load(path)
-        return cls(
-            matrix=data["matrix"],
-            parameter_names=list(data["parameter_names"]),
-            parameter_values=list(data["parameter_values"]),
-            ells=data["ells"],
-            f_sky=float(data["f_sky"]),
+        bias_indices = [
+            i
+            for i, parameter in enumerate(self.parameters)
+            if parameter.is_bias_parameter
+        ]
+        if not bias_indices:
+            return FisherResult(
+                matrix=np.array(self.matrix, copy=True),
+                parameters=self.parameters,
+                ells=np.array(self.ells, copy=True),
+                f_sky=self.f_sky,
+            )
+
+        reduced_matrix, keep_indices = self._marginalize_over_indices(bias_indices)
+        return FisherResult(
+            matrix=reduced_matrix,
+            parameters=tuple(self.parameters[i] for i in keep_indices),
+            ells=np.array(self.ells, copy=True),
+            f_sky=self.f_sky,
         )
 
     @classmethod
@@ -134,8 +178,7 @@ class FisherResult:
         cls,
         cl_derivatives: npt.NDArray,
         cl_matrix: npt.NDArray,
-        parameter_names: List[str],
-        parameter_values: List[float],
+        parameters: Sequence[Parameter],
         ells: npt.NDArray,
         ell_min_per_obs: npt.NDArray | None = None,
         ell_max_per_obs: npt.NDArray | None = None,
@@ -150,10 +193,8 @@ class FisherResult:
             Derivative array with shape (n_params, n_ell, n_obs, n_obs)
         cl_matrix : npt.NDArray
             C_ell matrix with shape (n_ell, n_obs, n_obs)
-        parameter_names : List[str]
-            Parameter names in order
-        parameter_values : List[float]
-            Fiducial parameter values in order
+        parameters : Sequence[Parameter]
+            Parameters in order, matching ``cl_derivatives``
         ells : npt.NDArray
             Multipole array
         ell_min_per_obs : npt.NDArray, optional
@@ -170,6 +211,14 @@ class FisherResult:
         FisherResult
             Complete Fisher result
         """
+        n_params_expected = len(parameters)
+        n_params_provided = cl_derivatives.shape[0]
+        if n_params_provided != n_params_expected:
+            raise ValueError(
+                f"Shape mismatch: cl_derivatives has {n_params_provided} parameters "
+                f"in first dimension, but {n_params_expected} parameters were provided."
+            )
+
         n_obs = cl_matrix.shape[-1]
         if (ell_min_per_obs is None) != (ell_max_per_obs is None):
             raise ValueError(
@@ -200,8 +249,7 @@ class FisherResult:
         )
         return cls(
             matrix=matrix,
-            parameter_names=parameter_names,
-            parameter_values=parameter_values,
+            parameters=parameters,
             ells=ells,
             f_sky=f_sky,
         )
@@ -353,7 +401,6 @@ def compute_fisher_analysis(
     """
     active_params = parameters.active_params()
     names = [p.name for p in active_params]
-    values = [p.value for p in active_params]
 
     # Validate that cl_derivatives shape matches active parameters
     n_params_expected = len(active_params)
@@ -369,8 +416,7 @@ def compute_fisher_analysis(
     return FisherResult.from_derivatives(
         cl_derivatives=cl_derivatives,
         cl_matrix=cl_matrix,
-        parameter_names=names,
-        parameter_values=values,
+        parameters=active_params,
         ells=ells,
         ell_min_per_obs=ell_min_per_obs,
         ell_max_per_obs=ell_max_per_obs,

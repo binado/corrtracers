@@ -403,12 +403,12 @@ def compute_fisher(
 
     # Compute Fisher matrix
     logger.info("Computing Fisher matrix")
-    param_values = [p.value for p in active_params]
+    active_params_by_name = {parameter.name: parameter for parameter in active_params}
+    ordered_params = [active_params_by_name[name] for name in param_names]
     result = FisherResult.from_derivatives(
         cl_derivatives=cl_derivatives,
         cl_matrix=cl_matrix,
-        parameter_names=param_names,
-        parameter_values=param_values,
+        parameters=ordered_params,
         ells=ells,
         f_sky=f_sky,
     )
@@ -486,7 +486,7 @@ def main():
 
     settings.output_dir.mkdir(parents=True, exist_ok=True)
 
-    output_file = settings.output_dir / "fisher_matrix.npz"
+    output_file = settings.output_dir / "fisher_matrix.h5"
     result.to_file(output_file)
     logger.info(f"Saved Fisher matrix to {output_file}")
 
@@ -494,8 +494,10 @@ def main():
     settings.dump_json_file(settings.output_dir / "settings.json")
 
     logger.info("Fisher Matrix Results:")
-    logger.info(f"  Parameters: {result.parameter_names}")
-    logger.info(f"  Fiducial values: {result.parameter_values}")
+    logger.info(f"  Parameters: {[parameter.name for parameter in result.parameters]}")
+    logger.info(
+        f"  Fiducial values: {[parameter.value for parameter in result.parameters]}"
+    )
 
     marg_errors = result.marginalized_errors()
     cond_errors = result.conditional_errors()
