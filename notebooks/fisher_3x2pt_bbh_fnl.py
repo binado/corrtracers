@@ -8,8 +8,10 @@
 # We forecast constraints on primordial non-Gaussianity (f_NL) and cosmological parameters.
 
 # %%
+import argparse
 import logging
 import os
+import tomllib
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +20,8 @@ from typing import Callable, Iterator, Literal, Sequence
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.axes import Axes
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from corrtracers.correlations import AngularClIntegrator
 from corrtracers.cosmology import CAMBCosmology
@@ -78,91 +82,130 @@ def compute_cl_matrix(
 #
 # All parameters are defined here for easy modification.
 
+
 # %%
-# --- Paths ---
-INPUT_DIR = Path(__file__).parent.parent / "inputs"
-OUTPUT_DIR = Path(__file__).parent.parent / "outputs_3x2pt_bbh_fnl"
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+class PathsSettings(BaseModel):
+    input_dir: Path = Field(
+        default_factory=lambda: Path(__file__).resolve().parent.parent / "inputs"
+    )
+    output_dir: Path = Field(
+        default_factory=lambda: (
+            Path(__file__).resolve().parent.parent / "outputs_3x2pt_bbh_fnl"
+        )
+    )
 
-# --- Cosmology ---
-COSMOLOGY = {
-    "h": 0.7,
-    "n_s": 0.96,
-    "A_s": 2.145e-9,
-    "Omega_c_h2": 0.11662,
-    "Omega_b_h2": 0.02352,
-    "Omega_k": 0.0,
-    "m_nu": 0.0,
-    "N_eff": 3.046,
-}
 
-UNIVERSALITY_RELATION_P = 1.0
+class CosmologySettings(BaseModel):
+    h: float = 0.7
+    n_s: float = 0.96
+    A_s: float = 2.145e-9
+    Omega_c_h2: float = 0.11662
+    Omega_b_h2: float = 0.02352
+    Omega_k: float = 0.0
+    m_nu: float = 0.0
+    N_eff: float = 3.046
+    universality_relation_p: float = 1.0
+    f_nl_fiducial: float = 0.0
 
-# --- Integration Parameters ---
-LMIN = 2
-LMAX = 500
-KMIN = 1e-4
-KMAX = 100.0
-NPOINTS = 1024
-ZMIN = 1e-3
-ZMAX_SURVEYS = 1.0
-ZMAX_LENS_GALAXIES = 1.5
-ZMAX_SOURCE_GALAXIES = 4.0
-ZMAX_BBH = 3.0
 
-# --- 3x2pt Survey ---
-SURVEY_3X2PT = "LSST"
-CMB_SURVEY = "SO"
-INCLUDE_CMB_LENSING = False
-SURVEY_SKY_FRACTION = 0.3466
+class IntegrationSettings(BaseModel):
+    lmin: int = 2
+    lmax: int = 500
+    kmin: float = 1e-4
+    kmax: float = 100.0
+    npoints: int = 1024
+    zmin: float = 1e-3
+    zmax_lens_galaxies: float = 1.5
+    zmax_source_galaxies: float = 4.0
+    zmax_bbh: float = 3.0
 
-# --- Weak Lensing ---
-WL_SHAPE_NOISE = 0.3
 
-# --- Bias settings ---
-GALAXY_BIAS_TYPE = "constant"
-GALAXY_BIAS_CONST = 1.5
-GALAXY_BIAS_EXPONENT = 1.0
+class SurveySettings(BaseModel):
+    survey_3x2pt: str = "LSST"
+    cmb_survey: str = "SO"
+    include_cmb_lensing: bool = False
+    survey_sky_fraction: float = 0.3466
 
-BBH_BIAS_TYPE = "constant"
-BBH_BIAS_CONST = 2.0
-BBH_BIAS_EXPONENT = 1.0
 
-# --- BBH ---
-BBH_N_EVENTS = 1e7
-BBH_DISTANCE_UNCERTAINTY = 0.05
-BBH_SKY_AREA_UNCERTAINTY_DEG2 = 200
-APPLY_BBH_DAMPING = True
+class WeakLensingSettings(BaseModel):
+    shape_noise: float = 0.3
 
-# --- Fisher parameters ---
-F_NL_FIDUCIAL = 0.0
-DELTA_F_NL = 1e-3
-DELTA_F_NL_RELATIVE = False
 
-DELTA_h = 1e-3
-DELTA_h_RELATIVE = True
+class BBHSettings(BaseModel):
+    n_events: float | None = Field(default=None, gt=0)
+    distance_uncertainty: float = 0.05
+    sky_area_uncertainty_deg2: float = 200.0
+    apply_damping: bool = True
 
-OMEGA_B_ACTIVE = True
-OMEGA_C_ACTIVE = True
-A_S_ACTIVE = True
-N_S_ACTIVE = True
-USE_LOG_1E9_A_S = True
 
-DELTA_B_G = 1e-3
-DELTA_B_G_RELATIVE = True
+class FisherSettings(BaseModel):
+    delta_f_nl: float = 1e-3
+    delta_f_nl_relative: bool = False
+    delta_h: float = 1e-3
+    delta_h_relative: bool = True
+    omega_b_active: bool = True
+    omega_c_active: bool = True
+    a_s_active: bool = True
+    n_s_active: bool = True
+    use_log_1e9_a_s: bool = True
+    delta_b_g: float = 1e-3
+    delta_b_g_relative: bool = True
+    delta_b_bbh: float = 1e-3
+    delta_b_bbh_relative: bool = True
 
-DELTA_B_BBH = 1e-3
-DELTA_B_BBH_RELATIVE = True
+
+class NotebookSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="FISHER_3X2PT_BBH_FNL_",
+        env_nested_delimiter="__",
+        extra="ignore",
+    )
+
+    paths: PathsSettings = Field(default_factory=PathsSettings)
+    cosmology: CosmologySettings = Field(default_factory=CosmologySettings)
+    integration: IntegrationSettings = Field(default_factory=IntegrationSettings)
+    survey: SurveySettings = Field(default_factory=SurveySettings)
+    weak_lensing: WeakLensingSettings = Field(default_factory=WeakLensingSettings)
+    bbh: BBHSettings = Field(default_factory=BBHSettings)
+    fisher: FisherSettings = Field(default_factory=FisherSettings)
+
+    @classmethod
+    def from_toml(cls, path: str | Path) -> "NotebookSettings":
+        with Path(path).open("rb") as f:
+            data = tomllib.load(f)
+        return cls.model_validate(data)
+
+    @classmethod
+    def from_cli(cls, args: Sequence[str] | None = None) -> "NotebookSettings":
+        parser = argparse.ArgumentParser(add_help=False)
+        parser.add_argument(
+            "--config",
+            type=Path,
+            default=Path(__file__).resolve().parent.parent
+            / "config"
+            / "fisher_3x2pt_bbh_fnl.toml",
+            help="Path to TOML config file.",
+        )
+        parsed, _ = parser.parse_known_args(args=args)
+        if parsed.config.exists():
+            logger.info("Loading settings from %s", parsed.config)
+            return cls.from_toml(parsed.config)
+        logger.info("Config file %s not found. Using default settings.", parsed.config)
+        return cls()
+
+
+settings = NotebookSettings.from_cli()
+settings.paths.output_dir.mkdir(parents=True, exist_ok=True)
 
 # Shared tracer parameter across all relevant kernels.
 f_nl_param = Parameter(
     name="f_NL",
-    value=F_NL_FIDUCIAL,
+    value=settings.cosmology.f_nl_fiducial,
     parameter_type="fnl",
     latex_label=r"$f_{\mathrm{NL}}$",
     is_active=True,
-    finite_differencing_step=DELTA_F_NL,
-    finite_differencing_is_relative=DELTA_F_NL_RELATIVE,
+    finite_differencing_step=settings.fisher.delta_f_nl,
+    finite_differencing_is_relative=settings.fisher.delta_f_nl_relative,
 )
 
 
@@ -180,13 +223,18 @@ def log_1e9_a_s_to_a_s(log_1e9_a_s: float) -> float:
 # ## Cosmology Setup
 
 # %%
-logger.info("Initializing cosmology with params: %s", COSMOLOGY)
-cosmology_params = CosmologyParams.from_dict(COSMOLOGY)
+logger.info(
+    "Initializing cosmology with params: %s",
+    settings.cosmology.model_dump(exclude={"universality_relation_p", "f_nl_fiducial"}),
+)
+cosmology_params = CosmologyParams.from_dict(
+    settings.cosmology.model_dump(exclude={"universality_relation_p", "f_nl_fiducial"})
+)
 cosmology_params.h.is_active = True
-cosmology_params.Omega_b.is_active = OMEGA_B_ACTIVE
-cosmology_params.Omega_c.is_active = OMEGA_C_ACTIVE
-cosmology_params.A_s.is_active = A_S_ACTIVE
-cosmology_params.n_s.is_active = N_S_ACTIVE
+cosmology_params.Omega_b.is_active = settings.fisher.omega_b_active
+cosmology_params.Omega_c.is_active = settings.fisher.omega_c_active
+cosmology_params.A_s.is_active = settings.fisher.a_s_active
+cosmology_params.n_s.is_active = settings.fisher.n_s_active
 
 log_1e9_a_s_bounds = (
     a_s_to_log_1e9_a_s(cosmology_params.A_s.bounds[0]),
@@ -198,25 +246,38 @@ log_1e9_a_s_param = Parameter(
     parameter_type="cosmology",
     latex_label=r"$\log(10^9 A_s)$",
     bounds=log_1e9_a_s_bounds,
-    is_active=A_S_ACTIVE,
+    is_active=settings.fisher.a_s_active,
 )
 
 cosmology = CAMBCosmology.from_params(
     cosmology_params,
-    zmin=ZMIN,
-    zmax=ZMAX_BBH,
-    kmax=KMAX,
-    lmax=LMAX,
-    npoints=NPOINTS,
+    zmin=settings.integration.zmin,
+    zmax=settings.integration.zmax_bbh,
+    kmax=settings.integration.kmax,
+    lmax=settings.integration.lmax,
+    npoints=settings.integration.npoints,
 )
 
-ells = np.arange(LMIN, LMAX + 1)
-k_arr = np.geomspace(KMIN, KMAX, NPOINTS)
+ells = np.arange(settings.integration.lmin, settings.integration.lmax + 1)
+k_arr = np.geomspace(
+    settings.integration.kmin, settings.integration.kmax, settings.integration.npoints
+)
 
-z_survey = np.linspace(ZMIN, ZMAX_SURVEYS, NPOINTS)
-z_lens = np.linspace(ZMIN, ZMAX_LENS_GALAXIES, NPOINTS)
-z_source = np.linspace(ZMIN, ZMAX_SOURCE_GALAXIES, NPOINTS)
-z_bbh = np.linspace(ZMIN, ZMAX_BBH, NPOINTS)
+z_lens = np.linspace(
+    settings.integration.zmin,
+    settings.integration.zmax_lens_galaxies,
+    settings.integration.npoints,
+)
+z_source = np.linspace(
+    settings.integration.zmin,
+    settings.integration.zmax_source_galaxies,
+    settings.integration.npoints,
+)
+z_bbh = np.linspace(
+    settings.integration.zmin,
+    settings.integration.zmax_bbh,
+    settings.integration.npoints,
+)
 
 # %% [markdown]
 # ## Observable Setup
@@ -224,12 +285,16 @@ z_bbh = np.linspace(ZMIN, ZMAX_BBH, NPOINTS)
 # Create observables for galaxy clustering, weak lensing, BBH clustering, and CMB lensing.
 
 # %%
-logger.info("Loading '%s' number counts survey", SURVEY_3X2PT)
-survey = NumberCountsSurvey.from_file(SURVEY_3X2PT, cosmology, input_dir=INPUT_DIR)
+logger.info("Loading '%s' number counts survey", settings.survey.survey_3x2pt)
+survey = NumberCountsSurvey.from_file(
+    settings.survey.survey_3x2pt, cosmology, input_dir=settings.paths.input_dir
+)
 
-if INCLUDE_CMB_LENSING:
-    logger.info("Loading '%s' CMB lensing survey", CMB_SURVEY)
-    cmb_survey = CMBLensingSurvey.from_noise_file(CMB_SURVEY, input_dir=INPUT_DIR)
+if settings.survey.include_cmb_lensing:
+    logger.info("Loading '%s' CMB lensing survey", settings.survey.cmb_survey)
+    cmb_survey = CMBLensingSurvey.from_noise_file(
+        settings.survey.cmb_survey, input_dir=settings.paths.input_dir
+    )
 else:
     cmb_survey = None
 
@@ -386,8 +451,8 @@ galaxy_bias_params_lens = [
         parameter_type="bias",
         latex_label=rf"$b_{{g,\mathrm{{lens}}}}^{{{bin.bin}}}$",
         is_active=True,
-        finite_differencing_step=DELTA_B_G,
-        finite_differencing_is_relative=DELTA_B_G_RELATIVE,
+        finite_differencing_step=settings.fisher.delta_b_g,
+        finite_differencing_is_relative=settings.fisher.delta_b_g_relative,
     )
     for bin in lsst_lens_samples_bins
 ]
@@ -405,7 +470,9 @@ logger.info(
     num_source_bins,
 )
 wl_kernels_source = [
-    bin.to_weak_lensing_kernel(z_source, source_number_density, SURVEY_SKY_FRACTION)
+    bin.to_weak_lensing_kernel(
+        z_source, source_number_density, settings.survey.survey_sky_fraction
+    )
     for bin in lsst_source_samples_bins
 ]
 
@@ -413,7 +480,7 @@ density_kernels_lens = [
     bin.to_density_kernel(
         z_lens,
         lens_number_density,
-        SURVEY_SKY_FRACTION,
+        settings.survey.survey_sky_fraction,
         bias=bias_param,
     )
     for bin, bias_param in zip(
@@ -424,7 +491,7 @@ density_kernels_png_lens = [
     DensityPNGKernel.from_density_kernel(
         kernel,
         f_nl_param,
-        p=UNIVERSALITY_RELATION_P,
+        p=settings.cosmology.universality_relation_p,
     )
     for kernel in density_kernels_lens
 ]
@@ -469,7 +536,7 @@ obs_wl_source = [
     WeakLensing(
         survey,
         kernels=[wl_kernel],
-        shape_noise=WL_SHAPE_NOISE,
+        shape_noise=settings.weak_lensing.shape_noise,
         ell_min=bin.ell_min,
         ell_max=bin.ell_max,
     )
@@ -671,20 +738,29 @@ bbh_bias_params = [
         parameter_type="bias",
         latex_label=rf"$b_{{\mathrm{{BBH}}}}^{{{i + 1}}}$",
         is_active=True,
-        finite_differencing_step=DELTA_B_BBH,
-        finite_differencing_is_relative=DELTA_B_BBH_RELATIVE,
+        finite_differencing_step=settings.fisher.delta_b_bbh,
+        finite_differencing_is_relative=settings.fisher.delta_b_bbh_relative,
     )
     for i, bin in enumerate(bbh_bins_setup3)
 ]
 
 logger.info("Building BBH kernels for %d bins (setup 3)", len(bbh_bins_setup3))
-number_of_sources_bbh = sum(bin.number_of_sources for bin in bbh_bins_setup3)
-logger.info("Total number of BBH sources: %d", number_of_sources_bbh)
+bbh_n_events_from_survey = sum(bin.number_of_sources for bin in bbh_bins_setup3)
+effective_bbh_n_events = (
+    settings.bbh.n_events
+    if settings.bbh.n_events is not None
+    else bbh_n_events_from_survey
+)
+logger.info("Total number of BBH sources from bins: %.6g", bbh_n_events_from_survey)
+if settings.bbh.n_events is None:
+    logger.info("Using BBH n_events from bins: %.6g", effective_bbh_n_events)
+else:
+    logger.info("Using configured BBH n_events: %.6g", effective_bbh_n_events)
 bbh_kernels_setup3 = [
     bin.to_kernel(
         z_bbh,
         cosmology,
-        sigma=BBH_DISTANCE_UNCERTAINTY,
+        sigma=settings.bbh.distance_uncertainty,
         bias=bias_param,
     )
     for bin, bias_param in zip(bbh_bins_setup3, bbh_bias_params, strict=True)
@@ -693,7 +769,7 @@ bbh_png_kernels_setup3 = [
     DensityPNGKernel.from_density_kernel(
         kernel,
         f_NL=f_nl_param,
-        p=UNIVERSALITY_RELATION_P,
+        p=settings.cosmology.universality_relation_p,
     )
     for kernel in bbh_kernels_setup3
 ]
@@ -714,14 +790,16 @@ fig.show()
 # ### BBH observables
 
 # %%
-nz_bbh = normalized_bbh_number_density(z_bbh, cosmology) * number_of_sources_bbh
+nz_bbh = normalized_bbh_number_density(z_bbh, cosmology) * effective_bbh_n_events
 bbh_survey = NumberCountsSurvey("BBH", z_bbh, nz_bbh, 4 * np.pi)
 obs_bbh = [
     BinaryBlackHoleClustering(
         bbh_survey,
         [kernel, kernel_png],
         sky_area_uncertainty=(
-            BBH_SKY_AREA_UNCERTAINTY_DEG2 if APPLY_BBH_DAMPING else None
+            settings.bbh.sky_area_uncertainty_deg2
+            if settings.bbh.apply_damping
+            else None
         ),
         ell_min=bin.ell_min,
         ell_max=bin.ell_max,
@@ -735,11 +813,13 @@ obs_bbh = [
 # ## CMB Lensing
 
 # %%
-if INCLUDE_CMB_LENSING and cmb_survey is not None:
+if settings.survey.include_cmb_lensing and cmb_survey is not None:
     logger.info("Setting up CMB lensing observable")
     obs_k = CMBLensing(cmb_survey)
 else:
-    logger.info("Skipping CMB lensing observable (INCLUDE_CMB_LENSING=False)")
+    logger.info(
+        "Skipping CMB lensing observable (settings.survey.include_cmb_lensing=False)"
+    )
     obs_k = None
 
 
@@ -779,7 +859,7 @@ cl_gg = compute_pair_cl(obs_g, obs_g)
 cl_wlwl = compute_pair_cl(obs_wl, obs_wl)
 cl_gwl = compute_pair_cl(obs_g, obs_wl)
 cl_bb = compute_pair_cl(obs_b, obs_b)
-if INCLUDE_CMB_LENSING and obs_k is not None:
+if settings.survey.include_cmb_lensing and obs_k is not None:
     cl_bk = compute_pair_cl(obs_b, obs_k)
     cl_kk = compute_pair_cl(obs_k, obs_k)
 else:
@@ -835,7 +915,7 @@ def log_matrix_condition_number(label: str, matrix: np.ndarray) -> None:
 
 # %%
 observables_3x2pt = obs_lsst
-if INCLUDE_CMB_LENSING and obs_k is not None:
+if settings.survey.include_cmb_lensing and obs_k is not None:
     observables_full = obs_lsst + obs_bbh + [obs_k]
 else:
     observables_full = obs_lsst + obs_bbh
@@ -852,7 +932,9 @@ logger.info(
             cosmology_params.h,
             cosmology_params.Omega_b,
             cosmology_params.Omega_c,
-            log_1e9_a_s_param if USE_LOG_1E9_A_S else cosmology_params.A_s,
+            log_1e9_a_s_param
+            if settings.fisher.use_log_1e9_a_s
+            else cosmology_params.A_s,
             cosmology_params.n_s,
         ]
         if p.is_active
@@ -862,15 +944,15 @@ logger.info(
 )
 
 active_cosmology_params = [cosmology_params.h]
-if OMEGA_B_ACTIVE:
+if settings.fisher.omega_b_active:
     active_cosmology_params.append(cosmology_params.Omega_b)
-if OMEGA_C_ACTIVE:
+if settings.fisher.omega_c_active:
     active_cosmology_params.append(cosmology_params.Omega_c)
-if A_S_ACTIVE:
+if settings.fisher.a_s_active:
     active_cosmology_params.append(
-        log_1e9_a_s_param if USE_LOG_1E9_A_S else cosmology_params.A_s
+        log_1e9_a_s_param if settings.fisher.use_log_1e9_a_s else cosmology_params.A_s
     )
-if N_S_ACTIVE:
+if settings.fisher.n_s_active:
     active_cosmology_params.append(cosmology_params.n_s)
 
 # Active parameters for 3x2pt and full analyses
@@ -886,7 +968,7 @@ def make_cosmology_context(
 ) -> Callable[[str, float], AbstractContextManager[CAMBCosmology]]:
     @contextmanager
     def with_cosmology(param_name: str, param_value: float) -> Iterator[CAMBCosmology]:
-        if USE_LOG_1E9_A_S and param_name == "log_1e9_A_s":
+        if settings.fisher.use_log_1e9_a_s and param_name == "log_1e9_A_s":
             param = base_cosmology_params.A_s
             clipped = float(
                 np.clip(
@@ -898,11 +980,11 @@ def make_cosmology_context(
             with param.with_value(clipped):
                 yield CAMBCosmology.from_params(
                     base_cosmology_params,
-                    zmin=ZMIN,
-                    zmax=ZMAX_BBH,
-                    kmax=KMAX,
-                    lmax=LMAX,
-                    npoints=NPOINTS,
+                    zmin=settings.integration.zmin,
+                    zmax=settings.integration.zmax_bbh,
+                    kmax=settings.integration.kmax,
+                    lmax=settings.integration.lmax,
+                    npoints=settings.integration.npoints,
                 )
             return
 
@@ -914,11 +996,11 @@ def make_cosmology_context(
         with param.with_value(clipped):
             yield CAMBCosmology.from_params(
                 base_cosmology_params,
-                zmin=ZMIN,
-                zmax=ZMAX_BBH,
-                kmax=KMAX,
-                lmax=LMAX,
-                npoints=NPOINTS,
+                zmin=settings.integration.zmin,
+                zmax=settings.integration.zmax_bbh,
+                kmax=settings.integration.kmax,
+                lmax=settings.integration.lmax,
+                npoints=settings.integration.npoints,
             )
 
     return with_cosmology
@@ -975,8 +1057,8 @@ logger.info("Computing Fisher derivatives (3x2pt)")
 _, cl_derivatives_3x2pt = angular_cl_derivatives(
     parameters=active_params_3x2pt,
     integrator=integrator_3x2pt,
-    delta=DELTA_h,
-    relative=DELTA_h_RELATIVE,
+    delta=settings.fisher.delta_h,
+    relative=settings.fisher.delta_h_relative,
     include_noise=True,
     cosmology_context=cosmology_context,
 )
@@ -998,8 +1080,8 @@ logger.info("Computing Fisher derivatives (full)")
 _, cl_derivatives_full = angular_cl_derivatives(
     parameters=active_params_full,
     integrator=integrator_full,
-    delta=DELTA_h,
-    relative=DELTA_h_RELATIVE,
+    delta=settings.fisher.delta_h,
+    relative=settings.fisher.delta_h_relative,
     include_noise=True,
     cosmology_context=cosmology_context,
 )
@@ -1129,15 +1211,15 @@ ax.bar(labels, vals, color=["tab:blue", "tab:orange"])
 ax.set_ylabel(r"$\sigma(f_{\mathrm{NL}})$")
 ax.set_title("Fisher Forecast Comparison")
 fig.tight_layout()
-fig.savefig(OUTPUT_DIR / "sigma_fnl_comparison.png")
+fig.savefig(settings.paths.output_dir / "sigma_fnl_comparison.png")
 
 # %% [markdown]
 # ## Save Results
 
 # %%
 np.savez(
-    OUTPUT_DIR / "fisher_3x2pt_bbh_fnl_results.npz",
-    include_cmb_lensing=INCLUDE_CMB_LENSING,
+    settings.paths.output_dir / "fisher_3x2pt_bbh_fnl_results.npz",
+    include_cmb_lensing=settings.survey.include_cmb_lensing,
     ells=ells,
     cl_gg=cl_gg,
     cl_wlwl=cl_wlwl,
@@ -1178,5 +1260,9 @@ for parameter in fisher_full_no_bias.parameters:
     print(f"  {parameter.name:<23} {s3:>15} {sigma_full:>15.6g}")
 print("=" * 60)
 
-logger.info("Results saved to %s", OUTPUT_DIR)
+settings_dump_path = settings.paths.output_dir / "fisher_3x2pt_bbh_fnl_settings.json"
+settings_dump_path.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+
+logger.info("Settings saved to %s", settings_dump_path)
+logger.info("Results saved to %s", settings.paths.output_dir)
 logger.info("Done.")
