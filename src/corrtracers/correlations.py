@@ -475,7 +475,7 @@ def kernel_source_terms(
     if method == "limber":
         # Native Limber mapping is chi(ell, k) = (ell + 0.5) / k
         chi = (ells[:, None] + 0.5) / k[::-1]  # (n_ell, n_k)
-        z = cosmology.comoving_radial_distance_to_redshift(chi)
+        z = cosmology.redshift_at_comoving_radial_distance(chi)
 
         # pre-compute limber integrands for all observables and store in sources array
         for ik, kernel in enumerate(kernels):

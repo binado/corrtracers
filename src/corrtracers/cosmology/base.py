@@ -8,8 +8,6 @@ from typing import TYPE_CHECKING, Final, Literal
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.utils import batch_interp
-
 if TYPE_CHECKING:
     from corrtracers.params import CosmologyParams
 
@@ -113,24 +111,10 @@ class BaseCosmology(ABC):
         """Conformal time (comoving horizon distance) at redshift z, in Mpc/h."""
         raise NotImplementedError
 
-    def comoving_radial_distance_to_redshift(self, chi: npt.ArrayLike) -> npt.NDArray:
-        """Convert comoving radial distance to redshift via linear interpolation.
-
-        Chi values beyond the particle horizon (conformal_time(0)) are
-        unphysical and returned as NaN so callers can handle them explicitly.
-        Chi values below the lower bound are clamped by np.interp (fill with
-        boundary value), which is acceptable since n(z) -> 0 at z -> 0.
-        """
-        chi = np.asarray(chi)
-        z_grid = np.geomspace(1e-4, 1e4, 1024)
-        chi_grid = self.comoving_radial_distance(z_grid)
-        result = batch_interp(
-            chi_grid[np.newaxis], z_grid[np.newaxis], chi.ravel()[np.newaxis]
-        )
-        z = result[0].reshape(chi.shape)
-        chi_horizon = self.conformal_time(0)
-        z[chi > chi_horizon] = np.nan
-        return z
+    @abstractmethod
+    def redshift_at_comoving_radial_distance(self, chi: npt.ArrayLike) -> npt.NDArray:
+        """Convert comoving radial distance to redshift."""
+        raise NotImplementedError
 
     @abstractmethod
     def hubble_parameter(

@@ -429,7 +429,7 @@ class NumberCountsKernel(Kernel):
         npt.NDArray
             Normalized dn/dchi values at input chi
         """
-        z = cosmology.comoving_radial_distance_to_redshift(chi)
+        z = cosmology.redshift_at_comoving_radial_distance(chi)
         nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
         hubble_parameter = cosmology.hubble_parameter(z, units="inverse_Mpc")
         return nz_chi * hubble_parameter
@@ -1165,7 +1165,7 @@ class PeculiarVelocityKernel(NumberCountsKernel):
         npt.NDArray
             Window function values W(chi)
         """
-        z = cosmology.comoving_radial_distance_to_redshift(chi)
+        z = cosmology.redshift_at_comoving_radial_distance(chi)
 
         # Get cosmological quantities
         hubble_parameter = cosmology.hubble_parameter(z, units="inverse_Mpc")
