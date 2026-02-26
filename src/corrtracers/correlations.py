@@ -482,7 +482,9 @@ def kernel_source_terms(
             # Cache misses will happen at most once per unique transfer function type
             if kernel.transfer_function_type not in transfer_cache:
                 transfer_cache[kernel.transfer_function_type] = (
-                    cosmology.transfer_function(k, z, kernel.transfer_function_type)
+                    cosmology.transfer_function(
+                        k[::-1], z, kernel.transfer_function_type
+                    )
                 )
             sources[ik] = np.nan_to_num(
                 kernel.ell_prefactor(ells)[:, None]
@@ -497,7 +499,7 @@ def kernel_source_terms(
             "FFTLog method for per-kernel sources not implemented yet."
         )
 
-    return sources
+    return sources[..., ::-1]  # Reverse k axis back to ascending order
 
 
 def kernel_amplitudes(kernels: Sequence[Kernel]) -> npt.NDArray:
