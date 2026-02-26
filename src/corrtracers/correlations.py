@@ -473,7 +473,8 @@ def kernel_source_terms(
     transfer_cache: dict[TransferFunction, npt.NDArray] = {}
 
     if method == "limber":
-        chi = (ells[:, None] + 0.5) / k  # (n_ell, n_k)
+        # Native Limber mapping is chi(ell, k) = (ell + 0.5) / k
+        chi = (ells[:, None] + 0.5) / k[::-1]  # (n_ell, n_k)
         z = cosmology.comoving_radial_distance_to_redshift(chi)
 
         # pre-compute limber integrands for all observables and store in sources array
