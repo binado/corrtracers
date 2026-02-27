@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Final, Self
 import numpy as np
 import numpy.typing as npt
 
-from corrtracers.core import lensing_efficiency_trapz
+from corrtracers.core import lensing_projection_kernel_trapz
 from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.params import Parameter
@@ -1047,7 +1047,7 @@ class WeakLensingKernel(NumberCountsKernel):
           with respect to the quantity calculated here.
         """
         dn_dchi = self._normalized_dn_dchi(cosmology, chi)
-        return lensing_efficiency_trapz(chi, dn_dchi)
+        return lensing_projection_kernel_trapz(chi, dn_dchi)
 
     def window_function(
         self,

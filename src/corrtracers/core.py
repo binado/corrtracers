@@ -100,10 +100,11 @@ def build_active_obs_mask(
 
 
 @njit(cache=True, fastmath=False)
-def _lensing_efficiency_trapz_1d(
+def _lensing_projection_kernel_trapz_1d(
     chi: npt.NDArray,
     dn_dchi: npt.NDArray,
-) -> npt.NDArray:
+    out: npt.NDArray,
+) -> None:
     """Compute lensing efficiency for a single 1D chi grid.
 
     For each lens position ``chi[i]``, integrates over all source positions
@@ -120,32 +121,31 @@ def _lensing_efficiency_trapz_1d(
         Comoving distance grid in Mpc, assumed monotonically increasing.
     dn_dchi : ndarray, shape (n,)
         Normalized source distribution evaluated on ``chi``.
+    out : ndarray, shape (n,)
+        Output array filled in-place with the lensing efficiency.
 
     Returns
     -------
-    ndarray, shape (n,)
-        Lensing efficiency ``q(chi[i])`` for each lens position.
+    None
     """
     n = chi.shape[0]
-    result = np.empty(n)
     for i in range(n):
         chi_lens = chi[i]
         acc = 0.0
         if i + 1 < n:
             chi_src = chi[i + 1]
-            f_prev = dn_dchi[i + 1] * (chi_src - chi_lens) / (chi_src * chi_lens)
+            f_prev = dn_dchi[i + 1] * (1 - chi_lens / chi_src)  # / (chi_src * chi_lens)
             acc = 0.5 * f_prev * (chi[i + 1] - chi[i])
             for j in range(i + 2, n):
                 chi_src = chi[j]
-                f_j = dn_dchi[j] * (chi_src - chi_lens) / (chi_src * chi_lens)
+                f_j = dn_dchi[j] * (1 - chi_lens / chi_src)  # / (chi_src * chi_lens)
                 acc += 0.5 * (f_prev + f_j) * (chi[j] - chi[j - 1])
                 f_prev = f_j
-        result[i] = acc
-    return result
+        out[i] = acc
 
 
 @njit(cache=True, parallel=True, fastmath=False)
-def _lensing_efficiency_trapz_2d(
+def _lensing_projection_kernel_trapz_2d(
     chi: npt.NDArray,
     dn_dchi: npt.NDArray,
 ) -> npt.NDArray:
@@ -167,11 +167,11 @@ def _lensing_efficiency_trapz_2d(
     n = chi.shape[1]
     result = np.empty((n_batch, n))
     for b in prange(n_batch):  # type: ignore[misc]
-        result[b] = _lensing_efficiency_trapz_1d(chi[b], dn_dchi[b])
+        _lensing_projection_kernel_trapz_1d(chi[b], dn_dchi[b], result[b])
     return result
 
 
-def lensing_efficiency_trapz(
+def lensing_projection_kernel_trapz(
     chi: npt.NDArray,
     dn_dchi: npt.NDArray,
 ) -> npt.NDArray:
@@ -194,8 +194,10 @@ def lensing_efficiency_trapz(
         Lensing efficiency ``q(chi[i])`` for each lens position.
     """
     if chi.ndim == 1:
-        return _lensing_efficiency_trapz_1d(chi, dn_dchi)
-    return _lensing_efficiency_trapz_2d(chi, dn_dchi)
+        result = np.empty_like(chi)
+        _lensing_projection_kernel_trapz_1d(chi, dn_dchi, result)
+        return result
+    return _lensing_projection_kernel_trapz_2d(chi, dn_dchi)
 
 
 @njit(cache=True, parallel=True, fastmath=False)
