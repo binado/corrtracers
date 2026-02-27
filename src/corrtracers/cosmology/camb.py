@@ -343,9 +343,13 @@ class CAMBCosmology(BaseCosmology):
     def redshift_at_comoving_radial_distance(self, chi: npt.ArrayLike) -> npt.NDArray:
         chi = np.asarray(chi)
         shape = chi.shape
-        return self.results.redshift_at_comoving_radial_distance(chi.ravel()).reshape(
+        chi_max = self.results.conformal_time(0)
+        mask = chi > chi_max
+        z = self.results.redshift_at_comoving_radial_distance(chi.ravel()).reshape(
             shape
         )
+        z[mask] = np.nan
+        return z
 
     def conformal_time(self, z: npt.ArrayLike) -> npt.NDArray:
         return self.results.conformal_time(np.atleast_1d(z))

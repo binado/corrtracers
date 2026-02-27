@@ -432,7 +432,10 @@ class NumberCountsKernel(Kernel):
         z = cosmology.redshift_at_comoving_radial_distance(chi)
         nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
         hubble_parameter = cosmology.hubble_parameter(z, units="inverse_Mpc")
-        return nz_chi * hubble_parameter
+        # The chi -> z mapping may produce invalid values of z
+        # for values of chi beyond the particle horizon. We set those to zero here.
+        dn_dchi = nz_chi * hubble_parameter
+        return np.nan_to_num(dn_dchi)
 
     def apply_window(self, window: "WindowFunction") -> Self:
         """
@@ -1175,7 +1178,8 @@ class PeculiarVelocityKernel(NumberCountsKernel):
         dn_dchi = self._normalized_dn_dchi(cosmology, chi)
 
         # W^u(chi) = H * f / a * dn/dchi = H * f * (1+z)^{-1} * dn/dchi
-        return hubble_parameter * growth_rate * dn_dchi / (1 + z)
+        window = hubble_parameter * growth_rate * dn_dchi / (1 + z)
+        return np.nan_to_num(window)
 
     def get_transfer_k(self, cosmology: BaseCosmology, k: npt.NDArray) -> npt.NDArray:
         """
