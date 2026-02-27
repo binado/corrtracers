@@ -1018,6 +1018,37 @@ class WeakLensingKernel(NumberCountsKernel):
             return cls(z_new, nz_new)
         return cls(survey.z, survey.normalized_nz)
 
+    def lensing_projection_kernel(
+        self, cosmology: BaseCosmology, chi: npt.NDArray
+    ) -> npt.NDArray:
+        r"""
+        Compute the lensing projection_kernel for this kernel.
+
+        .. math::
+
+            g(\chi) = \int d\chi' n(\chi') \left (1 - \frac{\chi}{\chi'} \right)
+
+
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance
+        chi : npt.NDArray
+            Array of comoving radial distance values
+
+        Returns
+        -------
+        npt.NDArray
+            Array of lensing projection kernel for each chi
+
+        Notes
+        -----
+        The weak lensing window function has an overall factor of :math:`1 / \chi`
+          with respect to the quantity calculated here.
+        """
+        dn_dchi = self._normalized_dn_dchi(cosmology, chi)
+        return lensing_efficiency_trapz(chi, dn_dchi)
+
     def window_function(
         self,
         cosmology: BaseCosmology,
@@ -1046,9 +1077,8 @@ class WeakLensingKernel(NumberCountsKernel):
         npt.NDArray
             Window function values W(chi)
         """
-        dn_dchi = self._normalized_dn_dchi(cosmology, chi)
-        lensing_efficiency = lensing_efficiency_trapz(chi, dn_dchi)
-        return lensing_efficiency  # type: ignore
+        projection_kernel = self.lensing_projection_kernel(cosmology, chi)
+        return projection_kernel / chi  # type: ignore
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
