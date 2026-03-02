@@ -229,6 +229,52 @@ class FisherResult:
             f.create_dataset("ells", data=self.ells)
             f.attrs["parameters_json"] = parameters_json
 
+    def _fix_indices(self, fixed_indices: Sequence[int]) -> "FisherResult":
+        """
+        Return a new FisherResult with specified indices fixed.
+
+        Parameters
+        ----------
+        fixed_indices : Sequence[int]
+            Indices of parameters to fix
+
+        Returns
+        -------
+        FisherResult
+            New FisherResult with fixed parameters removed
+        """
+        if not fixed_indices:
+            return self
+
+        fixed_indices = tuple(sorted(set(fixed_indices)))
+        keep = tuple(i for i in range(self.n_params) if i not in fixed_indices)
+        if not keep:
+            raise ValueError("Cannot fix all parameters.")
+
+        matrix = self.matrix[np.ix_(keep, keep)]
+        parameters = tuple(self.parameters[i] for i in keep)
+        return FisherResult(
+            matrix=matrix,
+            parameters=parameters,
+            ells=self.ells,
+        )
+
+    def fix_bias_parameters(self) -> "FisherResult":
+        """
+        Return a new FisherResult with bias parameters fixed.
+
+        Returns
+        -------
+        FisherResult
+            New FisherResult with bias parameters removed
+        """
+        bias_indices = [
+            i
+            for i, parameter in enumerate(self.parameters)
+            if parameter.is_bias_parameter
+        ]
+        return self._fix_indices(bias_indices)
+
     def _marginalize_over_indices(
         self, marginalized_indices: Sequence[int]
     ) -> tuple[npt.NDArray[np.float64], tuple[int, ...]]:
