@@ -1,81 +1,104 @@
+from typing import Literal
+
 import numpy as np
 import numpy.typing as npt
+from numba import njit, prange
 
 
-def compute_auto_covariance(
+@njit(cache=True, parallel=True, fastmath=True)
+def _compute_cl_matrix_covariance_full_numba(
+    gamma_matrix: npt.NDArray,
+    pref: npt.NDArray,
+    out: npt.NDArray,
+) -> None:
+    n_ell, n_obs, _ = gamma_matrix.shape
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        w = pref[ell_idx]
+        g = gamma_matrix[ell_idx]
+        out_e = out[ell_idx]
+        for i in range(n_obs):
+            for j in range(i, n_obs):
+                for ip in range(n_obs):
+                    for jp in range(ip, n_obs):
+                        cij_ipjp = w * (g[i, ip] * g[j, jp] + g[i, jp] * g[ip, j])
+
+                        # Symmetry: Cov(i,j,ip,jp) = Cov(j,i,ip,jp)
+                        #           = Cov(i,j,jp,ip) = Cov(j,i,jp,ip)
+                        out_e[i, j, ip, jp] = cij_ipjp
+                        out_e[j, i, ip, jp] = cij_ipjp
+                        out_e[i, j, jp, ip] = cij_ipjp
+                        out_e[j, i, jp, ip] = cij_ipjp
+
+
+def cl_matrix_covariance(
+    cl_matrix: npt.NDArray,
     ells: npt.NDArray,
-    cl: npt.NDArray,
-    noise: npt.NDArray,
-    f_sky: float = 1,
+    f_sky: float = 1.0,
+    backend: Literal["numba", "numpy"] = "numba",
 ) -> npt.NDArray:
-    """Compute the Gaussian covariance for an auto-power spectrum.
+    r"""Compute Gaussian covariance for a full C_ell matrix.
 
-    See Eq. (3.22) of https://arxiv.org/pdf/2301.08381.
+    The per-ell covariance is:
+
+    .. math::
+        \mathrm{Cov}[C_\ell^{ij}, C_\ell^{i'j'}]
+        = \frac{1}{(2\ell+1)f_{\mathrm{sky}}}
+          \left(\Gamma_\ell^{ii'}\Gamma_\ell^{jj'}
+          + \Gamma_\ell^{ij'}\Gamma_\ell^{i'j}\right)
+
+    where ``gamma_matrix`` contains :math:`\Gamma_\ell` (signal + noise).
 
     Parameters
     ----------
+    cl_matrix : npt.NDArray
+        Symmetric signal+noise matrix :math:`\Gamma_\ell`, shape
+        ``(n_ell, n_obs, n_obs)``.
     ells : npt.NDArray
-        Array of multipole moments.
-    cl : npt.NDArray
-        Array of power spectrum values.
-    noise : npt.NDArray
-        Array of noise power spectrum values.
+        Multipole values, shape ``(n_ell,)``.
     f_sky : float, optional
-        Fraction of the sky observed, by default 1.
+        Observed sky fraction, by default 1.
+    backend : {"numba", "numpy"}, optional
+        Computation backend. ``"numba"`` computes in-place with loop kernels
+        and avoids large temporary arrays. ``"numpy"`` uses vectorized
+        contractions.
 
     Returns
     -------
     npt.NDArray
-        Covariance array (diagonal elements of the covariance matrix).
-    """
-    pref = 2 / ((2 * ells + 1) * f_sky)
-    cov = pref * (cl + noise) ** 2
-    return cov
+        Full covariance tensor with shape ``(n_ell, n_obs, n_obs, n_obs, n_obs)``.
 
-
-def compute_cross_covariance(
-    ells: npt.NDArray,
-    cl_1: npt.NDArray,
-    cl_2: npt.NDArray,
-    cl_12: npt.NDArray,
-    noise_1: npt.NDArray | None = None,
-    noise_2: npt.NDArray | None = None,
-    noise_12: npt.NDArray | None = None,
-    f_sky: float = 1,
-) -> npt.NDArray:
-    """Compute the Gaussian covariance for a cross-power spectrum.
-
-    Parameters
+    References
     ----------
-    ells : npt.NDArray
-        Array of multipole moments.
-    cl_1 : npt.NDArray
-        Auto-power spectrum of tracer 1.
-    cl_2 : npt.NDArray
-        Auto-power spectrum of tracer 2.
-    cl_12 : npt.NDArray
-        Cross-power spectrum between tracers 1 and 2.
-    noise_1 : npt.NDArray, optional
-        Noise power spectrum for tracer 1.
-    noise_2 : npt.NDArray, optional
-        Noise power spectrum for tracer 2.
-    noise_12 : npt.NDArray, optional
-        Cross-noise power spectrum (usually zero).
-    f_sky : float, optional
-        Fraction of the sky observed, by default 1.
-
-    Returns
-    -------
-    npt.NDArray
-        Covariance array (diagonal elements of the covariance matrix).
+    - See Eq. (3.22) of https://arxiv.org/pdf/2301.08381.
     """
-    pref = 2 / ((2 * ells + 1) * f_sky)
-    if noise_1 is None:
-        noise_1 = np.zeros_like(cl_1)
-    if noise_2 is None:
-        noise_2 = np.zeros_like(cl_2)
-    if noise_12 is None:
-        noise_12 = np.zeros_like(cl_12)
+    if f_sky <= 0:
+        raise ValueError(f"f_sky must be > 0, got {f_sky}")
+    if cl_matrix.ndim != 3:
+        raise ValueError(
+            f"gamma_matrix must have shape (n_ell, n_obs, n_obs), got ndim={cl_matrix.ndim}"
+        )
+    if ells.ndim != 1:
+        raise ValueError(f"ells must be 1D, got ndim={ells.ndim}")
+    if backend not in {"numba", "numpy"}:
+        raise ValueError(f"backend must be 'numba' or 'numpy', got {backend!r}")
 
-    cov = pref * ((cl_1 + noise_1) * (cl_2 + noise_2) + (cl_12 + noise_12) ** 2)
-    return cov
+    n_ell, n_obs_i, n_obs_j = cl_matrix.shape
+    if n_obs_i != n_obs_j:
+        raise ValueError(
+            f"gamma_matrix must be square in last two axes, got {cl_matrix.shape}"
+        )
+    if n_ell != ells.shape[0]:
+        raise ValueError(
+            f"gamma_matrix and ells are inconsistent: {n_ell} vs {ells.shape[0]}"
+        )
+
+    pref = 1.0 / ((2.0 * ells + 1.0) * f_sky)
+
+    if backend == "numba":
+        cov = np.empty((n_ell, n_obs_i, n_obs_i, n_obs_i, n_obs_i), dtype=np.float64)
+        _compute_cl_matrix_covariance_full_numba(cl_matrix, pref, cov)
+        return cov
+
+    term_1 = np.einsum("eia,ejb->eijab", cl_matrix, cl_matrix, optimize=True)
+    term_2 = np.einsum("eib,eaj->eijab", cl_matrix, cl_matrix, optimize=True)
+    return pref[:, None, None, None, None] * (term_1 + term_2)
