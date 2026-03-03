@@ -473,38 +473,36 @@ def assemble_dcl_matrix_from_kernel_pairs(
         Fiducial scalar amplitude per kernel.
     dkernel_amplitude : ndarray, shape (n_param, n_kernel)
         Derivative of kernel amplitudes with respect to each parameter.
-    out : ndarray, shape (n_param, n_ell, n_obs, n_obs)
+    out : ndarray, shape (n_ell, n_param, n_obs, n_obs)
         Output derivative matrix (filled in-place).
     """
     n_param = dkernel_amplitude.shape[0]
     n_kernel = kernel_to_obs.shape[0]
-    n_ell = out.shape[1]
+    n_ell = out.shape[0]
 
-    for param_idx in prange(n_param):  # type: ignore[misc]
-        # Reset this parameter block.
-        for ell_idx in range(n_ell):
-            # Reset this ell block.
-            out[param_idx, ell_idx] = 0.0
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        # Reset this ell block.
+        out[ell_idx] = 0.0
 
-        for ka in range(n_kernel):
-            oi = int(kernel_to_obs[ka])
-            for kb in range(ka, n_kernel):
-                oj = int(kernel_to_obs[kb])
+        for param_idx in range(n_param):
+            for ka in range(n_kernel):
+                oi = int(kernel_to_obs[ka])
                 dka = dkernel_amplitude[param_idx, ka]
-                dkb = dkernel_amplitude[param_idx, kb]
-                if dka == 0.0 and dkb == 0.0:
-                    continue
+                for kb in range(ka, n_kernel):
+                    oj = int(kernel_to_obs[kb])
+                    dkb = dkernel_amplitude[param_idx, kb]
+                    if dka == 0.0 and dkb == 0.0:
+                        continue
 
-                for ell_idx in range(n_ell):
                     pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
                     val = (
                         pair_cl_base[ell_idx, ka, kb]
                         * (dka * kernel_amplitude[kb] + kernel_amplitude[ka] * dkb)
                         * pref
                     )
-                    out[param_idx, ell_idx, oi, oj] += val
+                    out[ell_idx, param_idx, oi, oj] += val
                     if oi != oj:
-                        out[param_idx, ell_idx, oj, oi] += val
+                        out[ell_idx, param_idx, oj, oi] += val
 
 
 def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:

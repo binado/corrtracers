@@ -122,7 +122,7 @@ def _assemble_tracer_derivatives_from_pairs(
     n_obs = len(integrator.observables)
     n_ell = integrator.ells.size
 
-    derivatives = np.empty((n_param, n_ell, n_obs, n_obs), dtype=np.float64)
+    derivatives = np.empty((n_ell, n_param, n_obs, n_obs), dtype=np.float64)
     assemble_dcl_matrix_from_kernel_pairs(
         integrator.kernel_source_term_pairs,
         integrator.kernel_to_observable_mapping,
@@ -131,7 +131,7 @@ def _assemble_tracer_derivatives_from_pairs(
         d_amplitudes,
         derivatives,
     )
-    return derivatives
+    return np.swapaxes(derivatives, 0, 1)
 
 
 def angular_cl_derivatives(
