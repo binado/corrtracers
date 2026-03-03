@@ -70,6 +70,11 @@ class Parameter:
     def is_bias_parameter(self) -> bool:
         return self.parameter_type == "bias"
 
+    def escaped_latex_label(self) -> str:
+        """Return a LaTeX label with special characters escaped for matplotlib."""
+        _label_stripped = self.latex_label.lstrip("$").rstrip("$")
+        return rf"${_label_stripped}$"
+
     @contextmanager
     def with_value(self, value: float) -> Generator[Parameter, None, None]:
         """Temporarily set this parameter's value and restore it on exit."""
@@ -195,61 +200,61 @@ class CosmologyParams:
                 name="h",
                 value=h,
                 parameter_type="cosmology",
-                latex_label=r"$h$",
+                latex_label="h",
                 bounds=(0.4, 1.0),
             ),
             Omega_b=Parameter(
                 name="Omega_b",
                 value=Omega_b,
                 parameter_type="cosmology",
-                latex_label=r"$\Omega_b$",
+                latex_label="\\Omega_b",
                 bounds=(0.0, 1.0),
             ),
             Omega_c=Parameter(
                 name="Omega_c",
                 value=Omega_c,
                 parameter_type="cosmology",
-                latex_label=r"$\Omega_c$",
+                latex_label="\\Omega_c",
                 bounds=(0.0, 1.0),
             ),
             A_s=Parameter(
                 name="A_s",
                 value=A_s,
                 parameter_type="cosmology",
-                latex_label=r"$A_s$",
+                latex_label="A_s",
                 bounds=(1e-10, 1e-8),
             ),
             n_s=Parameter(
                 name="n_s",
                 value=n_s,
                 parameter_type="cosmology",
-                latex_label=r"$n_s$",
+                latex_label="n_s",
                 bounds=(0.8, 1.2),
             ),
             Neff=Parameter(
                 name="Neff",
                 value=Neff,
                 parameter_type="cosmology",
-                latex_label=r"$N_\mathrm{eff}$",
+                latex_label="N_\\mathrm{eff}",
             ),
             m_nu=Parameter(
                 name="m_nu",
                 value=m_nu,
                 parameter_type="cosmology",
-                latex_label=r"$\sum m_\nu$",
+                latex_label="\\sum m_{\\nu}",
                 bounds=(0.0, np.inf),
             ),
             Omega_k=Parameter(
                 name="Omega_k",
                 value=Omega_k,
                 parameter_type="cosmology",
-                latex_label=r"$\Omega_k$",
+                latex_label="\\Omega_k",
             ),
             w0=Parameter(
-                name="w0", value=w0, parameter_type="cosmology", latex_label=r"$w_0$"
+                name="w0", value=w0, parameter_type="cosmology", latex_label="w_0"
             ),
             wa=Parameter(
-                name="wa", value=wa, parameter_type="cosmology", latex_label=r"$w_a$"
+                name="wa", value=wa, parameter_type="cosmology", latex_label="w_a"
             ),
         )
 
