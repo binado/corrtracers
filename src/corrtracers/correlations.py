@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal, Sequence, cast
+from typing import TYPE_CHECKING, Final, Literal, Sequence
 
 import numpy as np
 import numpy.typing as npt
@@ -15,7 +15,12 @@ from corrtracers.core import (
     assemble_cl_matrix_from_kernel_pairs,
     integrate_source_term_pairs,
 )
-from corrtracers.cosmology import BaseCosmology, TransferFunction
+from corrtracers.cosmology import BaseCosmology
+from corrtracers.integrator import (
+    FFTLogSourceTermIntegrator,
+    LimberSourceTermIntegrator,
+    SourceTermIntegrator,
+)
 from corrtracers.tracers import TracerType
 
 if TYPE_CHECKING:
@@ -432,76 +437,6 @@ def compute_angular_cl_limber(
     return res * prefactor
 
 
-def kernel_source_terms(
-    kernels: Sequence[Kernel],
-    cosmology: BaseCosmology,
-    ells: npt.NDArray,
-    k: npt.NDArray,
-    method: Literal["fftlog", "limber"] = "limber",
-) -> npt.NDArray:
-    """
-    Compute the source terms for each kernel on a common (ells, k) grid.
-
-    Parameters
-    ----------
-    kernels : Sequence[Kernel]
-        List of kernel instances for which to compute source terms
-    cosmology : BaseCosmology
-        Cosmology instance for computing transfer functions and distances
-    ells : npt.NDArray
-        Array of multipole moments to compute.
-    k : npt.NDArray
-        k grid to define source terms (used both for FFTLog and Limber methods)
-    method : {"fftlog", "limber"}, optional
-        Integration method to use. "fftlog" performs full integration, while "limber"
-        uses the Limber approximation.
-    Returns
-    -------
-    npt.NDArray
-        Array of shape (n_ells, n_kernels, n_k) containing the source terms for each
-        kernel on the (ells, k) grid. Kernel amplitudes are not applied here.
-
-    Raises
-    ------
-    NotImplementedError
-        fftlog method for per-kernel sources not implemented yet.
-    """
-    n_kernels = len(kernels)
-    n_ells = ells.shape[0]
-    n_k = k.shape[0]
-    sources = np.empty((n_kernels, n_ells, n_k), dtype=np.float64)
-    transfer_cache: dict[TransferFunction, npt.NDArray] = {}
-
-    if method == "limber":
-        # Native Limber mapping is chi(ell, k) = (ell + 0.5) / k
-        chi = (ells[:, None] + 0.5) / k[::-1]  # (n_ell, n_k)
-        z = cosmology.redshift_at_comoving_radial_distance(chi)
-
-        # pre-compute limber integrands for all observables and store in sources array
-        for ik, kernel in enumerate(kernels):
-            # Cache misses will happen at most once per unique transfer function type
-            if kernel.transfer_function_type not in transfer_cache:
-                transfer_cache[kernel.transfer_function_type] = (
-                    cosmology.transfer_function(
-                        k[::-1], z, kernel.transfer_function_type
-                    )
-                )
-            sources[ik] = np.nan_to_num(
-                kernel.ell_prefactor(ells)[:, None]
-                * kernel.window_function(cosmology, chi)
-                * transfer_cache[kernel.transfer_function_type]
-            )
-
-        # Reshape sources to (n_ells, n_kernels, n_k)
-        sources = np.swapaxes(sources, 0, 1)  # (n_ells, n_kernels, n_k)
-    else:
-        raise NotImplementedError(
-            "FFTLog method for per-kernel sources not implemented yet."
-        )
-
-    return sources[..., ::-1]  # Reverse k axis back to ascending order
-
-
 def kernel_amplitudes(kernels: Sequence[Kernel]) -> npt.NDArray:
     """
     Extract the amplitude factors for each kernel.
@@ -538,16 +473,24 @@ class AngularClIntegrator:
         ells: npt.ArrayLike,
         k: npt.ArrayLike,
         cosmology: BaseCosmology,
-        method: Literal["fftlog", "limber"] = "limber",
+        integrator: Literal["fftlog", "limber"] | SourceTermIntegrator = "limber",
     ):
-        if method != "limber":
-            raise NotImplementedError(
-                "AngularClIntegrator currently supports Limber-only pair integration."
+        if isinstance(integrator, str):
+            if integrator == "limber":
+                self._integrator: SourceTermIntegrator = LimberSourceTermIntegrator()
+            else:
+                self._integrator = FFTLogSourceTermIntegrator()
+            self.method: str = integrator
+        else:
+            self._integrator = integrator
+            self.method = (
+                "limber"
+                if isinstance(integrator, LimberSourceTermIntegrator)
+                else "fftlog"
             )
 
         self.observables = observables
         self.cosmology = cosmology
-        self.method = method
         self.ells = np.asarray(ells)
         self.k = np.asarray(k)
 
@@ -585,13 +528,7 @@ class AngularClIntegrator:
 
     @cached_property
     def kernel_source_terms(self) -> npt.NDArray:
-        return kernel_source_terms(
-            self.kernels,
-            self.cosmology,
-            self.ells,
-            self.k,
-            method=cast(Literal["fftlog", "limber"], self.method),
-        )
+        return self._integrator(self.kernels, self.cosmology, self.ells, self.k)
 
     @cached_property
     def kernel_amplitudes(self) -> npt.NDArray:
@@ -653,7 +590,7 @@ def angular_cl_matrix(
     cosmology: BaseCosmology,
     ells: npt.ArrayLike,
     k: npt.ArrayLike,
-    method: Literal["fftlog", "limber"] = "fftlog",
+    integrator: Literal["fftlog", "limber"] | SourceTermIntegrator = "fftlog",
 ) -> npt.NDArray:
     r"""
     Compute the full matrix of angular power spectra C_ell^{ij} for a list of observables.
@@ -698,11 +635,11 @@ def angular_cl_matrix(
     >>> k_grid = np.logspace(-4, 1, 500)
     >>> cl_matrix_fftlog = angular_cl_matrix(observables, ells, k_grid, method="fftlog")
     """
-    integrator = AngularClIntegrator(
+    cl_integrator = AngularClIntegrator(
         observables=observables,
         cosmology=cosmology,
         ells=ells,
         k=k,
-        method=method,
+        integrator=integrator,
     )
-    return integrator.angular_cl_matrix(include_noise=True)
+    return cl_integrator.angular_cl_matrix(include_noise=True)

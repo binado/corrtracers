@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
+from corrtracers.scripts.angular_power_spectra import BiasParams
 from numpy.testing import assert_allclose
 
 from corrtracers.correlations import angular_cl_matrix
@@ -10,10 +11,10 @@ from corrtracers.kernel import (
     DensityKernel,
     DensityPNGKernel,
     Kernel,
+    WeakLensingKernel,
 )
-from corrtracers.observables import CMBLensing, GalaxyClustering
+from corrtracers.observables import CMBLensing, GalaxyClustering, WeakLensing
 from corrtracers.params import Parameter
-from corrtracers.scripts.angular_power_spectra import BiasParams
 
 if TYPE_CHECKING:
     from corrtracers.cosmology import CAMBCosmology
@@ -44,13 +45,13 @@ def test_cmb_lensing_spectra_agreement(
 
     # 1. Compute with FFTLog
     cl_matrix_fftlog = angular_cl_matrix(
-        [cmb_lensing_obs], cosmology, ells, k, method="fftlog"
+        [cmb_lensing_obs], cosmology, ells, k, integrator="fftlog"
     )
     cl_fftlog = cl_matrix_fftlog[:, 0, 0]
 
     # 2. Compute with Limber
     cl_matrix_limber = angular_cl_matrix(
-        [cmb_lensing_obs], cosmology, ells, k, method="limber"
+        [cmb_lensing_obs], cosmology, ells, k, integrator="limber"
     )
     cl_limber = cl_matrix_limber[:, 0, 0]
 
@@ -101,7 +102,7 @@ def test_png_galaxy_clustering(
     obs_g = GalaxyClustering(survey, kernels=kernels)
 
     # Compute power spectrum
-    cl_matrix = angular_cl_matrix([obs_g], cosmology, ells, k, method="fftlog")
+    cl_matrix = angular_cl_matrix([obs_g], cosmology, ells, k, integrator="fftlog")
     cl_png = cl_matrix[:, 0, 0]
 
     # Assert that the power spectrum is not all zeros
@@ -114,10 +115,35 @@ def test_png_galaxy_clustering(
     density_kernel_no_png = DensityKernel.from_survey(survey, bias=b1_no_png, z=z_arr)
     obs_g_no_png = GalaxyClustering(survey, kernels=[density_kernel_no_png])
     cl_matrix_no_png = angular_cl_matrix(
-        [obs_g_no_png], cosmology, ells, k, method="fftlog"
+        [obs_g_no_png], cosmology, ells, k, integrator="fftlog"
     )
     cl_no_png = cl_matrix_no_png[:, 0, 0]
 
     assert not np.allclose(
         cl_png, cl_no_png, atol=1e-10
     )  # Should be significantly different
+
+
+def test_weak_lensing_limber_matches_direct_chi_integration(
+    cosmology: "CAMBCosmology",
+    survey: "NumberCountsSurvey",
+) -> None:
+    ells = np.arange(10, 400)
+    k = np.geomspace(2e-3, 10.0, 256)
+
+    kernel = WeakLensingKernel.from_survey(survey)
+    weak_lensing_obs = WeakLensing(survey, kernels=[kernel], shape_noise=0.0)
+
+    cl_limber = angular_cl_matrix(
+        [weak_lensing_obs], cosmology, ells, k, integrator="limber"
+    )[:, 0, 0]
+
+    z_arr = survey.z
+    chi_arr = cosmology.comoving_radial_distance(z_arr)
+    w = weak_lensing_obs.limber_integrand(cosmology, z_arr, ells)
+    k_limber = (ells[:, None] + 0.5) / chi_arr
+    pk = cosmology.primordial_power_spectrum(k_limber) / (k_limber**3 / (2 * np.pi**2))
+    cl_ref = np.trapezoid(w * w * pk / chi_arr**2, x=chi_arr, axis=-1)
+    cl_ref *= weak_lensing_obs.ell_prefactor(ells) ** 2
+
+    assert_allclose(cl_limber, cl_ref, rtol=5e-4, atol=0.0)
