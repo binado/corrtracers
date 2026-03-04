@@ -66,7 +66,7 @@ class LimberSourceTermIntegrator:
 
 
 class FFTLogSourceTermIntegrator:
-    def __init__(self, bias: float, lowring: bool = True):
+    def __init__(self, bias: float = 0.1, lowring: bool = True):
         self.bias = bias
         self.lowring = lowring
         self.fftlog: FFTLog | None = None
