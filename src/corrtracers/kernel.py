@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Self
 
 import numpy as np
+from numpy._typing import NDArray
 import numpy.typing as npt
 
 from corrtracers.core import lensing_projection_kernel_trapz
@@ -138,6 +139,7 @@ class Kernel(ABC):
 
     # Subclasses must set these class attributes
     derivative_order: int = 0
+    fftlog_shift: int = 0
     transfer_function_type: TransferFunction
 
     def __init__(self):
@@ -158,6 +160,8 @@ class Kernel(ABC):
 
         Parameters
         ----------
+        cosmology: BaseCosmology
+            The cosmology instance
         chi : npt.NDArray, optional
             Comoving distance array in Mpc. If None, uses self.chi from survey.
 
@@ -369,6 +373,35 @@ class Kernel(ABC):
                 "Call compute_kernel() first."
             )
         return self._kernel
+
+    def fftlog_window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray,
+    ) -> npt.NDArray:
+        """
+        Compute radial window function W(chi) optimized for FFTLog.
+
+        This is used in subclasses where the window function diverges
+        for small chi (e.g. in CMB lensing and weak lensing kernels).
+
+        The divergent scaling is dealt with by a judicious shift in
+        the FFTLog transform kernel.
+
+
+        Parameters
+        ----------
+        cosmology: BaseCosmology
+            The cosmology instance
+        chi : npt.NDArray, optional
+            Comoving distance array in Mpc. If None, uses self.chi from survey.
+
+        Returns
+        -------
+        npt.NDArray
+            Window function values W(chi)
+        """
+        return self.window_function(cosmology, chi)
 
 
 class NumberCountsKernel(Kernel):
@@ -866,6 +899,7 @@ class CMBLensingKernel(Kernel):
     """
 
     derivative_order = 0  # Standard Bessel functions
+    fftlog_shift = -1
     transfer_function_type = TransferFunction.WEYL_POTENTIAL
 
     def __init__(
@@ -894,6 +928,12 @@ class CMBLensingKernel(Kernel):
                 f"up to z={self.z_star}. Configure cosmology accordingly."
             ) from exc
 
+    def lensing_projection_kernel(self, cosmology: BaseCosmology, chi: npt.NDArray):
+        self._validate_cosmology_support(cosmology)
+        chi_star = cosmology.comoving_radial_distance(self.z_star)
+        heaviside = (chi <= chi_star).astype(chi.dtype)
+        return (chi_star - chi) / chi_star * heaviside
+
     def window_function(
         self,
         cosmology: BaseCosmology,
@@ -916,10 +956,13 @@ class CMBLensingKernel(Kernel):
         npt.NDArray
             Window function values W(chi)
         """
-        self._validate_cosmology_support(cosmology)
-        chi_star = cosmology.comoving_radial_distance(self.z_star)
-        heaviside = (chi <= chi_star).astype(chi.dtype)
-        return (chi_star - chi) / (chi_star * chi) * heaviside
+        lensing_efficiency = self.lensing_projection_kernel(cosmology, chi)
+        return lensing_efficiency / chi
+
+    def fftlog_window_function(
+        self, cosmology: BaseCosmology, chi: npt.NDArray
+    ) -> npt.NDArray:
+        return self.lensing_projection_kernel(cosmology, chi)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         return -ells * (ells + 1)
@@ -967,6 +1010,7 @@ class WeakLensingKernel(NumberCountsKernel):
     """
 
     derivative_order = 0  # Standard Bessel functions
+    fftlog_shift = -1
     transfer_function_type = TransferFunction.WEYL_POTENTIAL
 
     def __init__(
@@ -1079,6 +1123,11 @@ class WeakLensingKernel(NumberCountsKernel):
         """
         projection_kernel = self.lensing_projection_kernel(cosmology, chi)
         return projection_kernel / chi  # type: ignore
+
+    def fftlog_window_function(
+        self, cosmology: BaseCosmology, chi: npt.NDArray
+    ) -> npt.NDArray:
+        return self.lensing_projection_kernel(cosmology, chi)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """

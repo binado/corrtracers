@@ -133,6 +133,8 @@ class FFTLogSourceTermIntegrator:
             fftlog_kernel = fftloggin.kernels.SphericalBesselJKernel(ells_reshaped)
             if kernel.derivative_order > 0:
                 fftlog_kernel = fftlog_kernel.derive(kernel.derivative_order)
+            if kernel.fftlog_shift != 0:
+                fftlog_kernel = fftlog_kernel.shift(kernel.fftlog_shift)
             fftlog_kernels.append(fftlog_kernel)
 
         return fftloggin.kernels.CombinedKernel(fftlog_kernels)
@@ -212,9 +214,8 @@ class FFTLogSourceTermIntegrator:
 
             # Source term: (n_ells, n_chi) via broadcasting
             sources[ik] = np.nan_to_num(
-                kernel.ell_prefactor(ells)[:, None]
-                * kernel.window_function(cosmology, chi_ik)
-                * tz[:, None]
+                # kernel.ell_prefactor(ells)[:, None]
+                kernel.fftlog_window_function(cosmology, chi_1d) * tz
             )
 
         # Apply the FFTLog transform: result shape (nkernels, nells, n_chi)
@@ -238,8 +239,10 @@ class FFTLogSourceTermIntegrator:
 
         # Multiply by the k-dependent transfer function on the caller's k grid
         for ik, kernel in enumerate(kernels):
+            kexpo = -1 - kernel.fftlog_shift  # Compensate for FFTLog shift convention
+            kpow = np.pow(k_fftlog[ik, ...], kexpo) if kexpo != 0 else 1.0
             tk = transfer_cache_k[kernel.transfer_function_type]
-            result[ik] *= tk
+            result_interp[ik] *= tk * kernel.ell_prefactor(ells)[:, None] * kpow
 
         # Transpose from (nkernels, nells, n_k) to (nells, nkernels, n_k)
         return result_interp.transpose(1, 0, 2)
