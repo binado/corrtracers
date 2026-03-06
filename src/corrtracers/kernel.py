@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Self
 
 import numpy as np
-from numpy._typing import NDArray
 import numpy.typing as npt
 
 from corrtracers.core import lensing_projection_kernel_trapz
@@ -905,6 +904,7 @@ class CMBLensingKernel(Kernel):
     def __init__(
         self,
         z_star: float = 1100.0,
+        fftlog_high_chi_taper_width: float = 0.0,
     ):
         """
         Initialize CMB lensing kernel.
@@ -913,9 +913,18 @@ class CMBLensingKernel(Kernel):
         ----------
         z_star : float, optional
             Redshift of the last-scattering surface.
+        fftlog_high_chi_taper_width : float, optional
+            Fractional width of a cosine taper applied near the high-chi end
+            of the FFTLog-only radial support, i.e. close to chi_star. Must
+            lie in the interval [0, 0.5). A value of 0 disables tapering.
         """
         super().__init__()
         self.z_star = float(z_star)
+        self.fftlog_high_chi_taper_width = float(fftlog_high_chi_taper_width)
+        if not 0.0 <= self.fftlog_high_chi_taper_width < 0.5:
+            raise ValueError(
+                "fftlog_high_chi_taper_width must satisfy 0 <= width < 0.5"
+            )
 
     def _validate_cosmology_support(self, cosmology: BaseCosmology) -> None:
         z_required = np.array([self.z_star], dtype=np.float64)
@@ -962,7 +971,30 @@ class CMBLensingKernel(Kernel):
     def fftlog_window_function(
         self, cosmology: BaseCosmology, chi: npt.NDArray
     ) -> npt.NDArray:
-        return self.lensing_projection_kernel(cosmology, chi)
+        lensing_efficiency = self.lensing_projection_kernel(cosmology, chi)
+        width = self.fftlog_high_chi_taper_width
+        if width == 0.0:
+            return lensing_efficiency
+
+        chi = np.asarray(chi, dtype=float)
+        chi_star = cosmology.comoving_radial_distance(self.z_star)
+        chi_min = float(np.min(chi))
+        interval = chi_star - chi_min
+        if interval <= 0.0:
+            return lensing_efficiency
+
+        taper_span = width * interval
+        if taper_span <= 0.0:
+            return lensing_efficiency
+
+        taper = np.ones_like(chi)
+
+        high_mask = chi > (chi_star - taper_span)
+        if np.any(high_mask):
+            x_high = (chi_star - chi[high_mask]) / taper_span
+            taper[high_mask] *= 0.5 * (1.0 - np.cos(np.pi * x_high))
+
+        return lensing_efficiency * taper
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         return -ells * (ells + 1)
