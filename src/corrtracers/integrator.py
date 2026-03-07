@@ -192,25 +192,26 @@ class FFTLogSourceTermIntegrator:
 
         # chi_1d is 1D (n_chi,), shared across all kernels and ells
         chi_1d = self.chi_1d
-        transfer_cache_k: dict[TransferFunction, npt.NDArray] = {}
-
+        k_fftlog = self.grid.k[..., self.k_mask]
         nkernels = len(kernels)
         nells = ells.shape[0]
         n_chi = chi_1d.shape[0]
         sources = np.empty((nkernels, nells, n_chi), dtype=np.float64)
+        transfer_k_fftlog = np.empty_like(k_fftlog)
         z_1d = cosmology.redshift_at_comoving_radial_distance(chi_1d)
 
         for ik, kernel in enumerate(kernels):
             # Evaluate T(k, z) on 2D grid (n_k, n_chi) then decompose
             tkz = np.nan_to_num(
                 cosmology.transfer_function(
-                    k[:, None], z_1d[None, :], kernel.transfer_function_type
+                    k_fftlog[ik].reshape(-1, 1),
+                    z_1d[None, :],
+                    kernel.transfer_function_type,
                 )
             )
             # g=(n_k,) is k-dependent; h=(n_chi,) is chi-dependent
             tk, tz = decompose_separable_projection(tkz)
-            # tk on ascending k (matches caller's k after interpolation)
-            transfer_cache_k[kernel.transfer_function_type] = tk
+            transfer_k_fftlog[ik] = tk.reshape(k_fftlog[ik].shape)
 
             # Source term: (n_ells, n_chi) via broadcasting
             sources[ik] = np.nan_to_num(
@@ -224,8 +225,13 @@ class FFTLogSourceTermIntegrator:
         # Divide by the FFTLog k-grid per our convention
         # result /= self.grid.k
 
-        k_fftlog = self.grid.k[..., self.k_mask]
         result_masked = result[..., self.k_mask]
+
+        for ik, kernel in enumerate(kernels):
+            kexpo = -1 - kernel.fftlog_shift  # Compensate for FFTLog shift convention
+            result_masked[ik] *= transfer_k_fftlog[ik]
+            if kexpo != 0:
+                result_masked[ik] *= np.pow(k_fftlog[ik], kexpo)
 
         # Interpolate from FFTLog k-grid to the caller's k grid using batch_interp
         n_k = k.shape[0]
@@ -237,12 +243,9 @@ class FFTLogSourceTermIntegrator:
         result_interp = batch_interp(x_grid, y_grid, x_new)  # (n_batch, n_k)
         result_interp = result_interp.reshape(nkernels, nells, n_k)
 
-        # Multiply by the k-dependent transfer function on the caller's k grid
+        # Apply the ell-dependent prefactor after interpolation
         for ik, kernel in enumerate(kernels):
-            kexpo = -1 - kernel.fftlog_shift  # Compensate for FFTLog shift convention
-            kpow = np.pow(k_fftlog[ik, ...], kexpo) if kexpo != 0 else 1.0
-            tk = transfer_cache_k[kernel.transfer_function_type]
-            result_interp[ik] *= tk * kernel.ell_prefactor(ells)[:, None] * kpow
+            result_interp[ik] *= kernel.ell_prefactor(ells)[:, None]
 
         # Transpose from (nkernels, nells, n_k) to (nells, nkernels, n_k)
         return result_interp.transpose(1, 0, 2)
