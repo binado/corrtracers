@@ -47,7 +47,9 @@ def get_camb_parameters(
         redshifts=z_sparse_arr, kmax=kmax, nonlinear=nonlinear, silent=True
     )
     pars.set_cosmology(neutrino_hierarchy=neutrino_hierarchy, **kwargs)
-    pars.NonLinear = camb.model.NonLinear_both
+    pars.NonLinear = (
+        camb.model.NonLinear_both if nonlinear else camb.model.NonLinear_none
+    )
     if windows is not None:
         pars.SourceWindows = list(windows)
 
