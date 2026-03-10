@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import TYPE_CHECKING, Protocol, Sequence
 
 import fftloggin.grids
@@ -9,7 +10,7 @@ import numpy.typing as npt
 from fftloggin import FFTLog
 
 from corrtracers.cosmology import BaseCosmology, TransferFunction
-from corrtracers.utils import batch_interp, decompose_separable_projection
+from corrtracers.utils import batch_interp, decompose_separable_batched_low_rank
 
 if TYPE_CHECKING:
     from corrtracers.kernel import Kernel
@@ -73,16 +74,14 @@ class FFTLogSourceTermIntegrator:
         bias: float = 0.0,
         lowring: bool = True,
         padding_factor: int = 2,
+        transfer_n_modes: int = 3,
     ):
         self.chi_max = chi_max
         self._chi_min = chi_min
         self.bias = bias
         self.lowring = lowring
         self.padding_factor = padding_factor
-        self.fftlog: FFTLog | None = None
-        self.grid: fftloggin.grids.Grid | None = None
-        self.chi_1d: npt.NDArray | None = None
-        self.k_mask: npt.NDArray[np.bool_] | None = None
+        self.transfer_n_modes = max(1, int(transfer_n_modes))
 
     def _infer_chi_bounds(
         self, kernels: Sequence[Kernel], cosmology: BaseCosmology
@@ -127,7 +126,7 @@ class FFTLogSourceTermIntegrator:
     def _prepare_kernel(
         self, kernels: Sequence[Kernel], ells: npt.NDArray
     ) -> fftloggin.kernels.CombinedKernel:
-        ells_reshaped = ells.reshape(-1, 1)
+        ells_reshaped = ells.reshape(1, -1, 1)
         fftlog_kernels: list[fftloggin.kernels.SphericalBesselJKernel] = []
         for kernel in kernels:
             fftlog_kernel = fftloggin.kernels.SphericalBesselJKernel(ells_reshaped)
@@ -145,9 +144,9 @@ class FFTLogSourceTermIntegrator:
         cosmology: BaseCosmology,
         ells: npt.NDArray,
         k: npt.NDArray,
-    ) -> None:
+    ) -> tuple[FFTLog, fftloggin.grids.Grid, npt.NDArray, npt.NDArray[np.bool_]]:
         fftlog_kernel = self._prepare_kernel(kernels, ells)
-        ells_batched = ells.reshape(-1, 1)
+        ells_batched = ells.reshape(1, -1, 1)
         # centralize kr around the peak of the Bessel function, kr = ell + 1/2
         kr = ells_batched + 0.5
         nk = k.shape[0]
@@ -160,7 +159,7 @@ class FFTLogSourceTermIntegrator:
         _ic = (n_chi - 1) / 2
         chi_1d = chi_center * np.exp((_i - _ic) * dlog)
         dlog_chi = np.log(chi_1d[-1] / chi_1d[0]) / (n_chi - 1)
-        self.fftlog = FFTLog(
+        fftlog = FFTLog(
             kernel=fftlog_kernel,
             n=n_chi,
             dlog=dlog_chi,
@@ -168,11 +167,57 @@ class FFTLogSourceTermIntegrator:
             lowring=self.lowring,
             kr=kr,
         )
-        self.chi_1d = chi_1d
-        self.grid = self.fftlog.create_grid(r=chi_1d)
+        grid = fftlog.create_grid(r=chi_1d)
         # Mask on the chi array maps to the reversed k output
         mask = (chi_1d >= chi_min) & (chi_1d <= chi_max)
-        self.k_mask = mask[::-1]
+        return fftlog, grid, chi_1d, mask[::-1]
+
+    def _transfer_mode_count(self) -> int:
+        return self.transfer_n_modes
+
+    def _decompose_transfer_function(
+        self,
+        cosmology: BaseCosmology,
+        transfer_type: TransferFunction,
+        k_ref: npt.NDArray,
+        z_ref: npt.NDArray,
+    ) -> tuple[npt.NDArray, npt.NDArray]:
+        transfer_kz = np.nan_to_num(
+            cosmology.transfer_function(
+                k_ref[:, None],
+                z_ref[None, :],
+                transfer_type,
+            )
+        )
+        return decompose_separable_batched_low_rank(
+            transfer_kz,
+            self._transfer_mode_count(),
+        )
+
+    def _interpolate_transfer_modes(
+        self,
+        tk_modes: npt.NDArray,
+        k_ref: npt.NDArray,
+        target_k: npt.NDArray,
+    ) -> npt.NDArray:
+        n_modes = tk_modes.shape[0]
+        n_kernels = target_k.shape[0]
+        n_ells = target_k.shape[2]
+        n_target_k = target_k.shape[-1]
+        n_k_ref = k_ref.shape[0]
+        n_batch = n_kernels * n_modes * n_ells
+        logk_ref = np.log(k_ref)
+        x_grid = np.broadcast_to(logk_ref, (n_batch, n_k_ref))
+        y_grid = np.broadcast_to(
+            tk_modes[np.newaxis, :, np.newaxis, :],
+            (n_kernels, n_modes, n_ells, n_k_ref),
+        ).reshape(n_batch, n_k_ref)
+        x_new = np.log(
+            np.broadcast_to(target_k, (n_kernels, n_modes, n_ells, n_target_k))
+        )
+        x_new = x_new.reshape(n_batch, n_target_k)
+        interpolated = batch_interp(x_grid, y_grid, x_new)
+        return interpolated.reshape(n_kernels, n_modes, n_ells, n_target_k)
 
     def __call__(
         self,
@@ -181,113 +226,91 @@ class FFTLogSourceTermIntegrator:
         ells: npt.NDArray,
         k: npt.NDArray,
     ) -> npt.NDArray:
-        if self.fftlog is None or self.grid is None:
-            self._prepare_fftlog(kernels, cosmology, ells, k)
-
-        # Assertions for happy type checking
-        assert self.fftlog is not None
-        assert self.grid is not None
-        assert self.chi_1d is not None
-        assert self.k_mask is not None
-
-        # chi_1d is 1D (n_chi,), shared across all kernels and ells
-        chi_1d = self.chi_1d
-        k_fftlog = self.grid.k[..., self.k_mask]
         nkernels = len(kernels)
         nells = ells.shape[0]
-        n_chi = chi_1d.shape[0]
-        z_1d = cosmology.redshift_at_comoving_radial_distance(chi_1d)
-        get_transfer_k = getattr(cosmology, "get_transfer_k", None)
-        get_transfer_z = getattr(cosmology, "get_transfer_z", None)
-        get_transfer_k_modes = getattr(cosmology, "get_transfer_k_modes", None)
-        get_transfer_z_modes = getattr(cosmology, "get_transfer_z_modes", None)
-
-        component_kernel_indices: list[int] = []
-        component_sources: list[npt.NDArray] = []
-        component_k_grids: list[npt.NDArray] = []
-        component_transfer_k: list[npt.NDArray] = []
-        component_kexponents: list[int] = []
-
-        for ik, kernel in enumerate(kernels):
-            if callable(get_transfer_k_modes) and callable(get_transfer_z_modes):
-                tk_modes = np.nan_to_num(
-                    get_transfer_k_modes(k_fftlog[ik], kernel.transfer_function_type)
-                )
-                tz_modes = np.nan_to_num(
-                    get_transfer_z_modes(z_1d, kernel.transfer_function_type)
-                )
-            else:
-                if callable(get_transfer_k) and callable(get_transfer_z):
-                    tk = np.nan_to_num(
-                        get_transfer_k(k_fftlog[ik], kernel.transfer_function_type)
-                    )
-                    tz = np.nan_to_num(
-                        get_transfer_z(z_1d, kernel.transfer_function_type)
-                    )
-                else:
-                    tkz = np.nan_to_num(
-                        cosmology.transfer_function(
-                            k_fftlog[ik].reshape(-1, 1),
-                            z_1d[None, :],
-                            kernel.transfer_function_type,
-                        )
-                    )
-                    tk, tz = decompose_separable_projection(tkz)
-                tk_modes = tk[np.newaxis, ...]
-                tz_modes = tz[np.newaxis, ...]
-
-            window = kernel.fftlog_window_function(cosmology, chi_1d)
-            kexpo = -1 - kernel.fftlog_shift
-            for imode in range(tk_modes.shape[0]):
-                component_kernel_indices.append(ik)
-                component_k_grids.append(k_fftlog[ik])
-                component_transfer_k.append(
-                    np.reshape(tk_modes[imode], k_fftlog[ik].shape)
-                )
-                component_sources.append(
-                    np.broadcast_to(
-                        np.nan_to_num(window * tz_modes[imode]),
-                        (nells, n_chi),
-                    )
-                )
-                component_kexponents.append(kexpo)
-
-        ncomponents = len(component_kernel_indices)
-        sources = np.stack(component_sources, axis=0)
-        transfer_k_fftlog = np.stack(component_transfer_k, axis=0)
-        k_fftlog_components = np.stack(component_k_grids, axis=0)
-
-        # Apply the FFTLog transform: result shape (ncomponents, nells, n_chi)
-        result = self.fftlog.forward(sources)
-
-        # Divide by the FFTLog k-grid per our convention
-        # result /= self.grid.k
-
-        result_masked = result[..., self.k_mask]
-
-        for ic in range(ncomponents):
-            kexpo = component_kexponents[ic]
-            result_masked[ic] *= transfer_k_fftlog[ic]
-            if kexpo != 0:
-                result_masked[ic] *= np.pow(k_fftlog_components[ic], kexpo)
-
-        # Interpolate from FFTLog k-grid to the caller's k grid using batch_interp
         n_k = k.shape[0]
-        n_batch = ncomponents * nells
-        n_k_masked = k_fftlog.shape[-1]
-        x_grid = k_fftlog_components.reshape(n_batch, n_k_masked)
-        y_grid = result_masked.reshape(n_batch, n_k_masked)
-        x_new = np.broadcast_to(k, (n_batch, n_k))
-        result_interp = batch_interp(x_grid, y_grid, x_new)  # (n_batch, n_k)
-        result_interp = result_interp.reshape(ncomponents, nells, n_k)
-
         combined_result = np.zeros((nkernels, nells, n_k), dtype=np.float64)
-        for ic, ik in enumerate(component_kernel_indices):
-            combined_result[ik] += result_interp[ic]
+        grouped_kernel_indices: dict[TransferFunction, list[int]] = defaultdict(list)
 
-        # Apply the ell-dependent prefactor after interpolation
         for ik, kernel in enumerate(kernels):
-            combined_result[ik] *= kernel.ell_prefactor(ells)[:, None]
+            grouped_kernel_indices[kernel.transfer_function_type].append(ik)
+
+        for transfer_type, kernel_indices in grouped_kernel_indices.items():
+            group_kernels = [kernels[ik] for ik in kernel_indices]
+            fftlog, grid, chi_1d, k_mask = self._prepare_fftlog(
+                group_kernels,
+                cosmology,
+                ells,
+                k,
+            )
+            z_1d = cosmology.redshift_at_comoving_radial_distance(chi_1d)
+            n_modes = self._transfer_mode_count()
+            group_k_fftlog = np.asarray(grid.k[..., k_mask], dtype=np.float64)
+            n_group = len(group_kernels)
+            n_chi = chi_1d.shape[0]
+            n_k_masked = group_k_fftlog.shape[-1]
+            k_ref = np.geomspace(
+                float(np.min(group_k_fftlog)),
+                float(np.max(group_k_fftlog)),
+                max(k.shape[0], 256),
+            )
+            tk_modes, tz_modes = self._decompose_transfer_function(
+                cosmology,
+                transfer_type,
+                k_ref,
+                z_1d,
+            )
+            transfer_k_fftlog = self._interpolate_transfer_modes(
+                tk_modes,
+                k_ref,
+                group_k_fftlog,
+            )
+            windows = np.stack(
+                [
+                    np.nan_to_num(kernel.fftlog_window_function(cosmology, chi_1d))
+                    for kernel in group_kernels
+                ],
+                axis=0,
+            )
+            sources = np.broadcast_to(
+                windows[:, np.newaxis, np.newaxis, :]
+                * tz_modes[np.newaxis, :, np.newaxis, :],
+                (n_group, n_modes, nells, n_chi),
+            )
+
+            result = np.asarray(fftlog.forward(sources), dtype=np.float64)
+            result_masked = result[..., k_mask]
+            result_masked *= transfer_k_fftlog
+            k_exponents = np.asarray(
+                [-1 - kernel.fftlog_shift for kernel in group_kernels],
+                dtype=np.int64,
+            )
+            nonzero_k_exponent_mask = k_exponents != 0
+            if np.any(nonzero_k_exponent_mask):
+                result_masked[nonzero_k_exponent_mask] *= np.power(
+                    group_k_fftlog[nonzero_k_exponent_mask],
+                    k_exponents[
+                        nonzero_k_exponent_mask, np.newaxis, np.newaxis, np.newaxis
+                    ],
+                )
+
+            n_batch = n_group * n_modes * nells
+            x_grid = np.broadcast_to(
+                group_k_fftlog, (n_group, n_modes, nells, n_k_masked)
+            )
+            x_grid = x_grid.reshape(n_batch, n_k_masked)
+            y_grid = result_masked.reshape(n_batch, n_k_masked)
+            x_new = np.broadcast_to(k, (n_batch, n_k))
+            result_interp = batch_interp(x_grid, y_grid, x_new)
+            result_interp = result_interp.reshape(n_group, n_modes, nells, n_k)
+
+            group_result = result_interp.sum(axis=1)
+            ell_prefactors = np.stack(
+                [kernel.ell_prefactor(ells) for kernel in group_kernels],
+                axis=0,
+            )
+            group_result *= ell_prefactors[:, :, None]
+            combined_result[np.asarray(kernel_indices)] = group_result
 
         # Transpose from (nkernels, nells, n_k) to (nells, nkernels, n_k)
         return combined_result.transpose(1, 0, 2)

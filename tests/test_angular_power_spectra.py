@@ -2,18 +2,23 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
-from corrtracers.scripts.angular_power_spectra import BiasParams
+import pytest
 from numpy.testing import assert_allclose
 
-from corrtracers.correlations import angular_cl_matrix
+from corrtracers.correlations import AngularClIntegrator, angular_cl_matrix
+from corrtracers.integrator import FFTLogSourceTermIntegrator
 from corrtracers.kernel import (
     CMBLensingKernel,
     DensityKernel,
     DensityPNGKernel,
-    Kernel,
     WeakLensingKernel,
 )
-from corrtracers.observables import CMBLensing, GalaxyClustering, WeakLensing
+from corrtracers.observables import (
+    CMBLensing,
+    GalaxyClustering,
+    PeculiarVelocity,
+    WeakLensing,
+)
 from corrtracers.params import Parameter
 
 if TYPE_CHECKING:
@@ -27,6 +32,16 @@ def _bias(value: float = 5.0) -> Parameter:
 
 def _fnl(value: float = 100.0) -> Parameter:
     return Parameter(name="f_NL", value=value, parameter_type="fnl", latex_label="f_NL")
+
+
+@pytest.fixture
+def bias() -> Parameter:
+    return Parameter(name="b1", value=5.0, parameter_type="bias", latex_label="b1")
+
+
+@pytest.fixture
+def fnl() -> Parameter:
+    return Parameter(name="f_NL", value=100.0, parameter_type="fnl", latex_label="f_NL")
 
 
 def test_cmb_lensing_spectra_agreement(
@@ -68,42 +83,28 @@ def test_png_galaxy_clustering(
     survey: "NumberCountsSurvey",
     ells: npt.NDArray,
     k: npt.NDArray,
+    bias: Parameter,
+    fnl: Parameter,
 ) -> None:
     """
     Test that galaxy clustering with f_NL != 0 produces a non-zero power spectrum
     and that the PNG kernel is correctly added.
     """
-    # Setup BiasParams with non-zero f_NL
-    galaxy_bias_params = BiasParams(type="constant", const=5.0, f_NL=100.0, p=1.0)
-
     # Redshift array for kernels
     z_arr = np.linspace(0.01, 2.0, 100)
 
-    b1 = _bias(galaxy_bias_params.const)
-    f_NL_param = _fnl(galaxy_bias_params.f_NL)
-
     # Always include DensityKernel
-    density_kernel = DensityKernel.from_survey(survey, bias=b1, z=z_arr)
+    density_kernel = DensityKernel.from_survey(survey, bias=bias, z=z_arr)
 
-    kernels: list[Kernel] = [density_kernel]
-
-    # Add DensityPNGKernel if f_NL is non-zero
-    if galaxy_bias_params.f_NL != 0.0:
-        png_kernel = DensityPNGKernel.from_survey(
-            survey,
-            bias=b1,
-            z=z_arr,
-            f_NL=f_NL_param,
-            p=galaxy_bias_params.p,
-        )
-        kernels.append(png_kernel)
+    # Add DensityPNGKernel via factory method
+    png_kernel = DensityPNGKernel.from_density_kernel(density_kernel, f_NL=fnl, p=1.0)
 
     # Create GalaxyClustering observable with both kernels
-    obs_g = GalaxyClustering(survey, kernels=kernels)
+    obs_g = GalaxyClustering(survey, kernels=[density_kernel, png_kernel])
 
-    # Compute power spectrum
-    cl_matrix = angular_cl_matrix([obs_g], cosmology, ells, k, integrator="fftlog")
-    cl_png = cl_matrix[:, 0, 0]
+    # Compute power spectrum using AngularClIntegrator
+    integrator = AngularClIntegrator([obs_g], ells, k, cosmology, integrator="fftlog")
+    cl_png = integrator.angular_cl_matrix()[:, 0, 0]
 
     # Assert that the power spectrum is not all zeros
     assert not np.allclose(cl_png, 0.0)
@@ -111,13 +112,12 @@ def test_png_galaxy_clustering(
     assert np.all(cl_png >= 0.0)
 
     # Test with f_NL = 0, should be different from PNG case
-    b1_no_png = _bias(5.0)
-    density_kernel_no_png = DensityKernel.from_survey(survey, bias=b1_no_png, z=z_arr)
+    density_kernel_no_png = DensityKernel.from_survey(survey, bias=bias, z=z_arr)
     obs_g_no_png = GalaxyClustering(survey, kernels=[density_kernel_no_png])
-    cl_matrix_no_png = angular_cl_matrix(
-        [obs_g_no_png], cosmology, ells, k, integrator="fftlog"
+    integrator_no_png = AngularClIntegrator(
+        [obs_g_no_png], ells, k, cosmology, integrator="fftlog"
     )
-    cl_no_png = cl_matrix_no_png[:, 0, 0]
+    cl_no_png = integrator_no_png.angular_cl_matrix()[:, 0, 0]
 
     assert not np.allclose(
         cl_png, cl_no_png, atol=1e-10
@@ -147,3 +147,82 @@ def test_weak_lensing_limber_matches_direct_chi_integration(
     cl_ref *= weak_lensing_obs.ell_prefactor(ells) ** 2
 
     assert_allclose(cl_limber, cl_ref, rtol=5e-4, atol=0.0)
+
+
+def test_mixed_cmb_lensing_fftlog_cross_spectra_execute_and_match_limber(
+    cosmology: "CAMBCosmology",
+    survey: "NumberCountsSurvey",
+    cmb_survey: "CMBLensingSurvey",
+) -> None:
+    ells = np.arange(2, 220)
+    k = np.geomspace(1e-3, 10.0, 256)
+    z = np.linspace(0.01, 2.0, 256)
+
+    obs_u = PeculiarVelocity(survey, alpha=0.2).add_peculiar_velocity_kernel(z=z)
+    obs_g = GalaxyClustering(
+        survey,
+        kernels=[DensityKernel.from_survey(survey, bias=_bias(1.5), z=z)],
+    )
+    obs_k = CMBLensing(
+        cmb_survey,
+        kernels=[CMBLensingKernel(z_star=float(z[-1]))],
+        zmin=float(z[0]),
+        npoints=len(z),
+    )
+
+    cl_matrix_fftlog = angular_cl_matrix(
+        [obs_u, obs_g, obs_k],
+        cosmology,
+        ells,
+        k,
+        integrator="fftlog",
+    )
+    cl_matrix_limber = angular_cl_matrix(
+        [obs_u, obs_g, obs_k],
+        cosmology,
+        ells,
+        k,
+        integrator="limber",
+    )
+
+    assert np.all(np.isfinite(cl_matrix_fftlog))
+    assert np.all(np.isfinite(cl_matrix_limber))
+    assert_allclose(
+        cl_matrix_fftlog[ells > 20, 1, 2],
+        cl_matrix_limber[ells > 20, 1, 2],
+        rtol=7e-2,
+        atol=0.0,
+    )
+    assert np.max(np.abs(cl_matrix_fftlog[:, 0, 2])) > 1e-13
+
+
+def test_density_fftlog_is_stable_across_transfer_mode_counts(
+    cosmology: "CAMBCosmology",
+    survey: "NumberCountsSurvey",
+) -> None:
+    ells = np.arange(2, 180)
+    k = np.geomspace(1e-3, 10.0, 256)
+    z = np.linspace(0.01, 2.0, 256)
+    obs_g = GalaxyClustering(
+        survey,
+        kernels=[DensityKernel.from_survey(survey, bias=_bias(1.5), z=z)],
+    )
+
+    cl_modes_1 = angular_cl_matrix(
+        [obs_g],
+        cosmology,
+        ells,
+        k,
+        integrator=FFTLogSourceTermIntegrator(transfer_n_modes=1),
+    )[:, 0, 0]
+    cl_modes_3 = angular_cl_matrix(
+        [obs_g],
+        cosmology,
+        ells,
+        k,
+        integrator=FFTLogSourceTermIntegrator(transfer_n_modes=3),
+    )[:, 0, 0]
+
+    assert np.all(np.isfinite(cl_modes_1))
+    assert np.all(np.isfinite(cl_modes_3))
+    assert_allclose(cl_modes_1, cl_modes_3, rtol=1e-2, atol=0.0)
