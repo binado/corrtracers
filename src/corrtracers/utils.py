@@ -185,6 +185,53 @@ def decompose_separable_batched(f: npt.NDArray) -> tuple[npt.NDArray, npt.NDArra
     return g, h
 
 
+def decompose_separable_batched_low_rank(
+    f: npt.NDArray,
+    n_modes: int,
+) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Decompose a batched array into a truncated low-rank SVD expansion.
+
+    This generalizes `decompose_separable_batched` by returning the first
+    `n_modes` separable components of the global SVD of the reshaped array.
+
+    Parameters
+    ----------
+    f : npt.NDArray
+        Input array of shape (*batch_shape, nx, ny). Must be at least 2D.
+    n_modes : int
+        Number of separable modes to retain. Must be positive.
+
+    Returns
+    -------
+    g_modes : npt.NDArray
+        Array of shape (n_modes, *batch_shape, nx). Each slice along the first
+        axis contains the x-dependent factor for one retained SVD mode, scaled
+        by its singular value.
+    h_modes : npt.NDArray
+        Array of shape (n_modes, ny). Each row contains the corresponding
+        y-dependent factor, with its sign fixed so that the row sum is positive.
+    """
+    if f.ndim < 2:
+        raise ValueError(f"Input array must be at least 2D, got shape {f.shape}")
+    if n_modes < 1:
+        raise ValueError(f"n_modes must be positive, got {n_modes}")
+
+    *batch_shape, nx, ny = f.shape
+    f_stacked = f.reshape(-1, ny)
+    u, s, vt = np.linalg.svd(f_stacked, full_matrices=False)
+
+    n_modes = min(n_modes, s.shape[0])
+    g_modes = (u[:, :n_modes] * s[:n_modes]).T.reshape(n_modes, *batch_shape, nx)
+    h_modes = vt[:n_modes, :].copy()
+
+    signs = np.where(np.sum(h_modes, axis=1) < 0.0, -1.0, 1.0)
+    g_modes *= signs.reshape((n_modes,) + (1,) * (g_modes.ndim - 1))
+    h_modes *= signs[:, None]
+
+    return g_modes, h_modes
+
+
 def create_array(
     xmin: float,
     xmax: float,

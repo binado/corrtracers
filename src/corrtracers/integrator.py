@@ -196,30 +196,68 @@ class FFTLogSourceTermIntegrator:
         nkernels = len(kernels)
         nells = ells.shape[0]
         n_chi = chi_1d.shape[0]
-        sources = np.empty((nkernels, nells, n_chi), dtype=np.float64)
-        transfer_k_fftlog = np.empty_like(k_fftlog)
         z_1d = cosmology.redshift_at_comoving_radial_distance(chi_1d)
+        get_transfer_k = getattr(cosmology, "get_transfer_k", None)
+        get_transfer_z = getattr(cosmology, "get_transfer_z", None)
+        get_transfer_k_modes = getattr(cosmology, "get_transfer_k_modes", None)
+        get_transfer_z_modes = getattr(cosmology, "get_transfer_z_modes", None)
+
+        component_kernel_indices: list[int] = []
+        component_sources: list[npt.NDArray] = []
+        component_k_grids: list[npt.NDArray] = []
+        component_transfer_k: list[npt.NDArray] = []
+        component_kexponents: list[int] = []
 
         for ik, kernel in enumerate(kernels):
-            # Evaluate T(k, z) on 2D grid (n_k, n_chi) then decompose
-            tkz = np.nan_to_num(
-                cosmology.transfer_function(
-                    k_fftlog[ik].reshape(-1, 1),
-                    z_1d[None, :],
-                    kernel.transfer_function_type,
+            if callable(get_transfer_k_modes) and callable(get_transfer_z_modes):
+                tk_modes = np.nan_to_num(
+                    get_transfer_k_modes(k_fftlog[ik], kernel.transfer_function_type)
                 )
-            )
-            # g=(n_k,) is k-dependent; h=(n_chi,) is chi-dependent
-            tk, tz = decompose_separable_projection(tkz)
-            transfer_k_fftlog[ik] = tk.reshape(k_fftlog[ik].shape)
+                tz_modes = np.nan_to_num(
+                    get_transfer_z_modes(z_1d, kernel.transfer_function_type)
+                )
+            else:
+                if callable(get_transfer_k) and callable(get_transfer_z):
+                    tk = np.nan_to_num(
+                        get_transfer_k(k_fftlog[ik], kernel.transfer_function_type)
+                    )
+                    tz = np.nan_to_num(
+                        get_transfer_z(z_1d, kernel.transfer_function_type)
+                    )
+                else:
+                    tkz = np.nan_to_num(
+                        cosmology.transfer_function(
+                            k_fftlog[ik].reshape(-1, 1),
+                            z_1d[None, :],
+                            kernel.transfer_function_type,
+                        )
+                    )
+                    tk, tz = decompose_separable_projection(tkz)
+                tk_modes = tk[np.newaxis, ...]
+                tz_modes = tz[np.newaxis, ...]
 
-            # Source term: (n_ells, n_chi) via broadcasting
-            sources[ik] = np.nan_to_num(
-                # kernel.ell_prefactor(ells)[:, None]
-                kernel.fftlog_window_function(cosmology, chi_1d) * tz
-            )
+            window = kernel.fftlog_window_function(cosmology, chi_1d)
+            kexpo = -1 - kernel.fftlog_shift
+            for imode in range(tk_modes.shape[0]):
+                component_kernel_indices.append(ik)
+                component_k_grids.append(k_fftlog[ik])
+                component_transfer_k.append(
+                    np.reshape(tk_modes[imode], k_fftlog[ik].shape)
+                )
+                component_sources.append(
+                    np.broadcast_to(
+                        np.nan_to_num(window * tz_modes[imode]),
+                        (nells, n_chi),
+                    )
+                )
+                component_kexponents.append(kexpo)
 
-        # Apply the FFTLog transform: result shape (nkernels, nells, n_chi)
+        ncomponents = len(component_kernel_indices)
+        sources = np.stack(component_sources, axis=0)
+        transfer_k_fftlog = np.stack(component_transfer_k, axis=0)
+        k_fftlog_components = np.stack(component_k_grids, axis=0)
+
+        # Apply the FFTLog transform: result shape (ncomponents, nells, n_chi)
         result = self.fftlog.forward(sources)
 
         # Divide by the FFTLog k-grid per our convention
@@ -227,25 +265,29 @@ class FFTLogSourceTermIntegrator:
 
         result_masked = result[..., self.k_mask]
 
-        for ik, kernel in enumerate(kernels):
-            kexpo = -1 - kernel.fftlog_shift  # Compensate for FFTLog shift convention
-            result_masked[ik] *= transfer_k_fftlog[ik]
+        for ic in range(ncomponents):
+            kexpo = component_kexponents[ic]
+            result_masked[ic] *= transfer_k_fftlog[ic]
             if kexpo != 0:
-                result_masked[ik] *= np.pow(k_fftlog[ik], kexpo)
+                result_masked[ic] *= np.pow(k_fftlog_components[ic], kexpo)
 
         # Interpolate from FFTLog k-grid to the caller's k grid using batch_interp
         n_k = k.shape[0]
-        n_batch = nkernels * nells
+        n_batch = ncomponents * nells
         n_k_masked = k_fftlog.shape[-1]
-        x_grid = np.ascontiguousarray(k_fftlog.reshape(n_batch, n_k_masked))
-        y_grid = np.ascontiguousarray(result_masked.reshape(n_batch, n_k_masked))
-        x_new = np.broadcast_to(k, (n_batch, n_k)).copy()
+        x_grid = k_fftlog_components.reshape(n_batch, n_k_masked)
+        y_grid = result_masked.reshape(n_batch, n_k_masked)
+        x_new = np.broadcast_to(k, (n_batch, n_k))
         result_interp = batch_interp(x_grid, y_grid, x_new)  # (n_batch, n_k)
-        result_interp = result_interp.reshape(nkernels, nells, n_k)
+        result_interp = result_interp.reshape(ncomponents, nells, n_k)
+
+        combined_result = np.zeros((nkernels, nells, n_k), dtype=np.float64)
+        for ic, ik in enumerate(component_kernel_indices):
+            combined_result[ik] += result_interp[ic]
 
         # Apply the ell-dependent prefactor after interpolation
         for ik, kernel in enumerate(kernels):
-            result_interp[ik] *= kernel.ell_prefactor(ells)[:, None]
+            combined_result[ik] *= kernel.ell_prefactor(ells)[:, None]
 
         # Transpose from (nkernels, nells, n_k) to (nells, nkernels, n_k)
-        return result_interp.transpose(1, 0, 2)
+        return combined_result.transpose(1, 0, 2)

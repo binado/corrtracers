@@ -13,6 +13,7 @@ from corrtracers.cosmology.base import BaseCosmology, TransferFunction
 from corrtracers.params import CosmologyParams
 from corrtracers.utils import (
     create_array,
+    decompose_separable_batched_low_rank,
     decompose_separable_projection,
 )
 
@@ -90,6 +91,9 @@ class CAMBCosmology(BaseCosmology):
     cosmology_params : CosmologyParams, optional
         Cosmological parameters. If not provided, parameters will be
         reconstructed from CAMB results when accessed.
+    weyl_transfer_n_modes : int, optional
+        Number of separable modes used for the Weyl-potential transfer in
+        FFTLog workflows (default: 3).
     """
 
     def __init__(
@@ -97,10 +101,12 @@ class CAMBCosmology(BaseCosmology):
         camb_params: camb.CAMBparams,
         z: npt.NDArray,
         cosmology_params: CosmologyParams | None = None,
+        weyl_transfer_n_modes: int = 3,
     ):
         self._camb_params = camb_params
         self._redshift_array = z
         self._cosmology_params = cosmology_params
+        self._weyl_transfer_n_modes = max(1, int(weyl_transfer_n_modes))
 
         # Lazy-initialized attributes from CAMBQuantities
         self._results: camb.CAMBdata | None = None
@@ -116,6 +122,9 @@ class CAMBCosmology(BaseCosmology):
         self._transfer_interpolators: dict[TransferFunction, Any] = {}
         self._transfer_k_interpolators: dict[TransferFunction, Any] = {}
         self._transfer_z_interpolators: dict[TransferFunction, Any] = {}
+        self._transfer_k_mode_interpolators: dict[TransferFunction, list[Any]] = {}
+        self._transfer_z_mode_interpolators: dict[TransferFunction, list[Any]] = {}
+        self._matter_transfer_data: Any | None = None
 
         # Trigger computation
         self._compute_results()
@@ -131,6 +140,7 @@ class CAMBCosmology(BaseCosmology):
         camb_params: camb.CAMBparams,
         z: npt.NDArray,
         cosmology_params: CosmologyParams | None = None,
+        weyl_transfer_n_modes: int = 3,
     ) -> "CAMBCosmology":
         """
         Create CAMBCosmology from pre-configured CAMB parameters.
@@ -146,13 +156,20 @@ class CAMBCosmology(BaseCosmology):
             Redshift array for computations.
         cosmology_params : CosmologyParams, optional
             Original cosmology parameters (for reference).
+        weyl_transfer_n_modes : int, optional
+            Number of separable modes used for the Weyl-potential transfer.
 
         Returns
         -------
         CAMBCosmology
             New instance with the provided CAMB parameters.
         """
-        return cls(camb_params, z, cosmology_params=cosmology_params)
+        return cls(
+            camb_params,
+            z,
+            cosmology_params=cosmology_params,
+            weyl_transfer_n_modes=weyl_transfer_n_modes,
+        )
 
     @classmethod
     def from_params(
@@ -170,6 +187,7 @@ class CAMBCosmology(BaseCosmology):
         redshift_spacing: Literal["linear", "geometric"] = "geometric",
         windows: Sequence[SplinedSourceWindow] | None = None,
         accuracy_boost: int = 4,
+        weyl_transfer_n_modes: int = 3,
     ) -> "CAMBCosmology":
         """
         Create CAMBCosmology from a CosmologyParams dataclass.
@@ -200,6 +218,8 @@ class CAMBCosmology(BaseCosmology):
             Source windows for CAMB.
         accuracy_boost : int, optional
             CAMB accuracy parameter (default: 4).
+        weyl_transfer_n_modes : int, optional
+            Number of separable modes used for the Weyl-potential transfer.
 
         Returns
         -------
@@ -222,7 +242,12 @@ class CAMBCosmology(BaseCosmology):
             **camb_cosmo,
         )
         z = create_array(zmin, zmax, npoints, spacing=redshift_spacing)
-        return cls(camb_params, z, cosmology_params=cosmology_params)
+        return cls(
+            camb_params,
+            z,
+            cosmology_params=cosmology_params,
+            weyl_transfer_n_modes=weyl_transfer_n_modes,
+        )
 
     @property
     def params(self) -> CosmologyParams:
@@ -403,7 +428,10 @@ class CAMBCosmology(BaseCosmology):
     def _ensure_separable_transfer(self, transfer_function: TransferFunction):
         """Ensure separable transfer functions are computed and cached."""
         if transfer_function not in self._transfer_k_interpolators:
-            matter_transfer_data = self.results.get_matter_transfer_data()
+            if self._matter_transfer_data is None:
+                self._matter_transfer_data = self.results.get_matter_transfer_data()
+
+            matter_transfer_data = self._matter_transfer_data
 
             k_camb = matter_transfer_data.q
             z_camb = np.array(self.results.transfer_redshifts)[::-1]
@@ -424,6 +452,52 @@ class CAMBCosmology(BaseCosmology):
                 scipy.interpolate.CubicSpline(z_camb, tz_camb, extrapolate=False)
             )
 
+    def _ensure_transfer_modes(self, transfer_function: TransferFunction):
+        """Ensure low-rank transfer modes are computed and cached."""
+        if transfer_function not in self._transfer_k_mode_interpolators:
+            if self._matter_transfer_data is None:
+                self._matter_transfer_data = self.results.get_matter_transfer_data()
+
+            matter_transfer_data = self._matter_transfer_data
+
+            k_camb = matter_transfer_data.q
+            z_camb = np.array(self.results.transfer_redshifts)[::-1]
+
+            t_kz = np.array(
+                matter_transfer_data.transfer_data[
+                    transfer_function.camb_model - 1, :, ::-1
+                ],
+                copy=True,
+            )
+
+            if transfer_function is TransferFunction.WEYL_POTENTIAL:
+                n_modes = self._weyl_transfer_n_modes
+                if n_modes == 1:
+                    tk_camb, tz_camb = decompose_separable_projection(t_kz)
+                    tk_modes = [tk_camb]
+                    tz_modes = [tz_camb]
+                else:
+                    tk_camb_modes, tz_camb_modes = decompose_separable_batched_low_rank(
+                        t_kz, n_modes
+                    )
+                    tk_modes = list(tk_camb_modes)
+                    tz_modes = list(tz_camb_modes)
+            else:
+                t_kz *= k_camb[:, np.newaxis] ** 2
+                tk_camb, tz_camb = decompose_separable_projection(t_kz)
+                tk_modes = [tk_camb]
+                tz_modes = [tz_camb]
+
+            logk_camb = np.log(k_camb)
+            self._transfer_k_mode_interpolators[transfer_function] = [
+                scipy.interpolate.CubicSpline(logk_camb, tk_mode, extrapolate=False)
+                for tk_mode in tk_modes
+            ]
+            self._transfer_z_mode_interpolators[transfer_function] = [
+                scipy.interpolate.CubicSpline(z_camb, tz_mode, extrapolate=False)
+                for tz_mode in tz_modes
+            ]
+
     def get_transfer_k(
         self, k: npt.ArrayLike, transfer_function: TransferFunction
     ) -> npt.NDArray:
@@ -441,6 +515,30 @@ class CAMBCosmology(BaseCosmology):
         z = np.asarray(z)
         tz = self._transfer_z_interpolators[transfer_function](z)
         return np.nan_to_num(tz, nan=0.0)
+
+    def get_transfer_k_modes(
+        self, k: npt.ArrayLike, transfer_function: TransferFunction
+    ) -> npt.NDArray:
+        """Get low-rank k-dependent transfer modes T_i(k)."""
+        self._ensure_transfer_modes(transfer_function)
+        logk = np.log(k)
+        tk_modes = [
+            interpolator(logk)
+            for interpolator in self._transfer_k_mode_interpolators[transfer_function]
+        ]
+        return np.nan_to_num(np.stack(tk_modes, axis=0), nan=0.0)
+
+    def get_transfer_z_modes(
+        self, z: npt.ArrayLike, transfer_function: TransferFunction
+    ) -> npt.NDArray:
+        """Get low-rank z-dependent transfer modes T_i(z)."""
+        self._ensure_transfer_modes(transfer_function)
+        z = np.asarray(z)
+        tz_modes = [
+            interpolator(z)
+            for interpolator in self._transfer_z_mode_interpolators[transfer_function]
+        ]
+        return np.nan_to_num(np.stack(tz_modes, axis=0), nan=0.0)
 
     def transfer_function(
         self,
