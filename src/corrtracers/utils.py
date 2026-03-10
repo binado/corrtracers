@@ -9,7 +9,7 @@ from numba import njit, prange
 from scipy.interpolate import CubicSpline
 
 
-@njit(parallel=True)
+@njit(cache=True, parallel=True)
 def batch_interp(
     x_grid: npt.NDArray, y_grid: npt.NDArray, x_new: npt.NDArray
 ) -> npt.NDArray:
