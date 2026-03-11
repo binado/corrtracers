@@ -192,19 +192,19 @@ class Kernel(ABC):
         npt.NDArray
             Transfer function values, same shape as k
         """
-        return cosmology.transfer_function(k, z, self.transfer_function_type)
+        return cosmology.transfer_function(k, z, self.transfer_function_type) * (
+            self.transfer_k_prefactor(k)
+        )
 
-    def get_transfer_k(self, cosmology: BaseCosmology, k: npt.NDArray) -> npt.NDArray:
+    def transfer_k_prefactor(self, k: npt.NDArray) -> npt.NDArray:
         """
-        Compute k-dependent part of transfer function T(k).
-        """
-        return cosmology.get_transfer_k(k, self.transfer_function_type)
+        Compute a kernel-specific multiplicative prefactor that depends only on k.
 
-    def get_transfer_z(self, cosmology: BaseCosmology, z: npt.NDArray) -> npt.NDArray:
+        This is used by grouped source-term integrators that share or decompose
+        the backend transfer function by ``transfer_function_type`` while still
+        supporting kernel-specific k-only corrections.
         """
-        Compute z-dependent part of transfer function T(z).
-        """
-        return cosmology.get_transfer_z(z, self.transfer_function_type)
+        return np.ones_like(k, dtype=np.float64)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
@@ -294,13 +294,12 @@ class Kernel(ABC):
             padding_nfolds=padding_nfolds,
         )
 
-        # 2. Get separable transfer functions directly
-        # T(z) - depends only on z
-        tz = self.get_transfer_z(cosmology, z)
-
-        # T(k) - evaluate on FFTLog grid.k
-        # We evaluate on the flattened array for efficiency
-        tk = self.get_transfer_k(cosmology, grid.k.flatten()).reshape(grid.k.shape)
+        # 2. Get separable backend transfer functions directly from the cosmology.
+        tz = cosmology.get_transfer_z(z, self.transfer_function_type)
+        tk = cosmology.get_transfer_k(
+            grid.k.flatten(), self.transfer_function_type
+        ).reshape(grid.k.shape)
+        tk *= self.transfer_k_prefactor(grid.k.flatten()).reshape(grid.k.shape)
 
         # 3. Compute radial integral
         # Integrand is W(chi) * T(z)
@@ -1292,37 +1291,8 @@ class PeculiarVelocityKernel(NumberCountsKernel):
         window = hubble_parameter * growth_rate * dn_dchi / (1 + z)
         return np.nan_to_num(window)
 
-    def get_transfer_k(self, cosmology: BaseCosmology, k: npt.NDArray) -> npt.NDArray:
+    def transfer_k_prefactor(self, k: npt.NDArray) -> npt.NDArray:
         """
-        Compute k-dependent part of transfer function T(k) = 1/k.
+        Compute the k-dependent velocity prefactor, 1 / k.
         """
-        base = super().get_transfer_k(cosmology, k)
-        return base / k
-
-    def transfer_function(
-        self,
-        cosmology: BaseCosmology,
-        k: npt.NDArray,
-        z: npt.NDArray,
-    ) -> npt.NDArray:
-        """
-        Compute k-dependent transfer function T(k) = 1/k for peculiar velocity.
-
-        The 1/k factor accounts for the velocity transfer function.
-
-        Parameters
-        ----------
-        k : npt.NDArray
-            Wavenumber array in 1/Mpc
-        z : npt.NDArray
-            Redshift array
-
-        Returns
-        -------
-        npt.NDArray
-            Transfer function values, same shape as base transfer function
-        """
-        # For peculiar velocity, we need to override the base transfer function
-        # to include the 1/k factor
-        base_transfer = super().transfer_function(cosmology, k, z)
-        return base_transfer / k
+        return 1.0 / np.asarray(k, dtype=np.float64)

@@ -6,11 +6,15 @@ import pytest
 from numpy.testing import assert_allclose
 
 from corrtracers.correlations import AngularClIntegrator, angular_cl_matrix
-from corrtracers.integrator import FFTLogSourceTermIntegrator
+from corrtracers.integrator import (
+    FFTLogSourceTermIntegrator,
+    LimberSourceTermIntegrator,
+)
 from corrtracers.kernel import (
     CMBLensingKernel,
     DensityKernel,
     DensityPNGKernel,
+    PeculiarVelocityKernel,
     WeakLensingKernel,
 )
 from corrtracers.observables import (
@@ -194,6 +198,63 @@ def test_mixed_cmb_lensing_fftlog_cross_spectra_execute_and_match_limber(
         atol=0.0,
     )
     assert np.max(np.abs(cl_matrix_fftlog[:, 0, 2])) > 1e-13
+
+
+def test_limber_source_term_for_peculiar_velocity_includes_inverse_k(
+    cosmology: "CAMBCosmology",
+    survey: "NumberCountsSurvey",
+) -> None:
+    ells = np.array([5.0, 15.0, 30.0])
+    k = np.geomspace(1e-3, 1.0, 32)
+    kernel = PeculiarVelocityKernel.from_survey(survey, z=np.linspace(0.01, 1.5, 128))
+
+    source_terms = LimberSourceTermIntegrator()([kernel], cosmology, ells, k)[:, 0, :]
+
+    chi = (ells[:, None] + 0.5) / k[None, :]
+    z = cosmology.redshift_at_comoving_radial_distance(chi)
+    expected = (
+        kernel.ell_prefactor(ells)[:, None]
+        * kernel.window_function(cosmology, chi)
+        * kernel.transfer_function(cosmology, k[None, :], z)
+    )
+    expected = np.nan_to_num(expected)
+
+    assert_allclose(source_terms, expected, rtol=1e-10, atol=0.0)
+
+
+def test_fftlog_source_term_honors_transfer_k_prefactor(
+    cosmology: "CAMBCosmology",
+    survey: "NumberCountsSurvey",
+) -> None:
+    class PeculiarVelocityKernelNoPrefactor(PeculiarVelocityKernel):
+        def transfer_k_prefactor(self, k: npt.NDArray) -> npt.NDArray:
+            return np.ones_like(k, dtype=np.float64)
+
+    class PeculiarVelocityKernelConstantPrefactor(PeculiarVelocityKernel):
+        def transfer_k_prefactor(self, k: npt.NDArray) -> npt.NDArray:
+            return 2.5 * np.ones_like(k, dtype=np.float64)
+
+    ells = np.arange(2, 40)
+    k = np.geomspace(1e-3, 1.0, 64)
+    z = np.linspace(0.01, 1.5, 128)
+    kernel = PeculiarVelocityKernel.from_survey(survey, z=z)
+    kernel_no_prefactor = PeculiarVelocityKernelNoPrefactor(kernel.z, kernel.nz)
+    kernel_constant_prefactor = PeculiarVelocityKernelConstantPrefactor(
+        kernel.z, kernel.nz
+    )
+
+    integrator = FFTLogSourceTermIntegrator()
+    with_prefactor = integrator([kernel_constant_prefactor], cosmology, ells, k)[
+        :, 0, :
+    ]
+    without_prefactor = integrator([kernel_no_prefactor], cosmology, ells, k)[:, 0, :]
+
+    assert_allclose(
+        with_prefactor,
+        2.5 * without_prefactor,
+        rtol=1e-10,
+        atol=0.0,
+    )
 
 
 def test_density_fftlog_is_stable_across_transfer_mode_counts(

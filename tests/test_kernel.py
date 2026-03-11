@@ -16,6 +16,7 @@ from corrtracers.kernel import (
     SPHERICAL_COLLAPSE_THRESHOLD,
     DensityKernel,
     DensityPNGKernel,
+    PeculiarVelocityKernel,
     WeakLensingKernel,
 )
 from corrtracers.observables import WeakLensing
@@ -162,6 +163,34 @@ class TestWeakLensingObservable:
         kernel = weak_lensing.weak_lensing_kernel
 
         assert isinstance(kernel, WeakLensingKernel)
+
+
+class TestTransferKPrefactor:
+    def test_default_transfer_k_prefactor_is_unity(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        kernel = DensityKernel.from_survey(survey, bias=_bias())
+        k = np.array([1e-3, 1e-2, 1e-1])
+
+        np.testing.assert_allclose(kernel.transfer_k_prefactor(k), np.ones_like(k))
+
+    def test_peculiar_velocity_transfer_k_prefactor_is_inverse_k(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        kernel = PeculiarVelocityKernel.from_survey(survey)
+        k = np.array([1e-3, 1e-2, 1e-1])
+
+        np.testing.assert_allclose(kernel.transfer_k_prefactor(k), 1.0 / k)
+
+    def test_peculiar_velocity_transfer_function_includes_inverse_k(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        kernel = PeculiarVelocityKernel.from_survey(survey)
+        k = np.array([1e-3, 1e-2, 1e-1])
+        z = np.array([0.2, 0.5, 1.0])
+
+        expected = cosmology.transfer_function(k, z, kernel.transfer_function_type) / k
+        np.testing.assert_allclose(kernel.transfer_function(cosmology, k, z), expected)
 
 
 def _bias(value: float = 1.5) -> Parameter:

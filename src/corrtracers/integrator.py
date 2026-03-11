@@ -57,6 +57,7 @@ class LimberSourceTermIntegrator:
             sources[ik] = np.nan_to_num(
                 kernel.ell_prefactor(ells)[:, None]
                 * kernel.window_function(cosmology, chi)
+                * kernel.transfer_k_prefactor(k[::-1])[None, :]
                 * transfer_cache[kernel.transfer_function_type]
             )
 
@@ -265,6 +266,16 @@ class FFTLogSourceTermIntegrator:
                 k_ref,
                 group_k_fftlog,
             )
+            transfer_k_prefactors = np.asarray(
+                [
+                    kernel.transfer_k_prefactor(group_k_fftlog[ik])
+                    for ik, kernel in enumerate(group_kernels)
+                ],
+                dtype=np.float64,
+            )
+            if transfer_k_prefactors.ndim == transfer_k_fftlog.ndim - 1:
+                transfer_k_prefactors = transfer_k_prefactors[:, np.newaxis, ...]
+            transfer_k_fftlog = transfer_k_fftlog * transfer_k_prefactors
             windows = np.stack(
                 [
                     np.nan_to_num(kernel.fftlog_window_function(cosmology, chi_1d))
