@@ -259,6 +259,28 @@ class FisherResult:
             ells=self.ells,
         )
 
+    def fix_parameters(self, parameters: Sequence[Parameter]) -> "FisherResult":
+        """
+        Return a new FisherResult with specified parameters fixed.
+
+        Parameters
+        ----------
+        parameters : Sequence[Parameter]
+            Parameters to fix (matched by name)
+
+        Returns
+        -------
+        FisherResult
+            New FisherResult with specified parameters removed
+        """
+        parameter_names_to_fix = {p.name for p in parameters}
+        fixed_indices = [
+            i
+            for i, parameter in enumerate(self.parameters)
+            if parameter.name in parameter_names_to_fix
+        ]
+        return self._fix_indices(fixed_indices)
+
     def fix_bias_parameters(self) -> "FisherResult":
         """
         Return a new FisherResult with bias parameters fixed.
