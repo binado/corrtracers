@@ -12,7 +12,7 @@ Create a top-hat binned kernel:
 >>> from corrtracers.windows import TopHatWindow
 >>> from corrtracers.kernel import DensityKernel
 >>> window = TopHatWindow(z_center=0.1, z_width=0.05)
->>> kernel = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+>>> kernel = DensityKernel.from_survey(survey, bias=1.5)
 >>> binned_kernel = kernel.apply_window(window)
 
 Create Gaussian-smoothed tomographic bins:

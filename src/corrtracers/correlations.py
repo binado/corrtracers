@@ -198,7 +198,7 @@ class AngularPowerSpectrum:
 
     Methods
     -------
-    filename(ells)
+    filename
         Generate output filename following the naming convention
 
     Examples
@@ -211,27 +211,27 @@ class AngularPowerSpectrum:
     >>> # Create observables
     >>> cosmology = CAMBCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density_kernel = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[density_kernel])
-    >>> vel_kernel = PeculiarVelocityKernel.from_survey(cosmology, survey, alpha=0.2)
-    >>> obs_u = PeculiarVelocity(cosmology, survey, kernels=[vel_kernel])
+    >>> density_kernel = DensityKernel.from_survey(survey, bias=1.5)
+    >>> obs_g = GalaxyClustering(survey, kernels=[density_kernel])
+    >>> vel_kernel = PeculiarVelocityKernel.from_survey(survey)
+    >>> obs_u = PeculiarVelocity(survey, kernels=[vel_kernel])
     >>>
     >>> # Compute C_ell
-    >>> cl_ug = compute_angular_cl(obs_u, obs_g, cosmology, ells, k_arr)
+    >>> cl_ug = compute_angular_cl(obs_u, obs_g, ells, k_arr)
     >>>
     >>> # Store in dataclass using tracer types
     >>> spectrum = AngularPowerSpectrum(
     ...     cl=cl_ug,
     ...     ells=ells,
-    ...     tracer_type_i=tracer_u.tracer_type,
-    ...     tracer_type_j=tracer_g.tracer_type,
+    ...     tracer_type_i=obs_u.tracer_type,
+    ...     tracer_type_j=obs_g.tracer_type,
     ...     method="fftlog",
     ...     survey="DESI"
     ... )
     >>>
     >>> # Access metadata
     >>> print(spectrum.label)  # "gu" (alphabetically sorted)
-    >>> print(spectrum.filename(ells))  # "cls_gu_fftlog_survey=DESI.npy"
+    >>> print(spectrum.filename)  # "cls_gu_fftlog_survey=DESI.npz"
     >>> print(spectrum.is_auto_correlation)  # False
     """
 
@@ -379,17 +379,17 @@ class AngularPowerSpectrum:
         Returns
         -------
         str
-            Filename for saving C_ell as .npy file
+            Filename for saving C_ell as .npz file
 
         Examples
         --------
         Survey-dependent:
-            cls_ug_fftlog_survey=DESI.npy
-            cls_gg_limber_survey=LSST.npy
+            cls_ug_fftlog_survey=DESI.npz
+            cls_gg_limber_survey=LSST.npz
 
         Survey-independent:
-            cls_bb_fftlog.npy
-            cls_kk_limber.npy
+            cls_bb_fftlog.npz
+            cls_kk_limber.npz
         """
         if self.survey:
             return f"cls_{self.label}_{self.method}_{self.survey}.npz"
@@ -447,12 +447,12 @@ def compute_angular_cl(
     >>> from corrtracers.observables import GalaxyClustering
     >>> from corrtracers.kernel import DensityKernel
     >>> from corrtracers.surveys import NumberCountsSurvey
-    >>> from corrtracers.cosmology import CCLCosmology
+    >>> from corrtracers.cosmology import CAMBCosmology
     >>> # Setup observables
-    >>> cosmology = CCLCosmology(...)
+    >>> cosmology = CAMBCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> galaxy = GalaxyClustering(cosmology, survey, kernels=[density])
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
+    >>> galaxy = GalaxyClustering(survey, kernels=[density])
     >>> # Compute C_ell
     >>> ells = np.arange(2, 1001)
     >>> k_grid = np.logspace(-4, 1, 500)
@@ -534,11 +534,10 @@ def compute_angular_cl_limber(
     >>> from corrtracers.cosmology import CAMBCosmology
     >>> from corrtracers.surveys import NumberCountsSurvey, CMBLensingSurvey
     >>> # Setup observables
-    >>> cosmology = CAMBCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias=1.5)])
+    >>> obs_g = GalaxyClustering(survey, kernels=[DensityKernel.from_survey(survey, bias=1.5)])
     >>> cmb_survey = CMBLensingSurvey(z_source=1100)
-    >>> obs_k = CMBLensing(cosmology, cmb_survey, kernels=[CMBLensingKernel(cosmology, z_source=1100)])
+    >>> obs_k = CMBLensing(cmb_survey, kernels=[CMBLensingKernel(z_star=1100)])
     >>> # Compute C_ell with Limber
     >>> ells = np.arange(10, 2001)
     >>> z_arr = np.linspace(1e-3, 1100, 1024)  # Mpc
@@ -589,8 +588,8 @@ def kernel_amplitudes(kernels: Sequence[Kernel]) -> npt.NDArray:
     >>> from corrtracers.kernel import DensityKernel, CMBLensingKernel
     >>> from corrtracers.cosmology import CAMBCosmology
     >>> cosmology = CAMBCosmology(...)
-    >>> density_kernel = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> lensing_kernel = CMBLensingKernel.from_survey(cosmology, survey, z_source=1100)
+    >>> density_kernel = DensityKernel.from_survey(survey, bias=1.5)
+    >>> lensing_kernel = CMBLensingKernel(z_star=1100)
     >>> kernels = [density_kernel, lensing_kernel]
     >>> amplitudes = kernel_amplitudes(kernels)
     """

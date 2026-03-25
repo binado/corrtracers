@@ -59,13 +59,11 @@ class Observable(ABC, Generic[S]):
 
     Examples
     --------
-    >>> from corrtracers.cosmology import CCLCosmology
     >>> from corrtracers.surveys import NumberCountsSurvey
     >>> from corrtracers.kernel import DensityKernel
-    >>> cosmology = CCLCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
+    >>> number_counts = NumberCounts(survey, kernels=[density])
     >>> ells = np.arange(2, 1001)
     >>> kernel = number_counts.compute_kernel(ells)
     """
@@ -340,11 +338,11 @@ class Observable(ABC, Generic[S]):
 
         Examples
         --------
-        >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+        >>> number_counts = NumberCounts(survey, kernels=[density])
         >>> ells = np.arange(2, 101)
         >>> number_counts.compute_kernel(ells)
         >>> # Access cached kernel
-        >>> k_interp = galaxy.kernel
+        >>> k_interp = number_counts.kernel
         >>> kernel_vals = k_interp(k_array, ell_array)
         """
         if self._total_kernel is None:
@@ -373,8 +371,6 @@ class NumberCounts(Observable[NumberCountsSurvey]):
 
     Parameters
     ----------
-    cosmology : BaseCosmology
-        Cosmology instance
     survey : NumberCountsSurvey
         Survey with galaxy n(z)
     kernels : list[Kernel]
@@ -385,17 +381,16 @@ class NumberCounts(Observable[NumberCountsSurvey]):
     >>> # Phase 1: density only
     >>> from corrtracers.surveys import NumberCountsSurvey
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
+    >>> number_counts = NumberCounts(survey, kernels=[density])
 
     >>> # Alternative: create kernel directly
-    >>> density = DensityKernel(cosmology, survey.z, survey.normalized_nz, bias=1.5)
-    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+    >>> density = DensityKernel(survey.z, survey.normalized_nz, bias=1.5)
+    >>> number_counts = NumberCounts(survey, kernels=[density])
 
     >>> # Future - Phase 2: density + RSD
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> rsd = RSDKernel.from_survey(cosmology, survey)
-    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density, rsd])
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
+    >>> number_counts = NumberCounts(survey, kernels=[density])
 
     >>> # Compute kernel
     >>> ells = np.arange(2, 1001)
@@ -404,7 +399,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
     >>> # Compute C_ell
     >>> from corrtracers.correlations import compute_angular_cl
     >>> k = np.logspace(-4, 1, 500)
-    >>> cls = compute_angular_cl(number_counts, number_counts, cosmology, ells, k)
+    >>> cls = compute_angular_cl(number_counts, number_counts, ells, k)
     """
 
     survey: NumberCountsSurvey
@@ -586,8 +581,6 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
 
     Parameters
     ----------
-    cosmology : BaseCosmology
-        Cosmology instance
     survey : NumberCountsSurvey
         Survey with galaxy n(z) distribution
     kernels : list[Kernel]
@@ -597,11 +590,10 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
 
     Examples
     --------
-    >>> from corrtracers.cosmology import CCLCosmology
     >>> from corrtracers.surveys import NumberCountsSurvey
-    >>> cosmology = CCLCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> pec_vel = PeculiarVelocity(cosmology, survey)
+    >>> kernel = PeculiarVelocityKernel.from_survey(survey)
+    >>> pec_vel = PeculiarVelocity(survey, kernels=[kernel])
     >>> ells = np.arange(2, 1001)
     >>> kernel = pec_vel.compute_kernel(ells)
     """
@@ -622,8 +614,6 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with galaxy n(z) distribution
         kernels : list[Kernel], optional
@@ -794,11 +784,10 @@ class WeakLensing(Observable[NumberCountsSurvey]):
 
     Examples
     --------
-    >>> from corrtracers.cosmology import CAMBCosmology
     >>> from corrtracers.surveys import NumberCountsSurvey
-    >>> cosmology = CAMBCosmology(...)
-    >>> survey = NumberCountsSurvey.from_file("LSST", cosmology)
-    >>> weak_lensing = WeakLensing(cosmology, survey, shape_noise=0.26)
+    >>> survey = NumberCountsSurvey.from_file("LSST")
+    >>> kernel = WeakLensingKernel.from_survey(survey)
+    >>> weak_lensing = WeakLensing(survey, kernels=[kernel], shape_noise=0.26)
     >>> ells = np.arange(2, 1001)
     >>> kernel = weak_lensing.compute_kernel(ells)
 
@@ -822,8 +811,6 @@ class WeakLensing(Observable[NumberCountsSurvey]):
 
         Parameters
         ----------
-        cosmology : CAMBCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with source galaxy redshift distribution
         kernels : list[Kernel], optional

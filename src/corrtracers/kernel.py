@@ -176,8 +176,8 @@ class Kernel(ABC):
 
     Examples
     --------
-    >>> from corrtracers.cosmology import CCLCosmology
-    >>> cosmology = CCLCosmology(...)
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> cosmology = CAMBCosmology(...)
     >>> z = np.linspace(0.0, 2.0, 100)
     >>> nz = np.exp(-((z - 0.5) / 0.2) ** 2)  # Gaussian n(z)
     >>> density = DensityKernel(cosmology, z, nz, bias=1.5)
@@ -407,7 +407,7 @@ class Kernel(ABC):
 
         Examples
         --------
-        >>> density = DensityContribution(cosmology, survey, bias=1.5)
+        >>> density = DensityKernel.from_survey(survey, bias=1.5)
         >>> ells = np.arange(2, 101)
         >>> density.compute_kernel(ells)
         >>> # Access cached kernel
@@ -602,7 +602,7 @@ class DensityKernel(NumberCountsKernel):
     >>> # Create from Survey object
     >>> from corrtracers.surveys import NumberCountsSurvey
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
     """
 
     derivative_order = 0  # Standard Bessel functions
@@ -641,8 +641,6 @@ class DensityKernel(NumberCountsKernel):
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with redshift distribution
         bias : float or Parameter or BiasBinding, default=1.0
@@ -1124,8 +1122,6 @@ class WeakLensingKernel(NumberCountsKernel):
 
         Parameters
         ----------
-        cosmology : CAMBCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with source galaxy redshift distribution
         z : array_like, optional
@@ -1281,8 +1277,6 @@ class PeculiarVelocityKernel(NumberCountsKernel):
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with redshift distribution
         z : array_like, optional
