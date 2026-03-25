@@ -9,8 +9,8 @@ from typing import Sequence
 
 import numpy as np
 import numpy.typing as npt
+from numba import njit, prange
 
-from corrtracers.core import assemble_dcl_matrix_from_kernel_pairs
 from corrtracers.correlations import AngularClIntegrator
 from corrtracers.cosmology.base import BaseCosmology
 from corrtracers.kernel import Kernel
@@ -18,6 +18,44 @@ from corrtracers.observables import Observable
 from corrtracers.params import Parameter
 
 logger = logging.getLogger(__name__)
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def assemble_dcl_matrix_from_kernel_pairs(
+    pair_cl_base: npt.NDArray[np.floating],
+    kernel_to_obs: npt.NDArray[np.integer],
+    obs_prefactor: npt.NDArray[np.floating],
+    kernel_amplitude: npt.NDArray[np.floating],
+    dkernel_amplitude: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    """Assemble tracer-parameter derivatives from kernel-pair base spectra."""
+    n_param = dkernel_amplitude.shape[0]
+    n_kernel = kernel_to_obs.shape[0]
+    n_ell = out.shape[0]
+
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        out[ell_idx] = 0.0
+
+        for param_idx in range(n_param):
+            for ka in range(n_kernel):
+                oi = int(kernel_to_obs[ka])
+                dka = dkernel_amplitude[param_idx, ka]
+                for kb in range(ka, n_kernel):
+                    oj = int(kernel_to_obs[kb])
+                    dkb = dkernel_amplitude[param_idx, kb]
+                    if dka == 0.0 and dkb == 0.0:
+                        continue
+
+                    pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
+                    val = (
+                        pair_cl_base[ell_idx, ka, kb]
+                        * (dka * kernel_amplitude[kb] + kernel_amplitude[ka] * dkb)
+                        * pref
+                    )
+                    out[ell_idx, param_idx, oi, oj] += val
+                    if oi != oj:
+                        out[ell_idx, param_idx, oj, oi] += val
 
 
 def _compute_step(parameter: Parameter, delta: float, relative: bool) -> float:

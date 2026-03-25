@@ -9,12 +9,8 @@ from typing import TYPE_CHECKING, Final, Literal, Sequence
 
 import numpy as np
 import numpy.typing as npt
+from numba import njit, prange
 
-from corrtracers.core import (
-    add_noise_to_cl_matrix,
-    assemble_cl_matrix_from_kernel_pairs,
-    integrate_source_term_pairs,
-)
 from corrtracers.cosmology import BaseCosmology
 from corrtracers.integrator import (
     FFTLogSourceTermIntegrator,
@@ -29,6 +25,136 @@ if TYPE_CHECKING:
 
 TWO_OVER_PI: Final[float] = 2 / np.pi
 FOUR_PI: Final[float] = 4 * np.pi
+TWO_PI_SQUARED: Final[float] = 2 * np.pi**2
+
+
+@njit(cache=True, fastmath=True)
+def angular_cl_limber(
+    source_1: npt.NDArray,
+    source_2: npt.NDArray,
+    pk: npt.NDArray,
+    k: npt.NDArray,
+    ell: int,
+    dlogk: float,
+) -> float:
+    n = k.shape[0]
+    ai = source_1[0] * source_2[0] * pk[0] / k[0] ** 2
+    out = 0.0
+    for i in range(n - 1):
+        aip1 = source_1[i + 1] * source_2[i + 1] * pk[i + 1] / k[i + 1] ** 2
+        out += 0.5 * dlogk * (ai + aip1)
+        ai = aip1
+
+    out *= TWO_PI_SQUARED / (ell + 0.5)
+    return out
+
+
+@njit(cache=True, fastmath=True)
+def angular_cl_fftlog(
+    source_1: npt.NDArray,
+    source_2: npt.NDArray,
+    pk: npt.NDArray,
+    k: npt.NDArray,
+    dlogk: float,
+) -> float:
+    n = k.shape[0]
+    ai = source_1[0] * source_2[0] * pk[0]
+    out = 0.0
+    for i in range(n - 1):
+        aip1 = source_1[i + 1] * source_2[i + 1] * pk[i + 1]
+        out += 0.5 * dlogk * (ai + aip1)
+        ai = aip1
+
+    out *= FOUR_PI
+    return out
+
+
+@njit(cache=True, fastmath=True)
+def angular_cl(
+    source_1: npt.NDArray,
+    source_2: npt.NDArray,
+    pk: npt.NDArray,
+    k: npt.NDArray,
+    ell: int,
+    dlogk: float,
+    use_limber_approximation: bool = True,
+) -> float:
+    if use_limber_approximation:
+        return angular_cl_limber(source_1, source_2, pk, k, ell, dlogk)
+    return angular_cl_fftlog(source_1, source_2, pk, k, dlogk)
+
+
+@njit(cache=True, parallel=True, fastmath=True)
+def integrate_source_term_pairs(
+    sources: npt.NDArray[np.floating],
+    pk: npt.NDArray[np.floating],
+    k: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.integer],
+    dlogk: float,
+    out: npt.NDArray[np.floating],
+    use_limber_approximation: bool = True,
+) -> None:
+    """Integrate all kernel source-term pairs into base spectra."""
+    n_sources = sources.shape[1]
+    n_ell = ells.shape[0]
+    for iell in prange(n_ell):  # type: ignore[misc]
+        ell = ells[iell]
+        for i in range(n_sources):
+            for j in range(i, n_sources):
+                result = angular_cl(
+                    sources[iell, i],
+                    sources[iell, j],
+                    pk,
+                    k,
+                    ell,
+                    dlogk,
+                    use_limber_approximation=use_limber_approximation,
+                )
+                out[iell, i, j] = result
+                out[iell, j, i] = result
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def assemble_cl_matrix_from_kernel_pairs(
+    source_term_pairs: npt.NDArray[np.floating],
+    kernel_to_obs: npt.NDArray[np.integer],
+    obs_prefactor: npt.NDArray[np.floating],
+    kernel_amplitude: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    """Assemble observable C_ell matrix from kernel-pair base spectra."""
+    n_kernel = kernel_to_obs.shape[0]
+    n_ell = out.shape[0]
+
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        out[ell_idx] = 0.0
+
+        for ka in range(n_kernel):
+            oi = int(kernel_to_obs[ka])
+            for kb in range(ka, n_kernel):
+                oj = int(kernel_to_obs[kb])
+                pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
+                val = (
+                    source_term_pairs[ell_idx, ka, kb]
+                    * kernel_amplitude[ka]
+                    * kernel_amplitude[kb]
+                    * pref
+                )
+                out[ell_idx, oi, oj] += val
+                if oi != oj:
+                    out[ell_idx, oj, oi] += val
+
+
+@njit(cache=True, parallel=True, fastmath=True)
+def add_noise_to_cl_matrix(
+    cl_matrix: npt.NDArray[np.floating], noise: npt.NDArray[np.floating]
+) -> None:
+    """Add noise to the diagonal of the C_ell matrix in-place."""
+    n_ell = cl_matrix.shape[0]
+    n_obs = cl_matrix.shape[1]
+    for iell in prange(n_ell):
+        for iobs in range(n_obs):
+            cl_matrix[iell, iobs, iobs] += noise[iell, iobs]
 
 
 @dataclass

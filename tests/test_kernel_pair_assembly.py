@@ -1,9 +1,7 @@
 import numpy as np
 
-from corrtracers.core import (
-    assemble_cl_matrix_from_kernel_pairs,
-    assemble_dcl_matrix_from_kernel_pairs,
-)
+from corrtracers.correlations import assemble_cl_matrix_from_kernel_pairs
+from corrtracers.derivatives import assemble_dcl_matrix_from_kernel_pairs
 
 
 def test_assemble_cl_matrix_from_kernel_pairs_matches_manual() -> None:
@@ -78,7 +76,7 @@ def test_assemble_dcl_matrix_from_kernel_pairs_matches_manual() -> None:
         dtype=np.float64,
     )
 
-    got = np.empty((n_param, n_ell, n_obs, n_obs), dtype=np.float64)
+    got = np.empty((n_ell, n_param, n_obs, n_obs), dtype=np.float64)
     assemble_dcl_matrix_from_kernel_pairs(
         pair_cl_base,
         kernel_to_obs,
@@ -89,8 +87,8 @@ def test_assemble_dcl_matrix_from_kernel_pairs_matches_manual() -> None:
     )
 
     expected = np.zeros_like(got)
-    for p in range(n_param):
-        for ell_idx in range(n_ell):
+    for ell_idx in range(n_ell):
+        for p in range(n_param):
             for ka in range(n_kernel):
                 for kb in range(ka, n_kernel):
                     oi = int(kernel_to_obs[ka])
@@ -102,8 +100,8 @@ def test_assemble_dcl_matrix_from_kernel_pairs_matches_manual() -> None:
                     val = pair_cl_base[ell_idx, ka, kb] * (
                         da * amplitude[kb] + amplitude[ka] * db
                     )
-                    expected[p, ell_idx, oi, oj] += val
+                    expected[ell_idx, p, oi, oj] += val
                     if oi != oj:
-                        expected[p, ell_idx, oj, oi] += val
+                        expected[ell_idx, p, oj, oi] += val
 
     np.testing.assert_allclose(got, expected, rtol=0.0, atol=0.0)

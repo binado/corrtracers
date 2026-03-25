@@ -5,20 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from corrtracers.core import (
-    add_noise_to_cl_matrix,
-    invert_cl_matrix_masked,
-    upper_triangle_pairs,
-)
-from corrtracers.fisher import compute_fisher_matrix_masked
-
-
-def test_upper_triangle_pairs_matches_numpy_triu_indices() -> None:
-    pair_i, pair_j = upper_triangle_pairs(4)
-    expected_i, expected_j = np.triu_indices(4)
-
-    np.testing.assert_array_equal(pair_i, expected_i.astype(np.int32))
-    np.testing.assert_array_equal(pair_j, expected_j.astype(np.int32))
+from corrtracers.correlations import add_noise_to_cl_matrix
+from corrtracers.fisher import compute_fisher_matrix_masked, invert_cl_matrix_masked
 
 
 def test_add_noise_to_cl_matrix_modifies_only_the_diagonal() -> None:

@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Final, Self
 
 import numpy as np
 import numpy.typing as npt
+from numba import njit, prange
 
-from corrtracers.core import lensing_projection_kernel_trapz
 from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.params import Parameter
@@ -19,6 +19,55 @@ if TYPE_CHECKING:
     from corrtracers.windows import WindowFunction
 
 SPHERICAL_COLLAPSE_THRESHOLD: Final[float] = 1.686  # Critical density for collapse
+
+
+@njit(cache=True, fastmath=False)
+def _lensing_projection_kernel_trapz_1d(
+    chi: npt.NDArray,
+    dn_dchi: npt.NDArray,
+    out: npt.NDArray,
+) -> None:
+    """Compute lensing efficiency for a single 1D chi grid."""
+    n = chi.shape[0]
+    for i in range(n):
+        chi_lens = chi[i]
+        acc = 0.0
+        if i + 1 < n:
+            chi_src = chi[i + 1]
+            f_prev = dn_dchi[i + 1] * (1 - chi_lens / chi_src)
+            acc = 0.5 * f_prev * (chi[i + 1] - chi[i])
+            for j in range(i + 2, n):
+                chi_src = chi[j]
+                f_j = dn_dchi[j] * (1 - chi_lens / chi_src)
+                acc += 0.5 * (f_prev + f_j) * (chi[j] - chi[j - 1])
+                f_prev = f_j
+        out[i] = acc
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def _lensing_projection_kernel_trapz_2d(
+    chi: npt.NDArray,
+    dn_dchi: npt.NDArray,
+) -> npt.NDArray:
+    """Compute lensing efficiency for a batch of 1D chi grids in parallel."""
+    n_batch = chi.shape[0]
+    n = chi.shape[1]
+    result = np.empty((n_batch, n))
+    for b in prange(n_batch):  # type: ignore[misc]
+        _lensing_projection_kernel_trapz_1d(chi[b], dn_dchi[b], result[b])
+    return result
+
+
+def lensing_projection_kernel_trapz(
+    chi: npt.NDArray,
+    dn_dchi: npt.NDArray,
+) -> npt.NDArray:
+    """Dispatch lensing efficiency computation based on chi dimensionality."""
+    if chi.ndim == 1:
+        result = np.empty_like(chi)
+        _lensing_projection_kernel_trapz_1d(chi, dn_dchi, result)
+        return result
+    return _lensing_projection_kernel_trapz_2d(chi, dn_dchi)
 
 
 @dataclass
