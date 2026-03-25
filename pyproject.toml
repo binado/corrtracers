@@ -57,6 +57,21 @@ check-all = [
 run-notebook = "bash scripts/run-notebook.sh"
 clear-notebook = "bash scripts/run-notebook.sh --clear"
 
+[tool.pixi.feature.notebooks.tasks]
+notebook-clean = "bash -c 'rm -f notebooks/*.py'"
+notebook-create = "bash -c 'jupytext --to notebook notebooks/*.py'"
+notebook-to-file = "bash -c 'jupytext --to py:percent notebooks/*.ipynb'"
+notebook-sync = [
+    { task = "notebook-clean" },
+    { task = "notebook-to-file" },
+]
+
+[tool.pixi.feature.notebooks.dependencies]
+getdist = "*"
+pandas = ">=3.0.1,<4"
+jupytext = ">=1.19.1,<2"
+pyccl = ">=3.3.0,<4"
+
 [tool.ruff]
 # Enable the isort (I) rule in addition to the default Error (E) and Pyflakes (F) rules.
 lint.select = ["E", "F", "I"]
@@ -65,8 +80,7 @@ lint.select = ["E", "F", "I"]
 lint.extend-ignore = ["E501"]
 
 [tool.pixi.environments]
-dev = ["dev", "class"]
-class = ["class"]
+dev = ["dev", "notebooks"]
 
 [dependency-groups]
 class = ["classy"]
