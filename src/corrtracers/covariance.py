@@ -53,7 +53,7 @@ def cl_matrix_covariance(
           \left(\Gamma_\ell^{ii'}\Gamma_\ell^{jj'}
           + \Gamma_\ell^{ij'}\Gamma_\ell^{i'j}\right)
 
-    where ``gamma_matrix`` contains :math:`\Gamma_\ell` (signal + noise).
+    where ``cl_matrix`` contains :math:`\Gamma_\ell` (signal + noise).
 
     Parameters
     ----------
@@ -82,7 +82,7 @@ def cl_matrix_covariance(
     """
     if cl_matrix.ndim != 3:
         raise ValueError(
-            f"gamma_matrix must have shape (n_ell, n_obs, n_obs), got ndim={cl_matrix.ndim}"
+            f"cl_matrix must have shape (n_ell, n_obs, n_obs), got ndim={cl_matrix.ndim}"
         )
     if ells.ndim != 1:
         raise ValueError(f"ells must be 1D, got ndim={ells.ndim}")
@@ -92,11 +92,11 @@ def cl_matrix_covariance(
     n_ell, n_obs_i, n_obs_j = cl_matrix.shape
     if n_obs_i != n_obs_j:
         raise ValueError(
-            f"gamma_matrix must be square in last two axes, got {cl_matrix.shape}"
+            f"cl_matrix must be square in last two axes, got {cl_matrix.shape}"
         )
     if n_ell != ells.shape[0]:
         raise ValueError(
-            f"gamma_matrix and ells are inconsistent: {n_ell} vs {ells.shape[0]}"
+            f"cl_matrix and ells are inconsistent: {n_ell} vs {ells.shape[0]}"
         )
 
     f_sky_arr = np.asarray(f_sky_per_observable, dtype=np.float64)
