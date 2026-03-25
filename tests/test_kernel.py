@@ -22,6 +22,7 @@ from corrtracers.kernel import (
 from corrtracers.observables import WeakLensing
 from corrtracers.params import Parameter
 from corrtracers.surveys import NumberCountsSurvey
+from tests._helpers import make_bias, make_bphi, make_fnl
 
 
 class TestWeakLensingKernel:
@@ -194,21 +195,15 @@ class TestTransferKPrefactor:
 
 
 def _bias(value: float = 1.5) -> Parameter:
-    return Parameter(
-        name="b1", value=value, parameter_type="bias", latex_label=r"$b_1$"
-    )
+    return make_bias(value=value)
 
 
 def _fnl(value: float = 10.0) -> Parameter:
-    return Parameter(
-        name="f_NL", value=value, parameter_type="fnl", latex_label=r"$f_\mathrm{NL}$"
-    )
+    return make_fnl(value=value)
 
 
 def _bphi(value: float = 2.5) -> Parameter:
-    return Parameter(
-        name="bphi", value=value, parameter_type="bias", latex_label=r"$b_\phi$"
-    )
+    return make_bphi(value=value)
 
 
 class TestDensityPNGKernelBphi:

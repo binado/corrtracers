@@ -12,6 +12,11 @@ from corrtracers.fisher import (
     compute_fisher_matrix,
 )
 from corrtracers.params import CosmologyParams, Parameter, ParameterList
+from tests._helpers import (
+    make_galaxy_observable,
+    make_number_counts_survey,
+    make_velocity_observable,
+)
 
 
 class _DummyObservable:
@@ -46,7 +51,7 @@ def _masked_fisher_reference(
     cl_matrix: np.ndarray,
     cl_derivatives: np.ndarray,
     ells: np.ndarray,
-    observables: list[_DummyObservable],
+    observables,
 ) -> np.ndarray:
     """Reference Fisher using per-ell active submatrix inversion."""
     n_params = cl_derivatives.shape[0]
@@ -86,6 +91,23 @@ def _masked_fisher_reference(
                 out[p, q] += weight * pairwise_sum
 
     return out
+
+
+def _real_observables(base_survey):
+    survey_a = make_number_counts_survey(
+        base_survey, name="GAL", sky_area=0.8 * 4 * np.pi
+    )
+    survey_b = make_number_counts_survey(
+        base_survey, name="VEL", sky_area=0.6 * 4 * np.pi
+    )
+    survey_c = make_number_counts_survey(
+        base_survey, name="GAL_NARROW", sky_area=0.3 * 4 * np.pi
+    )
+    return [
+        make_galaxy_observable(survey_a, ell_min=2, ell_max=31),
+        make_velocity_observable(survey_b, ell_min=10, ell_max=25),
+        make_galaxy_observable(survey_c, ell_min=15, ell_max=20),
+    ]
 
 
 class TestComputeFisherMatrix:
@@ -257,8 +279,8 @@ class TestFisherResult:
         expected = np.linalg.inv(fisher_matrix)
         np.testing.assert_allclose(cov, expected, rtol=1e-12, atol=0.0)
 
-    def test_covariance_ill_conditioned_uses_pinv(self):
-        """Ill-conditioned Fisher matrix should fall back to pseudo-inverse."""
+    def test_covariance_ill_conditioned_uses_inverse_with_warning(self):
+        """Ill-conditioned but invertible Fisher should preserve weak modes."""
         fisher_matrix = np.array([[1.0, 0.0], [0.0, 1e-14]])
         result = FisherResult(
             matrix=fisher_matrix,
@@ -271,7 +293,24 @@ class TestFisherResult:
 
         with pytest.warns(RuntimeWarning, match="ill-conditioned"):
             cov = result.covariance()
-        expected = np.linalg.pinv(fisher_matrix, rcond=1e-12, hermitian=True)
+        expected = np.linalg.inv(fisher_matrix)
+        np.testing.assert_allclose(cov, expected, rtol=1e-10, atol=0.0)
+
+    def test_covariance_singular_uses_pinv(self):
+        """Singular Fisher matrix should fall back to pseudo-inverse."""
+        fisher_matrix = np.array([[1.0, 0.0], [0.0, 0.0]])
+        result = FisherResult(
+            matrix=fisher_matrix,
+            parameters=(
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("Omega_c", 0.25, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        with pytest.warns(RuntimeWarning, match="inversion failed"):
+            cov = result.covariance()
+        expected = np.linalg.pinv(fisher_matrix, rcond=np.finfo(np.float64).eps * 2)
         np.testing.assert_allclose(cov, expected, rtol=1e-12, atol=0.0)
 
     def test_to_file_hdf5(self, sample_result: FisherResult, tmp_path):
@@ -292,7 +331,7 @@ class TestFisherResult:
             "cosmology",
         ]
 
-    def test_from_derivatives(self):
+    def test_from_derivatives(self, survey):
         """Test from_derivatives factory method."""
         n_ell = 20
         n_obs = 2
@@ -317,14 +356,14 @@ class TestFisherResult:
                 _parameter("n_s", 0.96, "cosmology"),
             ],
             ells=ells,
-            observables=[_DummyObservable(), _DummyObservable()],
+            observables=_real_observables(survey)[:2],
         )
 
         assert result.n_params == 2
         assert result.matrix.shape == (2, 2)
         assert np.allclose(result.matrix, result.matrix.T)
 
-    def test_from_derivatives_with_observable_ell_limits(self):
+    def test_from_derivatives_with_observable_ell_limits(self, survey):
         """from_derivatives should honor ell limits set on observables."""
         n_ell = 30
         n_obs = 3
@@ -341,11 +380,7 @@ class TestFisherResult:
             d = rng.random((n_ell, n_obs, n_obs))
             cl_derivatives[i] = (d + d.swapaxes(-1, -2)) / 2
 
-        observables = [
-            _DummyObservable(ell_min=2, ell_max=31, f_sky=0.8),
-            _DummyObservable(ell_min=10, ell_max=25, f_sky=0.6),
-            _DummyObservable(ell_min=15, ell_max=20, f_sky=0.3),
-        ]
+        observables = _real_observables(survey)
 
         result = FisherResult.from_derivatives(
             cl_derivatives=cl_derivatives,
@@ -567,7 +602,7 @@ class TestComputeFisherAnalysis:
     """Tests for compute_fisher_analysis function."""
 
     def test_parameter_shape_validation_success(
-        self, cosmology_params: CosmologyParams
+        self, cosmology_params: CosmologyParams, survey
     ):
         """Test that validation passes when shapes match."""
         n_ell = 20
@@ -596,7 +631,7 @@ class TestComputeFisherAnalysis:
             cl_matrix=cl_matrix,
             ells=ells,
             parameters=param_list,
-            observables=[_DummyObservable(), _DummyObservable()],
+            observables=_real_observables(survey)[:2],
         )
 
         assert result.n_params == 2

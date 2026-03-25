@@ -24,6 +24,7 @@ from corrtracers.observables import (
     WeakLensing,
 )
 from corrtracers.params import Parameter
+from tests._helpers import make_bias, make_fnl
 
 if TYPE_CHECKING:
     from corrtracers.cosmology import CAMBCosmology
@@ -31,21 +32,21 @@ if TYPE_CHECKING:
 
 
 def _bias(value: float = 5.0) -> Parameter:
-    return Parameter(name="b1", value=value, parameter_type="bias", latex_label="b1")
+    return make_bias(value=value)
 
 
 def _fnl(value: float = 100.0) -> Parameter:
-    return Parameter(name="f_NL", value=value, parameter_type="fnl", latex_label="f_NL")
+    return make_fnl(value=value)
 
 
 @pytest.fixture
 def bias() -> Parameter:
-    return Parameter(name="b1", value=5.0, parameter_type="bias", latex_label="b1")
+    return make_bias(value=5.0)
 
 
 @pytest.fixture
 def fnl() -> Parameter:
-    return Parameter(name="f_NL", value=100.0, parameter_type="fnl", latex_label="f_NL")
+    return make_fnl(value=100.0)
 
 
 def test_cmb_lensing_spectra_agreement(

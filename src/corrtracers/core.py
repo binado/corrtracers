@@ -589,7 +589,7 @@ def invert_cl_matrix_masked(
         _invert_cl_matrix_masked_numba(
             cl_matrix, ells, ell_min_per_obs, ell_max_per_obs, out
         )
-    except np.linalg.LinAlgError as e:
+    except (np.linalg.LinAlgError, SystemError) as e:
         warnings.warn(
             f"Masked C_ell inversion failed: {e}. Falling back to pseudo-inverse."
         )

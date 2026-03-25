@@ -394,7 +394,23 @@ class CosmologyParams:
                 f"'{param_name}' is not a Parameter instance (got {type(current_param).__name__}). "
                 f"Use one of: {', '.join(self.param_names())}"
             )
-        shifted_param = current_param.shift(delta, relative)
+        if relative:
+            shifted_value = current_param.value * (1 + delta)
+        else:
+            shifted_value = current_param.value + delta
+        shifted_value = float(
+            np.clip(shifted_value, current_param.bounds[0], current_param.bounds[1])
+        )
+        shifted_param = Parameter(
+            name=current_param.name,
+            value=shifted_value,
+            parameter_type=current_param.parameter_type,
+            latex_label=current_param.latex_label,
+            bounds=current_param.bounds,
+            is_active=current_param.is_active,
+            finite_differencing_step=current_param.finite_differencing_step,
+            finite_differencing_is_relative=current_param.finite_differencing_is_relative,
+        )
 
         # Build kwargs for all parameters
         kwargs = {}
