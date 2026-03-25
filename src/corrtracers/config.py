@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Annotated, Any, Literal, Sequence
+from typing import Annotated, Literal, Sequence
 
 import tomli
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -335,7 +335,3 @@ class AppSettings(BaseSettings):
     def dump_json_file(self, path: str | Path) -> None:
         """Write settings as JSON to a file."""
         Path(path).write_text(self.model_dump_json(indent=2, by_alias=True))
-
-    def dump_toml_dict(self) -> dict[str, Any]:
-        """Return settings as a plain dict suitable for TOML serialization."""
-        return self.model_dump(mode="python", by_alias=True)
