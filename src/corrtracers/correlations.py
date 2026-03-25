@@ -725,13 +725,16 @@ def angular_cl_matrix(
     ----------
     observables : Sequence[Observable]
         List of observable instances to compute cross-correlations for.
+    cosmology : BaseCosmology
+        Cosmology instance used to evaluate power spectra and comoving distances.
     ells : npt.ArrayLike
         Array of multipole moments to compute.
     k : npt.ArrayLike
-        Common k grid for integration in 1/Mpc (only used for "fftlog" method).
-    method : {"fftlog", "limber"}, default="fftlog"
-        Integration method to use. "fftlog" performs full integration, while "limber"
-        uses the Limber approximation.
+        Common k grid for integration in 1/Mpc (only used for the "fftlog" integrator).
+    integrator : {"fftlog", "limber"} or SourceTermIntegrator, default="fftlog"
+        Integration method to use. "fftlog" performs full integration via spherical
+        Bessel transforms, while "limber" uses the Limber approximation. A custom
+        :class:`SourceTermIntegrator` instance may also be provided.
 
     Returns
     -------
@@ -748,18 +751,23 @@ def angular_cl_matrix(
     >>> from corrtracers.observables import GalaxyClustering, CMBLensing
     >>> from corrtracers.kernel import DensityKernel, CMBLensingKernel
     >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.params import CosmologyParams
     >>> from corrtracers.surveys import NumberCountsSurvey, CMBLensingSurvey
-    >>> # Setup observables
-    >>> cosmology = CAMBCosmology(...)
+    >>> from corrtracers.bias import Parameter
+    >>> # Setup cosmology
+    >>> cosmology = CAMBCosmology.from_params(CosmologyParams.defaults())
+    >>> # Setup galaxy clustering observable
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias=1.5)])
-    >>> cmb_survey = CMBLensingSurvey(z_source=1100)
-    >>> obs_k = CMBLensing(cosmology, cmb_survey, kernels=[CMBLensingKernel(cosmology, z_source=1100)])
+    >>> bias = Parameter(name="b1", value=1.5, parameter_type="bias", latex_label=r"$b_1$")
+    >>> obs_g = GalaxyClustering(survey, kernels=[DensityKernel.from_survey(survey, bias=bias)])
+    >>> # Setup CMB lensing observable
+    >>> cmb_survey = CMBLensingSurvey()
+    >>> obs_k = CMBLensing(cmb_survey, kernels=[CMBLensingKernel(z_star=1100)])
     >>> # Compute full matrix of C_ell
     >>> observables = [obs_g, obs_k]
     >>> ells = np.arange(2, 2001)
     >>> k_grid = np.logspace(-4, 1, 500)
-    >>> cl_matrix_fftlog = angular_cl_matrix(observables, ells, k_grid, method="fftlog")
+    >>> cl_matrix_fftlog = angular_cl_matrix(observables, cosmology, ells, k_grid, integrator="fftlog")
     """
     cl_integrator = AngularClIntegrator(
         observables=observables,
