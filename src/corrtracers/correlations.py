@@ -134,11 +134,16 @@ def assemble_cl_matrix_from_kernel_pairs(
             for kb in range(ka, n_kernel):
                 oj = int(kernel_to_obs[kb])
                 pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
+                # Upper-triangle kernel iteration needs a factor of 2 for
+                # off-diagonal kernel pairs that contribute to the same
+                # observable auto-spectrum.
+                symmetry = 2.0 if (oi == oj and ka != kb) else 1.0
                 val = (
                     source_term_pairs[ell_idx, ka, kb]
                     * kernel_amplitude[ka]
                     * kernel_amplitude[kb]
                     * pref
+                    * symmetry
                 )
                 out[ell_idx, oi, oj] += val
                 if oi != oj:

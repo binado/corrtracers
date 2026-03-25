@@ -37,18 +37,32 @@ def test_assemble_cl_matrix_from_kernel_pairs_matches_manual() -> None:
     expected = np.zeros_like(got)
     for ell_idx in range(n_ell):
         for ka in range(n_kernel):
-            for kb in range(ka, n_kernel):
+            for kb in range(n_kernel):
                 oi = int(kernel_to_obs[ka])
                 oj = int(kernel_to_obs[kb])
                 pref = obs_pref[ell_idx, oi] * obs_pref[ell_idx, oj]
-                val = (
+                expected[ell_idx, oi, oj] += (
                     pair_cl_base[ell_idx, ka, kb] * amplitude[ka] * amplitude[kb] * pref
                 )
-                expected[ell_idx, oi, oj] += val
-                if oi != oj:
-                    expected[ell_idx, oj, oi] += val
 
     np.testing.assert_allclose(got, expected, rtol=0.0, atol=0.0)
+
+
+def test_assemble_cl_matrix_from_kernel_pairs_doubles_same_observable_cross_term() -> (
+    None
+):
+    pair_cl_base = np.array([[[10.0, 20.0], [20.0, 30.0]]], dtype=np.float64)
+    kernel_to_obs = np.array([0, 0], dtype=np.int32)
+    obs_pref = np.ones((1, 1), dtype=np.float64)
+    amplitude = np.array([2.0, 3.0], dtype=np.float64)
+
+    got = np.empty((1, 1, 1), dtype=np.float64)
+    assemble_cl_matrix_from_kernel_pairs(
+        pair_cl_base, kernel_to_obs, obs_pref, amplitude, got
+    )
+
+    expected = 10.0 * 2.0 * 2.0 + 2.0 * (20.0 * 2.0 * 3.0) + 30.0 * 3.0 * 3.0
+    np.testing.assert_allclose(got[0, 0, 0], expected, rtol=0.0, atol=0.0)
 
 
 def test_assemble_dcl_matrix_from_kernel_pairs_matches_manual() -> None:
@@ -90,18 +104,38 @@ def test_assemble_dcl_matrix_from_kernel_pairs_matches_manual() -> None:
     for ell_idx in range(n_ell):
         for p in range(n_param):
             for ka in range(n_kernel):
-                for kb in range(ka, n_kernel):
+                for kb in range(n_kernel):
                     oi = int(kernel_to_obs[ka])
                     oj = int(kernel_to_obs[kb])
                     da = d_amplitude[p, ka]
                     db = d_amplitude[p, kb]
                     if da == 0.0 and db == 0.0:
                         continue
-                    val = pair_cl_base[ell_idx, ka, kb] * (
+                    expected[ell_idx, p, oi, oj] += pair_cl_base[ell_idx, ka, kb] * (
                         da * amplitude[kb] + amplitude[ka] * db
                     )
-                    expected[ell_idx, p, oi, oj] += val
-                    if oi != oj:
-                        expected[ell_idx, p, oj, oi] += val
 
     np.testing.assert_allclose(got, expected, rtol=0.0, atol=0.0)
+
+
+def test_assemble_dcl_matrix_from_kernel_pairs_doubles_same_observable_cross_term() -> (
+    None
+):
+    pair_cl_base = np.array([[[10.0, 20.0], [20.0, 30.0]]], dtype=np.float64)
+    kernel_to_obs = np.array([0, 0], dtype=np.int32)
+    obs_pref = np.ones((1, 1), dtype=np.float64)
+    amplitude = np.array([2.0, 3.0], dtype=np.float64)
+    d_amplitude = np.array([[1.0, 0.0]], dtype=np.float64)
+
+    got = np.empty((1, 1, 1, 1), dtype=np.float64)
+    assemble_dcl_matrix_from_kernel_pairs(
+        pair_cl_base,
+        kernel_to_obs,
+        obs_pref,
+        amplitude,
+        d_amplitude,
+        got,
+    )
+
+    expected = 10.0 * (1.0 * 2.0 + 2.0 * 1.0) + 2.0 * (20.0 * (1.0 * 3.0 + 2.0 * 0.0))
+    np.testing.assert_allclose(got[0, 0, 0, 0], expected, rtol=0.0, atol=0.0)

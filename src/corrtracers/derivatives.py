@@ -48,10 +48,15 @@ def assemble_dcl_matrix_from_kernel_pairs(
                         continue
 
                     pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
+                    # Upper-triangle kernel iteration needs a factor of 2 for
+                    # off-diagonal kernel pairs that contribute to the same
+                    # observable auto-spectrum.
+                    symmetry = 2.0 if (oi == oj and ka != kb) else 1.0
                     val = (
                         pair_cl_base[ell_idx, ka, kb]
                         * (dka * kernel_amplitude[kb] + kernel_amplitude[ka] * dkb)
                         * pref
+                        * symmetry
                     )
                     out[ell_idx, param_idx, oi, oj] += val
                     if oi != oj:
