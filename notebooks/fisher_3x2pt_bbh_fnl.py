@@ -1,11 +1,13 @@
 # %% [markdown]
-# # 3x2pt + BBH Fisher Forecasting for f_NL
+# # 3x2pt + BBH Fisher Forecasting for $f_{\rm{NL}}$
 #
-# This notebook computes Fisher matrix forecasts combining:
-# - **3x2pt analysis**: Galaxy clustering (g×g), weak lensing (wl×wl), and galaxy-galaxy lensing (g×wl)
-# - **BBH clustering**: Binary black hole auto-correlation (b×b) and cross-correlation with CMB lensing (b×k)
+# This notebook computes Fisher matrix forecasts of cosmological parameters from the angular power spectra of different tracers of matter. We largely follow the methodology outlined in
 #
-# We forecast constraints on primordial non-Gaussianity (f_NL) and cosmological parameters.
+# Tracers:
+# - 3x2pt (Galaxy clustering $gg$, cosmic shear $\gamma \gamma$, and galaxy-galaxy lensing $g \gamma$) for an LSST-like survey
+# - Binary black hole (BBH) clustering for an XG detector configuration and its cross-correlations with other tracers ($bb$, $bg$, $b\gamma$)
+#
+# We also forecast constraints on local primordial non-Gaussianity ($f_{\rm{NL}}$).
 
 # %%
 import argparse
@@ -19,6 +21,8 @@ from typing import Callable, Iterator, Literal, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
+import numpy.typing as npt
+import pandas as pd
 from matplotlib.axes import Axes
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +30,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from corrtracers.correlations import AngularClIntegrator
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.cosmology.base import BaseCosmology
+from corrtracers.covariance import cl_matrix_covariance
 from corrtracers.derivatives import angular_cl_derivatives
 from corrtracers.fisher import FisherResult
 from corrtracers.kernel import (
@@ -44,6 +49,10 @@ from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
 from corrtracers.utils import configure_logging
 from corrtracers.windows import GaussianWindow
 
+# %config InlineBackend.figure_format = "retina"
+
+
+# %%
 configure_logging()
 logger = logging.getLogger(__name__)
 
@@ -72,7 +81,7 @@ def compute_cl_matrix(
         cosmology=cosmology,
         ells=ells,
         k=k_arr,
-        method="limber",
+        integrator="limber",
     )
     return integrator.angular_cl_matrix(include_noise=include_noise)
 
@@ -84,14 +93,18 @@ def compute_cl_matrix(
 
 
 # %%
+def get_current_dir() -> Path:
+    try:
+        return Path(__file__).parent
+    except NameError:
+        # __file__ is not defined, e.g., in interactive environments
+        return Path.cwd()
+
+
 class PathsSettings(BaseModel):
-    input_dir: Path = Field(
-        default_factory=lambda: Path(__file__).resolve().parent.parent / "inputs"
-    )
+    input_dir: Path = Field(default_factory=lambda: get_current_dir().parent / "inputs")
     output_dir: Path = Field(
-        default_factory=lambda: (
-            Path(__file__).resolve().parent.parent / "outputs_3x2pt_bbh_fnl"
-        )
+        default_factory=lambda: (get_current_dir().parent / "outputs_3x2pt_bbh_fnl")
     )
 
 
@@ -104,16 +117,17 @@ class CosmologySettings(BaseModel):
     Omega_k: float = 0.0
     m_nu: float = 0.0
     N_eff: float = 3.046
-    universality_relation_p: float = 1.0
+    universality_relation_p: float = 1.6
     f_nl_fiducial: float = 0.0
+    matter_power_spectrum: Literal["linear", "nonlinear"] = "linear"
 
 
 class IntegrationSettings(BaseModel):
     lmin: int = 2
-    lmax: int = 500
+    lmax: int = 1000
     kmin: float = 1e-4
     kmax: float = 100.0
-    npoints: int = 1024
+    npoints: int = 4096
     zmin: float = 1e-3
     zmax_lens_galaxies: float = 1.5
     zmax_source_galaxies: float = 4.0
@@ -125,17 +139,19 @@ class SurveySettings(BaseModel):
     cmb_survey: str = "SO"
     include_cmb_lensing: bool = False
     survey_sky_fraction: float = 0.3466
+    ell_min: int | None = Field(default=None, gt=0)
 
 
 class WeakLensingSettings(BaseModel):
-    shape_noise: float = 0.3
+    shape_noise: float = 0.26
 
 
 class BBHSettings(BaseModel):
+    data_setup: Literal[1, 2, 3] = 3
     n_events: float | None = Field(default=None, gt=0)
-    distance_uncertainty: float = 0.05
+    distance_uncertainty: float | None = Field(default=None, gt=0)
     sky_area_uncertainty_deg2: float = 200.0
-    apply_damping: bool = True
+    apply_damping: bool = False
 
 
 class FisherSettings(BaseModel):
@@ -159,6 +175,7 @@ class NotebookSettings(BaseSettings):
         env_prefix="FISHER_3X2PT_BBH_FNL_",
         env_nested_delimiter="__",
         extra="ignore",
+        toml_file=get_current_dir().parent / "config" / "fisher_3x2pt_bbh_fnl.toml",
     )
 
     paths: PathsSettings = Field(default_factory=PathsSettings)
@@ -181,9 +198,7 @@ class NotebookSettings(BaseSettings):
         parser.add_argument(
             "--config",
             type=Path,
-            default=Path(__file__).resolve().parent.parent
-            / "config"
-            / "fisher_3x2pt_bbh_fnl.toml",
+            default=get_current_dir().parent / "config" / "fisher_3x2pt_bbh_fnl.toml",
             help="Path to TOML config file.",
         )
         parsed, _ = parser.parse_known_args(args=args)
@@ -194,7 +209,15 @@ class NotebookSettings(BaseSettings):
         return cls()
 
 
-settings = NotebookSettings.from_cli()
+settings = NotebookSettings(
+    paths=PathsSettings(output_dir=get_current_dir().parent / "fnl/setup2-p16"),
+    survey=SurveySettings(ell_min=None),
+    cosmology=CosmologySettings(
+        matter_power_spectrum="linear", universality_relation_p=1.6
+    ),
+    bbh=BBHSettings(data_setup=2, distance_uncertainty=None),
+    fisher=FisherSettings(omega_b_active=False, n_s_active=False),
+)
 settings.paths.output_dir.mkdir(parents=True, exist_ok=True)
 
 # Shared tracer parameter across all relevant kernels.
@@ -202,7 +225,7 @@ f_nl_param = Parameter(
     name="f_NL",
     value=settings.cosmology.f_nl_fiducial,
     parameter_type="fnl",
-    latex_label=r"$f_{\mathrm{NL}}$",
+    latex_label="f_{\\mathrm{NL}}",
     is_active=True,
     finite_differencing_step=settings.fisher.delta_f_nl,
     finite_differencing_is_relative=settings.fisher.delta_f_nl_relative,
@@ -219,8 +242,12 @@ def log_1e9_a_s_to_a_s(log_1e9_a_s: float) -> float:
     return float(np.exp(log_1e9_a_s) / 1e9)
 
 
+settings.model_dump()
+
 # %% [markdown]
-# ## Cosmology Setup
+# ## Cosmology setup
+#
+# We set up CAMB with the fiducial cosmological parameters, as well as the redshift arrays for the tracers.
 
 # %%
 logger.info(
@@ -241,10 +268,10 @@ log_1e9_a_s_bounds = (
     a_s_to_log_1e9_a_s(cosmology_params.A_s.bounds[1]),
 )
 log_1e9_a_s_param = Parameter(
-    name="log_1e9_A_s",
+    name="logA_s",
     value=a_s_to_log_1e9_a_s(cosmology_params.A_s.value),
     parameter_type="cosmology",
-    latex_label=r"$\log(10^9 A_s)$",
+    latex_label="\\log(10^9 A_s)",
     bounds=log_1e9_a_s_bounds,
     is_active=settings.fisher.a_s_active,
 )
@@ -256,6 +283,7 @@ cosmology = CAMBCosmology.from_params(
     kmax=settings.integration.kmax,
     lmax=settings.integration.lmax,
     npoints=settings.integration.npoints,
+    matter_power_spectrum=settings.cosmology.matter_power_spectrum,
 )
 
 ells = np.arange(settings.integration.lmin, settings.integration.lmax + 1)
@@ -280,9 +308,9 @@ z_bbh = np.linspace(
 )
 
 # %% [markdown]
-# ## Observable Setup
+# ## Survey setup
 #
-# Create observables for galaxy clustering, weak lensing, BBH clustering, and CMB lensing.
+# We create observables for galaxy clustering, weak lensing, BBH clustering, and CMB lensing.
 
 # %%
 logger.info("Loading '%s' number counts survey", settings.survey.survey_3x2pt)
@@ -299,13 +327,30 @@ else:
     cmb_survey = None
 
 # %% [markdown]
-# ## Defining number density for LSST sources
+# ## Window functions for LSST galaxies
+#
+# In this section, we implement the assumptions outlined in Section 3 of the paper.
+#
+# ### Galaxy number density
+#
+# We implement Eq. (9) of the paper, namely
+#
+# $$
+# n(z) \propto z^2 \exp\left[-\left(\frac{z}{z_0}\right)^\alpha\right]
+# $$
 
 
 # %%
 def lsst_number_density(z: np.ndarray, z0: float, alpha: float) -> np.ndarray:
-    """Example LSST-like galaxy number density distribution."""
-    pdf_no_norm = z**2 * np.exp(-((z / z0) ** alpha))
+    r"""Example LSST-like galaxy number density distribution
+
+    .. math::
+        n(z) \propto z^2 \exp\left[-\left(\frac{z}{z_0}\right)^\alpha\right]
+
+    Eq. (9) of the paper.
+    """
+    arg = (z / z0) ** alpha
+    pdf_no_norm = z**2 * np.exp(-arg)
     norm = np.trapezoid(pdf_no_norm, x=z)
     if norm > 0:
         np.divide(pdf_no_norm, norm, out=pdf_no_norm)
@@ -317,7 +362,9 @@ source_number_density = lsst_number_density(z_source, z0=0.11, alpha=0.68)
 
 
 # %% [markdown]
-# ## Window functions
+# ### Window functions
+#
+# The number density is convolved with per-bin gaussian window functions with redshift-dependent widths.
 
 
 # %%
@@ -341,6 +388,10 @@ def lsst_gaussian_window(
 
 @dataclass
 class LSSTRedshiftBin:
+    """Data class representing a redshift bin for LSST lens or source galaxies.
+    Used to store bin-specific properties and convert to density and weak lensing kernels.
+    """
+
     bin: int
     zc: float
     bias: float
@@ -374,7 +425,7 @@ class LSSTRedshiftBin:
             name=f"b_lsst_{self.bin}",
             value=self.bias,
             parameter_type="bias",
-            latex_label=rf"$b_{{\mathrm{{LSST}},{self.bin}}}$",
+            latex_label=f"b_{{\\mathrm{{LSST}},{self.bin}}}",
         )
         return DensityKernel(z, nz_with_norm, bias_param).apply_window(
             self.gaussian_window
@@ -409,7 +460,9 @@ lsst_lens_samples_bins = [
         zc=row[1],
         number_density=row[2],
         bias=row[3],
-        ell_min=row[4],
+        ell_min=settings.survey.ell_min
+        if settings.survey.ell_min is not None
+        else row[4],
         ell_max=row[5],
         galaxy_type="lens",
     )
@@ -417,7 +470,7 @@ lsst_lens_samples_bins = [
 ]
 
 # --- SOURCE DATA ---
-# Columns: Bin, z_peak, shape_noise, bias, l_min, l_max
+# Columns: Bin, z_peak, number_density, shape_noise?, l_min, l_max
 # Note: n_density (5.4) and noise (0.26) are constant based on the ditto marks
 source_data = np.array(
     [
@@ -435,7 +488,9 @@ lsst_source_samples_bins = [
         zc=row[1],
         number_density=row[2],
         bias=row[3],
-        ell_min=row[4],
+        ell_min=settings.survey.ell_min
+        if settings.survey.ell_min is not None
+        else row[4],
         ell_max=row[5],
         galaxy_type="source",
     )
@@ -444,28 +499,57 @@ lsst_source_samples_bins = [
 num_lens_bins = len(lsst_lens_samples_bins)
 num_source_bins = len(lsst_source_samples_bins)
 
+# Creating bias parameters for each lens bins
+# They will enter the Fisher matrix calculation
 galaxy_bias_params_lens = [
     Parameter(
         name=f"b_g_lens_{bin.bin}",
         value=bin.bias,
         parameter_type="bias",
-        latex_label=rf"$b_{{g,\mathrm{{lens}}}}^{{{bin.bin}}}$",
+        latex_label=f"b_{{\\mathrm{{g,lens}}}}^{{{bin.bin}}}",
         is_active=True,
-        finite_differencing_step=settings.fisher.delta_b_g,
-        finite_differencing_is_relative=settings.fisher.delta_b_g_relative,
     )
     for bin in lsst_lens_samples_bins
 ]
 
 
 # %% [markdown]
-# ## Creating 3x2pt kernels and observables
+# In the cell below, we plot the resulting per-bin number density for the source and lens galaxies. Compare this to Fig. (2) of the paper.
+
 
 # %%
+def plot_number_densities(
+    bins: Sequence[LSSTRedshiftBin],
+    z_lens: npt.NDArray[np.floating],
+    z_source: npt.NDArray[np.floating],
+) -> None:
+    fig, (ax_lens, ax_source) = plt.subplots(1, 2, figsize=(12, 5))
+    for galaxy_bin in bins:
+        if galaxy_bin.galaxy_type == "lens":
+            z = z_lens
+            nz = galaxy_bin.gaussian_window(z)
+            ax_lens.plot(z, nz)
+        elif galaxy_bin.galaxy_type == "source":
+            z = z_source
+            nz = galaxy_bin.gaussian_window(z)
+            ax_source.plot(z, nz)
+    ax_lens.set_title("LSST Lenses")
+    ax_source.set_title("LSST Sources")
+    fig.tight_layout()
 
-# Kernels for galaxy clustering (density + PNG)
+
+plot_number_densities(
+    lsst_lens_samples_bins + lsst_source_samples_bins, z_lens, z_source
+)
+
+# %% [markdown]
+# ### Creating 3x2pt kernels and observables
+#
+# With the window functions and bias parameters set, we can create the 3x2pt kernels that enter the calculation of the angular power spectra.
+
+# %%
 logger.info(
-    "Building 3x2pt kernels: %d lens bins, %d source bins",
+    "Building 3x2pt kernels for %d lens bins, %d source bins",
     num_lens_bins,
     num_source_bins,
 )
@@ -487,6 +571,7 @@ density_kernels_lens = [
         lsst_lens_samples_bins, galaxy_bias_params_lens, strict=True
     )
 ]
+# Add PNG contribution to density kernels
 density_kernels_png_lens = [
     DensityPNGKernel.from_density_kernel(
         kernel,
@@ -497,48 +582,15 @@ density_kernels_png_lens = [
 ]
 
 
-# %% [markdown]
-# ### Plotting the galaxy clustering and weak lensing window functions
-
-
 # %%
-def plot_kernels(
-    ax: Axes,
-    kernels: Sequence[DensityKernel | WeakLensingKernel],
-    **kwargs,
-):
-    for kernel in kernels:
-        ax.plot(kernel.z, kernel.nz)
-    ax.set(**kwargs)
-
-
-fig, (ax_lens, ax_source) = plt.subplots(1, 2)
-plot_kernels(
-    ax_lens,
-    density_kernels_lens,
-    xlabel=r"$z$",
-    ylabel=r"$n(z)$",
-    title="LSST lens galaxies",
-)
-plot_kernels(
-    ax_source,
-    wl_kernels_source,
-    xlabel=r"$z$",
-    ylabel=r"$n(z)$",
-    title="LSST source galaxies",
-)
-fig.tight_layout()
-plt.show()
-
-
 # Observables
 obs_wl_source = [
     WeakLensing(
         survey,
         kernels=[wl_kernel],
         shape_noise=settings.weak_lensing.shape_noise,
-        ell_min=bin.ell_min,
-        ell_max=bin.ell_max,
+        ell_min=bin.ell_min + 1,
+        ell_max=bin.ell_max - 1,
     )
     for wl_kernel, bin in zip(wl_kernels_source, lsst_source_samples_bins, strict=True)
 ]
@@ -547,8 +599,8 @@ obs_g_lens = [
     GalaxyClustering(
         survey,
         kernels=[density_kernel, density_kernel_png],
-        ell_min=bin.ell_min,
-        ell_max=bin.ell_max,
+        ell_min=bin.ell_min + 1,
+        ell_max=bin.ell_max - 1,
     )
     for density_kernel, density_kernel_png, bin in zip(
         density_kernels_lens,
@@ -572,28 +624,91 @@ cls_lsst = compute_cl_matrix(
 print(cls_lsst.shape)
 
 
+# %% [markdown]
+# In the cell below, we plot the impact of $f_{\mathrm{NL}}$ on the 3x2pt angular power spectrum for two representative bins. Compare the plot to Fig. (1) of the paper.
+
+
 # %%
 def plot_3x2pt_cls_for_observable_pair(
-    cls_matrix: np.ndarray, ells: np.ndarray, i: int, j: int
+    fig: plt.Figure,
+    axes: Sequence[Axes],
+    label: str,
+    galaxy_clustering_observable: GalaxyClustering,
+    weak_lensing_observable: WeakLensing,
+    cosmology: BaseCosmology,
+    ells: npt.NDArray,
+    k: npt.NDArray,
 ):
-    fig, (ax_yy, ax_yg, ax_gg) = plt.subplots(1, 3)
+    ax_gg, ax_yg, ax_yy = axes
+    integrator = AngularClIntegrator(
+        observables=[galaxy_clustering_observable, weak_lensing_observable],
+        cosmology=cosmology,
+        ells=ells,
+        k=k,
+        integrator="limber",
+    )
+    cls_matrix = integrator.angular_cl_matrix(include_noise=False)
+    f_sky = [galaxy_clustering_observable.f_sky, weak_lensing_observable.f_sky]
+    cov = cl_matrix_covariance(cls_matrix, ells, f_sky_per_observable=f_sky)
 
-    _i = i * 3 + j
-    ax_yy.loglog(ells, cls_matrix[:, _i, _i])
-    ax_yg.loglog(ells, cls_matrix[:, _i, _i + 1])
-    ax_gg.loglog(ells, cls_matrix[:, _i + 1, _i + 1])
-    ax_yy.set_title("gg")
-    ax_yg.set_title("wlwl")
-    ax_gg.set_title("gwl")
-    plt.show()
+    # Plot gg auto-correlation
+    signal = cls_matrix[:, 0, 0]
+    err = np.sqrt(cov[:, 0, 0, 0, 0])
+    ax_gg.loglog(ells, signal, label=label)
+    ax_gg.fill_between(ells, signal + err, signal - err, alpha=0.3)
+
+    # Plot g\gamma cross-correlation
+    signal = cls_matrix[:, 0, 1]
+    err = np.sqrt(cov[:, 0, 1, 0, 1])
+    ax_yg.loglog(ells, signal, label=label)
+    ax_yg.fill_between(ells, signal + err, signal - err, alpha=0.3)
+
+    # Plot \gamma-\gamma auto-correlation
+    signal = cls_matrix[:, 1, 1]
+    err = np.sqrt(cov[:, 1, 1, 1, 1])
+    ax_yy.loglog(ells, signal, label=label)
+    ax_yy.fill_between(ells, signal + err, signal - err, alpha=0.3)
+
+    ax_yy.set(xlabel=r"$\ell$", ylabel=r"$C^{\gamma \gamma}_\ell$")
+    ax_yg.set(xlabel=r"$\ell$", ylabel=r"$C^{g \gamma}_\ell$")
+    ax_gg.set(xlabel=r"$\ell$", ylabel=r"$C^{g g}_\ell$")
+    ax_yy.legend()
+    ax_gg.legend()
+    ax_yg.legend()
+    fig.tight_layout()
 
 
-# plot_3x2pt_cls_for_observable_pair(cls_lsst, ells, 5, 3)
+fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+fnl_values = [-500, 0, 500]
+ells_plot = np.arange(10, 501)
+for fnl in fnl_values:
+    with f_nl_param.with_value(fnl):
+        plot_3x2pt_cls_for_observable_pair(
+            fig,
+            axes,
+            label=f"$f_{{\\mathrm{{NL}}}}={fnl}$",
+            galaxy_clustering_observable=obs_g_lens[2],  # lens bin 3
+            weak_lensing_observable=obs_wl_source[4],  # source bin 5
+            cosmology=cosmology,
+            ells=ells_plot,
+            k=k_arr,
+        )
+
+# %% [markdown]
+# As we can see from the above plot, the impact of the scale-dependent bias induced by $f_{\mathrm{NL}}$ is only relevant on large scales, for $\ell < 50$. Also, while the cosmic shear power spectrum $C^{\gamma \gamma}_\ell$ is unaffected by the scale-dependent bias (it traces the matter density directly), its addition is relevant in the galaxy-galaxy lensing spectra $C^{g \gamma}_\ell$ which has a different behavior for negative values of $f_{\mathrm{NL}}$ than the galaxy clustering auto-correlation $C^{gg}_\ell$.
+#
+# Note that our error bars are larger than those presented in the paper because we don't perform any binning over $\ell$, see Eq. (10).
 
 # %% [markdown]
 # ## Binary black hole clustering
 #
-# In the next cells, we set up the BBH clustering bins.
+# In the next cells, we set up the BBH clustering bins. We assume that the number density $n(z)$ is proportional to the star formation rate density given by the Madau-Dickinson parametrization,
+#
+# $$
+# \frac{dn}{dz} = \frac{\mathcal{R}(z)}{1 + z}\frac{d V_c}{dz}.
+# $$
+#
+# The number density is convolved with gaussian window functions (in luminosity distance) for each bin. The binning details are shown in Table 3 of the paper.
 
 
 # %%
@@ -615,7 +730,8 @@ def normalized_bbh_number_density(z: np.ndarray, cosmology: BaseCosmology):
     return pdf_no_norm
 
 
-def luminosity_distance_to_redshift(dl: np.ndarray, cosmology: BaseCosmology):
+def luminosity_distance_to_redshift(dl: npt.ArrayLike, cosmology: BaseCosmology):
+    dl = np.asarray(dl)
     z_interp = np.linspace(1e-4, 20, 256)
     dl_interp = cosmology.luminosity_distance(z_interp)
     return np.interp(dl, dl_interp, z_interp)
@@ -623,6 +739,7 @@ def luminosity_distance_to_redshift(dl: np.ndarray, cosmology: BaseCosmology):
 
 @dataclass
 class BBHBin:
+    bin: int
     zc: float
     bias: float
     number_density: float  # arcmin
@@ -649,6 +766,11 @@ class BBHBin:
         """Convolve a number density with a Gaussian window function (in luminosity distance)"""
         dlc = self.dlc(cosmology)
         sigma_dl = dlc * sigma
+        # dlmsigma, dlpsigma = dlc - sigma_dl, dlc + sigma_dl
+        # zlmsigma, zlpsigma = luminosity_distance_to_redshift([dlmsigma, dlpsigma], cosmology)
+        # z_sigma = (zlpsigma - zlmsigma) / 2
+        # z_window = GaussianWindow(z_center=self.zc, sigma=z_sigma)
+        # return z_window(z) * nz
         dl_window = GaussianWindow(dlc, sigma_dl)
         dl = cosmology.luminosity_distance(z)
         jacobian = np.gradient(dl, z)
@@ -667,68 +789,81 @@ class BBHBin:
             name=f"b_bbh_z{self.zc:.2f}",
             value=self.bias,
             parameter_type="bias",
-            latex_label=r"$b_{\mathrm{BBH}}$",
+            latex_label=f"b_{{\\mathrm{{BBH}}}}^{{{self.bin}}}",
         )
         return DensityKernel(z, convolved_nz, bias_param)
 
 
-# Column Format: [Setup, Bin, n_density, l_min, l_max, z_peak, b_GW]
+# Column Format: [Setup, Bin, n_density, l_min, l_max, z_peak, b_GW, sigma_dl]
 # Note: n_density values are in units of arcmin^-2
 data_setup_1 = np.array(
     [
-        [1, 1, 1.14e-05, 2, 30, 0.27, 1.31],
-        [1, 2, 1.14e-05, 2, 30, 0.36, 1.44],
-        [1, 3, 1.14e-05, 2, 30, 0.43, 1.48],
+        [1, 1, 1.14e-05, 2, 30, 0.27, 1.31, 0.13],
+        [1, 2, 1.14e-05, 2, 30, 0.36, 1.44, 0.13],
+        [1, 3, 1.14e-05, 2, 30, 0.43, 1.48, 0.13],
     ]
 )
 data_setup_2 = np.array(
     [
-        [2, 1, 1.14e-04, 2, 60, 0.27, 1.31],
-        [2, 2, 1.14e-04, 2, 60, 0.36, 1.44],
-        [2, 3, 1.14e-04, 2, 60, 0.43, 1.48],
-        [2, 4, 1.60e-04, 2, 60, 0.48, 1.57],
-        [2, 5, 1.60e-04, 2, 60, 0.59, 1.60],
-        [2, 6, 1.60e-04, 2, 60, 0.70, 1.64],
-        [2, 7, 1.60e-04, 2, 60, 0.79, 1.69],
-        [2, 8, 1.60e-04, 2, 60, 0.86, 1.73],
-        [2, 9, 1.60e-04, 2, 60, 0.93, 1.77],
-        [2, 10, 1.60e-04, 2, 60, 0.98, 1.80],
-        [2, 11, 1.60e-04, 2, 60, 1.04, 1.83],
-        [2, 12, 1.60e-04, 2, 60, 1.25, 1.94],
+        [2, 1, 1.14e-04, 2, 60, 0.27, 1.31, 0.13],
+        [2, 2, 1.14e-04, 2, 60, 0.36, 1.44, 0.13],
+        [2, 3, 1.14e-04, 2, 60, 0.43, 1.48, 0.13],
+        [2, 4, 1.60e-04, 2, 60, 0.48, 1.57, 0.13],
+        [2, 5, 1.60e-04, 2, 60, 0.59, 1.60, 0.13],
+        [2, 6, 1.60e-04, 2, 60, 0.70, 1.64, 0.13],
+        [2, 7, 1.60e-04, 2, 60, 0.79, 1.69, 0.13],
+        [2, 8, 1.60e-04, 2, 60, 0.86, 1.73, 0.13],
+        [2, 9, 1.60e-04, 2, 60, 0.93, 1.77, 0.13],
+        [2, 10, 1.60e-04, 2, 60, 0.98, 1.80, 0.13],
+        [2, 11, 1.60e-04, 2, 60, 1.04, 1.83, 0.13],
+        [2, 12, 1.60e-04, 2, 60, 1.25, 1.94, 0.13],
     ]
 )
 data_setup_3 = np.array(
     [
-        [3, 1, 1.14e-03, 2, 90, 0.27, 1.31],
-        [3, 2, 1.14e-03, 2, 90, 0.36, 1.44],
-        [3, 3, 1.14e-03, 2, 90, 0.43, 1.48],
-        [3, 4, 1.60e-03, 2, 90, 0.48, 1.57],
-        [3, 5, 1.60e-03, 2, 90, 0.59, 1.60],
-        [3, 6, 1.60e-03, 2, 90, 0.70, 1.64],
-        [3, 7, 1.60e-03, 2, 90, 0.79, 1.69],
-        [3, 8, 1.60e-03, 2, 90, 0.86, 1.73],
-        [3, 9, 1.60e-03, 2, 90, 0.93, 1.77],
-        [3, 10, 1.60e-03, 2, 90, 0.98, 1.80],
-        [3, 11, 1.60e-03, 2, 90, 1.04, 1.83],
-        [3, 12, 1.60e-03, 2, 90, 1.25, 1.94],
-        [3, 13, 4.20e-03, 2, 57, 1.43, 2.03],
-        [3, 14, 4.20e-03, 2, 57, 1.60, 2.11],
-        [3, 15, 4.20e-03, 2, 57, 1.75, 2.19],
-        [3, 16, 4.20e-03, 2, 57, 1.91, 2.26],
-        [3, 17, 4.20e-03, 2, 57, 2.06, 2.33],
-        [3, 18, 4.20e-03, 2, 57, 2.22, 2.50],
-        [3, 19, 4.20e-03, 2, 57, 2.40, 2.58],
+        [3, 1, 1.14e-03, 2, 90, 0.27, 1.31, 0.05],
+        [3, 2, 1.14e-03, 2, 90, 0.36, 1.44, 0.05],
+        [3, 3, 1.14e-03, 2, 90, 0.43, 1.48, 0.05],
+        [3, 4, 1.60e-03, 2, 90, 0.48, 1.57, 0.05],
+        [3, 5, 1.60e-03, 2, 90, 0.59, 1.60, 0.05],
+        [3, 6, 1.60e-03, 2, 90, 0.70, 1.64, 0.05],
+        [3, 7, 1.60e-03, 2, 90, 0.79, 1.69, 0.05],
+        [3, 8, 1.60e-03, 2, 90, 0.86, 1.73, 0.05],
+        [3, 9, 1.60e-03, 2, 90, 0.93, 1.77, 0.05],
+        [3, 10, 1.60e-03, 2, 90, 0.98, 1.80, 0.05],
+        [3, 11, 1.60e-03, 2, 90, 1.04, 1.83, 0.05],
+        [3, 12, 1.60e-03, 2, 90, 1.25, 1.94, 0.05],
+        [3, 13, 4.20e-03, 2, 57, 1.43, 2.03, 0.05],
+        [3, 14, 4.20e-03, 2, 57, 1.60, 2.11, 0.05],
+        [3, 15, 4.20e-03, 2, 57, 1.75, 2.19, 0.05],
+        [3, 16, 4.20e-03, 2, 57, 1.91, 2.26, 0.05],
+        [3, 17, 4.20e-03, 2, 57, 2.06, 2.33, 0.05],
+        [3, 18, 4.20e-03, 2, 57, 2.22, 2.50, 0.05],
+        [3, 19, 4.20e-03, 2, 57, 2.40, 2.58, 0.05],
     ]
 )
-bbh_bins_setup3 = [
+data_setup = (
+    data_setup_1
+    if settings.bbh.data_setup == 1
+    else data_setup_2
+    if settings.bbh.data_setup == 2
+    else data_setup_3
+)
+logger.info(
+    "Using BBH bin data for setup %d with %d bins",
+    settings.bbh.data_setup,
+    len(data_setup),
+)
+bbh_bins_setup = [
     BBHBin(
+        bin=int(row[1]),
         zc=row[5],
         bias=row[6],
         number_density=row[2],
         ell_min=row[3],
         ell_max=row[4],
     )
-    for row in data_setup_3
+    for row in data_setup
 ]
 
 bbh_bias_params = [
@@ -736,16 +871,20 @@ bbh_bias_params = [
         name=f"b_bbh_{i + 1}",
         value=bin.bias,
         parameter_type="bias",
-        latex_label=rf"$b_{{\mathrm{{BBH}}}}^{{{i + 1}}}$",
+        latex_label=f"b_{{\\mathrm{{BBH}}}}^{{{i + 1}}}",
         is_active=True,
         finite_differencing_step=settings.fisher.delta_b_bbh,
         finite_differencing_is_relative=settings.fisher.delta_b_bbh_relative,
     )
-    for i, bin in enumerate(bbh_bins_setup3)
+    for i, bin in enumerate(bbh_bins_setup)
 ]
 
-logger.info("Building BBH kernels for %d bins (setup 3)", len(bbh_bins_setup3))
-bbh_n_events_from_survey = sum(bin.number_of_sources for bin in bbh_bins_setup3)
+logger.info(
+    "Building BBH kernels for %d bins (setup %d)",
+    len(bbh_bins_setup),
+    settings.bbh.data_setup,
+)
+bbh_n_events_from_survey = sum(bin.number_of_sources for bin in bbh_bins_setup)
 effective_bbh_n_events = (
     settings.bbh.n_events
     if settings.bbh.n_events is not None
@@ -756,35 +895,66 @@ if settings.bbh.n_events is None:
     logger.info("Using BBH n_events from bins: %.6g", effective_bbh_n_events)
 else:
     logger.info("Using configured BBH n_events: %.6g", effective_bbh_n_events)
-bbh_kernels_setup3 = [
+
+bbh_distance_uncertainty_from_setup = data_setup[
+    0, 7
+]  # Assuming all bins in the setup have the same sigma_dl
+bbh_distance_uncertainty = (
+    settings.bbh.distance_uncertainty
+    if settings.bbh.distance_uncertainty is not None
+    else bbh_distance_uncertainty_from_setup
+)
+logger.info("Using BBH distance uncertainty (sigma_dl): %.3f", bbh_distance_uncertainty)
+bbh_kernels_setup = [
     bin.to_kernel(
         z_bbh,
         cosmology,
-        sigma=settings.bbh.distance_uncertainty,
+        sigma=bbh_distance_uncertainty,
         bias=bias_param,
     )
-    for bin, bias_param in zip(bbh_bins_setup3, bbh_bias_params, strict=True)
+    for bin, bias_param in zip(bbh_bins_setup, bbh_bias_params, strict=True)
 ]
-bbh_png_kernels_setup3 = [
+bbh_png_kernels_setup = [
     DensityPNGKernel.from_density_kernel(
         kernel,
         f_NL=f_nl_param,
         p=settings.cosmology.universality_relation_p,
     )
-    for kernel in bbh_kernels_setup3
+    for kernel in bbh_kernels_setup
 ]
+
+
+# %% [markdown]
+# ### Plotting the normalized merger rate density
+
+
+# %%
+def plot_normalized_bbh_number_density(z: np.ndarray, cosmology: BaseCosmology):
+    nz_sfr = normalized_bbh_number_density(z, cosmology)
+    fig, ax = plt.subplots()
+    ax.plot(z, nz_sfr)
+    ax.set(xlabel=r"$z$", ylabel=r"$R_*(z)$")
+    fig.tight_layout()
+
+
+plot_normalized_bbh_number_density(z_bbh, cosmology)
 
 # %% [markdown]
 # ### Plotting the BBH window functions
 
 
 # %%
-fig, ax = plt.subplots()
-plot_kernels(
-    ax, bbh_kernels_setup3, xlabel=r"$z$", ylabel="r$n(z)$", title="BBH setup 3"
-)
-fig.show()
+def plot_bbh_window_functions(kernels: Sequence[DensityKernel]) -> None:
+    fig, ax = plt.subplots()
+    for kernel in kernels:
+        ax.plot(kernel.z, kernel.nz)
 
+    ax.set(xlabel=r"$z$", ylabel=r"$W(z)$")
+    ax.grid()
+    fig.tight_layout()
+
+
+plot_bbh_window_functions(bbh_kernels_setup)
 
 # %% [markdown]
 # ### BBH observables
@@ -801,11 +971,11 @@ obs_bbh = [
             if settings.bbh.apply_damping
             else None
         ),
-        ell_min=bin.ell_min,
-        ell_max=bin.ell_max,
+        ell_min=bin.ell_min + 1,
+        ell_max=bin.ell_max - 1,
     )
     for kernel, kernel_png, bin in zip(
-        bbh_kernels_setup3, bbh_png_kernels_setup3, bbh_bins_setup3, strict=True
+        bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
     )
 ]
 
@@ -824,54 +994,11 @@ else:
 
 
 # %% [markdown]
-# ## Compute Angular Power Spectra
+# ## Calculating the Fisher matrix
 #
-# 3x2pt: gg, wlwl, gwl. BBH: bb, bk. Also compute kk for completeness.
-
-
-# %%
-def compute_pair_cl(obs_i, obs_j) -> np.ndarray:
-    if obs_i is obs_j:
-        integrator = AngularClIntegrator(
-            observables=[obs_i],
-            cosmology=cosmology,
-            ells=ells,
-            k=k_arr,
-            method="limber",
-        )
-        return integrator.angular_cl_matrix(include_noise=False)[:, 0, 0]
-
-    integrator = AngularClIntegrator(
-        observables=[obs_i, obs_j],
-        cosmology=cosmology,
-        ells=ells,
-        k=k_arr,
-        method="limber",
-    )
-    return integrator.angular_cl_matrix(include_noise=False)[:, 0, 1]
-
-
-obs_g = obs_g_lens[0]
-obs_wl = obs_wl_source[0]
-obs_b = obs_bbh[0]
-
-cl_gg = compute_pair_cl(obs_g, obs_g)
-cl_wlwl = compute_pair_cl(obs_wl, obs_wl)
-cl_gwl = compute_pair_cl(obs_g, obs_wl)
-cl_bb = compute_pair_cl(obs_b, obs_b)
-if settings.survey.include_cmb_lensing and obs_k is not None:
-    cl_bk = compute_pair_cl(obs_b, obs_k)
-    cl_kk = compute_pair_cl(obs_k, obs_k)
-else:
-    cl_bk = np.full_like(ells, np.nan, dtype=float)
-    cl_kk = np.full_like(ells, np.nan, dtype=float)
-
-# %% [markdown]
-# ## Fisher Matrix Computation
-#
-# Compute Fisher matrices for:
-# - 3x2pt only (g, wl)
-# - 3x2pt + BBH + CMB lensing (g, wl, b, k)
+# We compute Fisher matrices for:
+# - 3x2pt only $gg, g\gamma$ and $\gamma \gamma$
+# - 3x2pt + BBH, $gg, g\gamma, \gamma \gamma, bg, b\gamma$ and $bb$
 
 
 # %%
@@ -914,15 +1041,10 @@ def log_matrix_condition_number(label: str, matrix: np.ndarray) -> None:
 
 
 # %%
-observables_3x2pt = obs_lsst
+observables_3x2pt = obs_wl_source + obs_g_lens
+observables_full = obs_wl_source + obs_g_lens + obs_bbh
 if settings.survey.include_cmb_lensing and obs_k is not None:
-    observables_full = obs_lsst + obs_bbh + [obs_k]
-else:
-    observables_full = obs_lsst + obs_bbh
-
-f_sky_3x2pt = min_f_sky(observables_3x2pt)
-f_sky_full = min_f_sky(observables_full)
-logger.info("f_sky: 3x2pt=%.4f, full=%.4f", f_sky_3x2pt, f_sky_full)
+    observables_full.append(obs_k)
 
 logger.info(
     "Active parameters: cosmology=%s, f_NL, %d galaxy bias (lens), %d BBH bias",
@@ -968,7 +1090,7 @@ def make_cosmology_context(
 ) -> Callable[[str, float], AbstractContextManager[CAMBCosmology]]:
     @contextmanager
     def with_cosmology(param_name: str, param_value: float) -> Iterator[CAMBCosmology]:
-        if settings.fisher.use_log_1e9_a_s and param_name == "log_1e9_A_s":
+        if settings.fisher.use_log_1e9_a_s and param_name == "logA_s":
             param = base_cosmology_params.A_s
             clipped = float(
                 np.clip(
@@ -1013,14 +1135,14 @@ integrator_3x2pt = AngularClIntegrator(
     cosmology=cosmology,
     ells=ells,
     k=k_arr,
-    method="limber",
+    integrator="limber",
 )
 integrator_full = AngularClIntegrator(
     observables=observables_full,
     cosmology=cosmology,
     ells=ells,
     k=k_arr,
-    method="limber",
+    integrator="limber",
 )
 
 # %%
@@ -1073,6 +1195,48 @@ fisher_3x2pt = FisherResult.from_derivatives(
 )
 log_matrix_condition_number("3x2pt Fisher matrix", fisher_3x2pt.matrix)
 
+
+# %% [markdown]
+# ### Visualing the Fisher matrices
+#
+# In the cell below, we print the values of the diagonal of the Fisher matrix as well as a heatmap (with the diagonals normalized to 1).
+
+
+# %%
+def plot_fisher_matrix(
+    matrix: npt.NDArray, parameters: Sequence[Parameter]
+) -> pd.DataFrame:
+    labels = [param.escaped_latex_label() for param in parameters]
+    diagonals = np.diag(matrix)
+    data = []
+    for param, diag in zip(parameters, diagonals):
+        data.append(
+            {
+                "Parameter": param.name,
+                "Fisher Diagonal": diag,
+            }
+        )
+    normalized = matrix / np.sqrt(np.outer(diagonals, diagonals))
+    nparams = len(parameters)
+    fig, ax = plt.subplots(figsize=(0.5 * nparams, 0.5 * nparams))
+    im = ax.imshow(normalized, cmap="seismic", origin="lower")
+    fig.colorbar(im, ax=ax)
+    ax.set_title("Normalized Fisher Matrix")
+    ax.set_xticks(range(len(labels)))
+    ax.set_yticks(range(len(labels)))
+    ax.set_xticklabels(labels, rotation=45, ha="right")
+    ax.set_yticklabels(labels)
+    fig.tight_layout()
+
+    return pd.DataFrame(
+        data,
+        columns=["Parameter", "Fisher Diagonal"],
+    )
+
+
+_df = plot_fisher_matrix(fisher_3x2pt.matrix, fisher_3x2pt.parameters)
+_df.style.format({"Fisher Diagonal": "{:.3e}"})
+
 # %%
 # Compute derivatives for Fisher parameters (full)
 logger.info("Computing Fisher derivatives (full)")
@@ -1086,8 +1250,6 @@ _, cl_derivatives_full = angular_cl_derivatives(
     cosmology_context=cosmology_context,
 )
 
-# BBH damping is applied via the observable prefactor.
-
 logger.info("Computing full Fisher matrix (%d parameters)", len(active_params_full))
 fisher_full = FisherResult.from_derivatives(
     cl_derivatives=cl_derivatives_full,
@@ -1096,171 +1258,231 @@ fisher_full = FisherResult.from_derivatives(
     ells=ells,
     observables=observables_full,
 )
+
+# %%
 log_matrix_condition_number("full Fisher matrix", fisher_full.matrix)
+_df = plot_fisher_matrix(fisher_full.matrix, fisher_full.parameters)
+_df.style.format({"Fisher Diagonal": "{:.3e}"})
+
 
 # %% [markdown]
-# ## Results Comparison
+# ## Covariance matrices
+
 
 # %%
-logger.info("Computing marginalized errors")
-marg_3x2pt = fisher_3x2pt.marginalized_errors()
-marg_full = fisher_full.marginalized_errors()
+def plot_covariance_matrix(
+    matrix: npt.NDArray, parameters: Sequence[Parameter]
+) -> None:
+    labels = [param.latex_label for param in parameters]
+    diagonals = np.diag(matrix)
+    for param, diag in zip(parameters, diagonals):
+        print(f"sigma({param.name},{param.name}): {np.sqrt(diag):.3e}")
+    normalized = matrix / np.sqrt(np.outer(diagonals, diagonals))
 
-print("=" * 60)
-print("Marginalized 1-sigma errors (ALL parameters, before bias marginalization):")
-print("-" * 60)
-print(f"{'Parameter':<25} {'3x2pt':>15} {'3x2pt+BBH':>15}")
-print("-" * 60)
-for parameter in fisher_3x2pt.parameters:
-    sigma_3x2pt = marg_3x2pt[parameter.name]
-    sigma_full = marg_full.get(parameter.name)
-    full_str = f"{sigma_full:.6g}" if sigma_full is not None else "N/A"
-    print(f"  {parameter.name:<23} {sigma_3x2pt:>15.6g} {full_str:>15}")
-# Print parameters only in full analysis (BBH bias params)
-for parameter in fisher_full.parameters:
-    if parameter.name not in marg_3x2pt:
-        print(f"  {parameter.name:<23} {'N/A':>15} {marg_full[parameter.name]:>15.6g}")
-print("=" * 60)
+    nparams = len(parameters)
+    fig, ax = plt.subplots(figsize=(nparams * 0.8, nparams * 0.8))
+    im = ax.imshow(normalized, cmap="seismic", origin="lower")
+    fig.colorbar(im, ax=ax)
+    ax.set_title("Correlation Matrix")
+    ax.set_xticks(range(len(labels)))
+    ax.set_yticks(range(len(labels)))
+    ax.set_xticklabels(labels, rotation=45, ha="right")
+    ax.set_yticklabels(labels)
+    fig.tight_layout()
 
-# %% [markdown]
-# ### Diagnostic: unmarginalized vs marginalized errors
-#
-# Unmarginalized errors (1/sqrt(F_ii)) show the raw Fisher information on each
-# parameter, ignoring correlations. Comparing with marginalized errors reveals
-# how much information is lost to parameter degeneracies.
 
 # %%
-print("\n" + "=" * 70)
-print("DIAGNOSTIC: Unmarginalized (1/sqrt(F_ii)) vs Marginalized errors")
-print("-" * 70)
-print(
-    f"{'Parameter':<20} {'unmarg 3x2pt':>12} {'marg 3x2pt':>12} {'unmarg full':>12} {'marg full':>12}"
-)
-print("-" * 70)
-for i, parameter in enumerate(fisher_3x2pt.parameters):
-    unmarg_3x2pt = 1.0 / np.sqrt(fisher_3x2pt.matrix[i, i])
-    j_full = next(
-        k for k, p in enumerate(fisher_full.parameters) if p.name == parameter.name
-    )
-    unmarg_full = 1.0 / np.sqrt(fisher_full.matrix[j_full, j_full])
-    print(
-        f"  {parameter.name:<18} {unmarg_3x2pt:>12.6g} {marg_3x2pt[parameter.name]:>12.6g}"
-        f" {unmarg_full:>12.6g} {marg_full[parameter.name]:>12.6g}"
-    )
-for i, parameter in enumerate(fisher_full.parameters):
-    if parameter.name not in marg_3x2pt:
-        unmarg_full = 1.0 / np.sqrt(fisher_full.matrix[i, i])
-        print(
-            f"  {parameter.name:<18} {'N/A':>12} {'N/A':>12}"
-            f" {unmarg_full:>12.6g} {marg_full[parameter.name]:>12.6g}"
+def plot_corner(
+    fisher_results: Sequence[FisherResult],
+    labels: Sequence[str],
+    output_file: str | Path | None = None,
+    num_samples: int = 32_768,
+) -> None:
+    from getdist import plots
+    from getdist.mcsamples import MCSamples
+
+    if len(fisher_results) != len(labels):
+        raise ValueError("Number of Fisher results and labels must match.")
+
+    samples_to_plot = []
+    rng = np.random.default_rng()
+    for result, label in zip(fisher_results, labels):
+        cov = result.covariance()
+        mean = np.asarray([param.value for param in result.parameters])
+        samples_array = rng.multivariate_normal(mean, cov, size=(num_samples,))
+        samples = MCSamples(
+            samples=samples_array,
+            names=[param.name for param in result.parameters],
+            labels=[param.latex_label for param in result.parameters],
+            label=label,
         )
-print("=" * 70)
+        # samples = GaussianND(
+        #     mean=mean,
+        #     cov=result.matrix,
+        #     is_inv_cov=True,
+        #     names=[param.name for param in result.parameters],
+        #     labels=[param.latex_label for param in result.parameters],
+        #     label=label,
+        # )
+        samples_to_plot.append(samples)
+    g = plots.get_subplot_plotter()
+    g.triangle_plot(
+        samples_to_plot,
+        filled=True,
+        legend_labels=labels,
+        legend_loc="upper right",
+        title_limit=1,
+    )
+
+    if output_file is not None:
+        output_file_as_str = str(output_file)
+        g.export(fname=output_file_as_str, dpi=300)
+
+    # if plot_title is not None:
+    #     g.fig.suptitle(plot_title)
+    # g.fig.tight_layout()
+
 
 # %%
-# Correlation matrix for the full Fisher analysis
-cov_full = fisher_full.covariance()
-std_full = np.sqrt(np.diag(cov_full))
-corr_full = cov_full / np.outer(std_full, std_full)
+def uncertainties_table(fisher_result: FisherResult) -> pd.DataFrame:
+    params = fisher_result.parameters
+    fixed_sigma = np.sqrt(1 / np.diag(fisher_result.matrix))
+    cov = fisher_result.covariance()
+    marg_sigma = np.sqrt(np.diag(cov))
+    table_data = []
+    for i, param in enumerate(params):
+        table_data.append(
+            {
+                "Parameter": param.name,
+                "Value": param.value,
+                "Fixed uncertainty": fixed_sigma[i],
+                "Marginalized uncertainty": marg_sigma[i],
+            }
+        )
+    return pd.DataFrame(table_data, index=None)
 
-fnl_idx_full = next(i for i, p in enumerate(fisher_full.parameters) if p.name == "f_NL")
-print("\n" + "=" * 60)
-print("DIAGNOSTIC: Correlation of f_NL with other parameters (full)")
-print("-" * 60)
-for i, parameter in enumerate(fisher_full.parameters):
-    r = corr_full[fnl_idx_full, i]
-    marker = " <-- STRONG" if abs(r) > 0.5 else ""
-    print(f"  {parameter.name:<25} r = {r:+.4f}{marker}")
-print("=" * 60)
-
-# %%
-# Test: full analysis with BBH biases FIXED (not active)
-# This isolates whether BBH data improves f_NL when biases aren't marginalised
-active_params_full_fixed_bbh_bias = (
-    galaxy_bias_params_lens + active_cosmology_params + [f_nl_param]
-)
-fisher_full_fixed_bbh_bias = FisherResult.from_derivatives(
-    cl_derivatives=np.stack(
-        [
-            cl_derivatives_full[i]
-            for i, p in enumerate(fisher_full.parameters)
-            if p.name in {pp.name for pp in active_params_full_fixed_bbh_bias}
-        ],
-        axis=0,
-    ),
-    cl_matrix=cl_matrix_full,
-    parameters=active_params_full_fixed_bbh_bias,
-    ells=ells,
-    observables=observables_full,
-)
-marg_full_fixed_bbh_bias = fisher_full_fixed_bbh_bias.marginalized_errors()
-print("\n" + "=" * 60)
-print("DIAGNOSTIC: f_NL constraint with BBH data but BBH biases FIXED")
-print("-" * 60)
-print(f"  3x2pt only:                   sigma(f_NL) = {marg_3x2pt['f_NL']:.6g}")
-print(
-    f"  3x2pt+BBH (BBH bias fixed):   sigma(f_NL) = {marg_full_fixed_bbh_bias['f_NL']:.6g}"
-)
-print(f"  3x2pt+BBH (BBH bias free):    sigma(f_NL) = {marg_full['f_NL']:.6g}")
-print("=" * 60)
-
-labels = ["3x2pt", "3x2pt+BBH"]
-vals = [marg_3x2pt["f_NL"], marg_full["f_NL"]]
-
-fig, ax = plt.subplots(figsize=(6, 4))
-ax.bar(labels, vals, color=["tab:blue", "tab:orange"])
-ax.set_ylabel(r"$\sigma(f_{\mathrm{NL}})$")
-ax.set_title("Fisher Forecast Comparison")
-fig.tight_layout()
-fig.savefig(settings.paths.output_dir / "sigma_fnl_comparison.png")
 
 # %% [markdown]
-# ## Save Results
+# ### Case 1: 3x2pt observables only
+#
+# #### Parameter uncertainties
+#
+# In the table below, we show the parameter uncertainties while (i) fixing all other parameters to their fiducial values, (ii) marginalizing over them.
+
+# %%
+fisher_3x2pt_sigma_table = uncertainties_table(fisher_3x2pt)
+fisher_3x2pt_sigma_table.style.format(precision=3)
+
+# %% [markdown]
+# #### Corner plot
+#
+# In the cell below, we present a corner plot of the inferred cosmological parameters after marginalizing over the bias parameters. Unlike the previous table, marginalization here is done by computing the Schur complement of the Fisher matrix for the cosmological parameters. We later invert it to get the covariance matrix.
+
+# %%
+fisher_3x2pt_fixed_bias = fisher_3x2pt.fix_bias_parameters()
+fisher_3x2pt_marginalized_bias = fisher_3x2pt.marginalize_bias_parameters()
+
+# %%
+_results = [fisher_3x2pt_fixed_bias, fisher_3x2pt_marginalized_bias]
+_labels = ["3x2pt (fixed bias)", "3x2pt (marginalized bias)"]
+plot_corner(
+    _results,
+    _labels,
+    output_file=settings.paths.output_dir / "corner_3x2pt_bias_fixed_v_marg.png",
+    num_samples=32768,
+)
+
+# %% [markdown]
+# ### Case 2: 3x2pt observables + BBH clustering
+#
+# #### Parameter uncertainties
+#
+# In the table below, we show the parameter uncertainties while (i) fixing all other parameters to their fiducial values, (ii) marginalizing over them.
+
+# %%
+fisher_full_sigma_table = uncertainties_table(fisher_full)
+fisher_full_sigma_table.style.format(precision=3)
+
+# %% [markdown]
+# #### Corner plot
+
+# %%
+fisher_full_marginalized_bias = fisher_full.marginalize_bias_parameters()
+fisher_full_fixed_bias = fisher_full.fix_bias_parameters()
+
+# %%
+_results_full = [fisher_full_fixed_bias, fisher_full_marginalized_bias]
+_labels_full = ["3x2pt + BBH (fixed bias)", "3x2pt + BBH (marginalized bias)"]
+plot_corner(
+    _results_full,
+    labels=_labels_full,
+    output_file=settings.paths.output_dir / "corner_3x2ptBBH_bias_fixed_v_marg.png",
+    num_samples=32768,
+)
+
+# %%
+# nsomegab = [
+#     i for i, param in enumerate(active_params_3x2pt) if param.name in ("Omega_b", "n_s")
+# ]
+# nsomegab
+
+# %%
+# fisher_nsomegab = fisher_3x2pt._fix_indices(nsomegab)
+# fisher_nsomegab_no_bias = fisher_nsomegab.marginalize_bias_parameters()
+# plot_corner(
+#     [fisher_nsomegab_no_bias],
+#     labels=["3x2pt (fixed Omega_b and n_s, no bias)"],
+#     output_file=settings.paths.output_dir
+#     / "corner_3x2pt_fixed_Omega_b_n_s_no_bias.png",
+#     num_samples=32768,
+# )
+
+# %% [markdown]
+# #### Comparing the parameter constraints directly
+#
+# In the plot below, we compare the parameter constraints between the 3x2pt and the 3x2pt + BBH analyses, marginalizing over the bias parameters.
+
+# %%
+_results_full = [fisher_3x2pt_marginalized_bias, fisher_full_marginalized_bias]
+_labels_full = ["3x2pt", "3x2pt + BBH"]
+plot_corner(
+    _results_full,
+    labels=_labels_full,
+    output_file=settings.paths.output_dir / "corner_3x2pt_v_bbh.png",
+    num_samples=32768,
+)
+
+# %% [markdown]
+# ## Saving datasets and run results
 
 # %%
 np.savez(
-    settings.paths.output_dir / "fisher_3x2pt_bbh_fnl_results.npz",
-    include_cmb_lensing=settings.survey.include_cmb_lensing,
+    settings.paths.output_dir / "results.npz",
     ells=ells,
-    cl_gg=cl_gg,
-    cl_wlwl=cl_wlwl,
-    cl_gwl=cl_gwl,
-    cl_bb=cl_bb,
-    cl_bk=cl_bk,
-    cl_kk=cl_kk,
-    f_sky_3x2pt=f_sky_3x2pt,
-    f_sky_full=f_sky_full,
     fisher_matrix_3x2pt=fisher_3x2pt.matrix,
     fisher_matrix_full=fisher_full.matrix,
     parameter_names=np.array([parameter.name for parameter in fisher_full.parameters]),
     parameter_values=np.array(
         [parameter.value for parameter in fisher_full.parameters]
     ),
-    sigma_marg_3x2pt=np.array(
-        [marg_3x2pt[parameter.name] for parameter in fisher_3x2pt.parameters]
-    ),
-    sigma_marg_full=np.array(
-        [marg_full[parameter.name] for parameter in fisher_full.parameters]
-    ),
+    errors_fixed_3x2pt=fisher_3x2pt_sigma_table["Fixed uncertainty"].to_numpy(),
+    errors_marginalized_3x2pt=fisher_3x2pt_sigma_table[
+        "Marginalized uncertainty"
+    ].to_numpy(),
+    errors_fixed_full=fisher_full_sigma_table["Fixed uncertainty"].to_numpy(),
+    errors_marginalized_full=fisher_full_sigma_table[
+        "Marginalized uncertainty"
+    ].to_numpy(),
 )
 
-fisher_3x2pt_no_bias = fisher_3x2pt.marginalize_bias_parameters()
-marg_3x2pt_no_bias = fisher_3x2pt_no_bias.marginalized_errors()
-fisher_full_no_bias = fisher_full.marginalize_bias_parameters()
-marg_full_no_bias = fisher_full_no_bias.marginalized_errors()
+fisher_3x2pt_sigma_table.to_csv(
+    settings.paths.output_dir / "fisher_3x2pt_sigma_table.csv", index=False
+)
+fisher_full_sigma_table.to_csv(
+    settings.paths.output_dir / "fisher_full_sigma_table.csv", index=False
+)
 
-print("\n" + "=" * 60)
-print("1-sigma errors AFTER marginalizing over bias parameters:")
-print("-" * 60)
-print(f"{'Parameter':<25} {'3x2pt':>15} {'3x2pt+BBH':>15}")
-print("-" * 60)
-for parameter in fisher_full_no_bias.parameters:
-    sigma_3x2pt = marg_3x2pt_no_bias.get(parameter.name)
-    sigma_full = marg_full_no_bias[parameter.name]
-    s3 = f"{sigma_3x2pt:.6g}" if sigma_3x2pt is not None else "N/A"
-    print(f"  {parameter.name:<23} {s3:>15} {sigma_full:>15.6g}")
-print("=" * 60)
-
-settings_dump_path = settings.paths.output_dir / "fisher_3x2pt_bbh_fnl_settings.json"
+settings_dump_path = settings.paths.output_dir / "settings.json"
 settings_dump_path.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
 
 logger.info("Settings saved to %s", settings_dump_path)
