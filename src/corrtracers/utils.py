@@ -5,7 +5,40 @@ from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
+from numba import njit, prange
 from scipy.interpolate import CubicSpline
+
+
+@njit(cache=True, parallel=True)
+def batch_interp(
+    x_grid: npt.NDArray, y_grid: npt.NDArray, x_new: npt.NDArray
+) -> npt.NDArray:
+    """
+    Numba optimized batch linear interpolation.
+
+    Parameters
+    ----------
+    x_grid : ndarray
+        Grid x values, shape (n_batch, n_grid)
+    y_grid : ndarray
+        Grid y values, shape (n_batch, n_grid)
+    x_new : ndarray
+        Target x values, shape (n_batch, n_target)
+
+    Returns
+    -------
+    out : ndarray
+        Interpolated values, shape (n_batch, n_target)
+    """
+    n_batch = x_grid.shape[0]
+    n_out = x_new.shape[1]
+    out = np.empty((n_batch, n_out), dtype=y_grid.dtype)
+
+    for i in prange(n_batch):  # type: ignore[misc]
+        # np.interp is supported natively in Numba
+        out[i, :] = np.interp(x_new[i], x_grid[i], y_grid[i])
+
+    return out
 
 
 def decompose_separable_projection(f: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
@@ -74,82 +107,51 @@ def decompose_separable_projection(f: npt.NDArray) -> tuple[npt.NDArray, npt.NDA
     return g, h
 
 
-def decompose_separable_batched(f: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
+def decompose_separable_batched_low_rank(
+    f: npt.NDArray,
+    n_modes: int,
+) -> tuple[npt.NDArray, npt.NDArray]:
     """
-    Decomposes a multi-dimensional array f into two factors g and h using SVD,
-    assuming f factorizes as f(..., x, y) ~ g(..., x) * h(y).
+    Decompose a batched array into a truncated low-rank SVD expansion.
 
-    This function treats the last dimension as the global shared coordinate 'y'
-    and the second-to-last dimension as the local coordinate 'x'. All preceding
-    dimensions are treated as batch dimensions.
-
-    The sign ambiguity of the SVD is resolved by enforcing that the sum of h(y)
-    is positive.
+    This generalizes `decompose_separable_batched` by returning the first
+    `n_modes` separable components of the global SVD of the reshaped array.
 
     Parameters
     ----------
     f : npt.NDArray
         Input array of shape (*batch_shape, nx, ny). Must be at least 2D.
-        Represents the function values f(x, y) across multiple batches.
+    n_modes : int
+        Number of separable modes to retain. Must be positive.
 
     Returns
     -------
-    g : npt.NDArray
-        Array of shape (*batch_shape, nx). Represents the x-dependent component
-        combined with the amplitude of the signal.
-    h : npt.NDArray
-        Array of shape (ny,). Represents the normalized, global y-dependent
-        component.
-
-    Raises
-    ------
-    ValueError
-        If the input array `f` has fewer than 2 dimensions.
-
-    Notes
-    -----
-    This implementation reshapes the input into a "tall" matrix of shape
-    (Batch * Nx, Ny) to perform a single SVD. This ensures that the extracted
-    h(y) vector is the optimal least-squares fit across the entire dataset
-    simultaneously.
+    g_modes : npt.NDArray
+        Array of shape (n_modes, *batch_shape, nx). Each slice along the first
+        axis contains the x-dependent factor for one retained SVD mode, scaled
+        by its singular value.
+    h_modes : npt.NDArray
+        Array of shape (n_modes, ny). Each row contains the corresponding
+        y-dependent factor, with its sign fixed so that the row sum is positive.
     """
     if f.ndim < 2:
         raise ValueError(f"Input array must be at least 2D, got shape {f.shape}")
+    if n_modes < 1:
+        raise ValueError(f"n_modes must be positive, got {n_modes}")
 
-    # 1. Capture Dimensions
     *batch_shape, nx, ny = f.shape
-
-    # 2. Stack dimensions for Global SVD
-    # Reshape to (Batch * Nx, Ny). We merge all batch and x dimensions
-    # to find the single best 'h' vector that satisfies all data.
     f_stacked = f.reshape(-1, ny)
+    u, s, vt = np.linalg.svd(f_stacked, full_matrices=False)
 
-    # 3. Perform SVD
-    # full_matrices=False is optimized for non-square matrices
-    U, S, Vt = np.linalg.svd(f_stacked, full_matrices=False)
+    n_modes = min(n_modes, s.shape[0])
+    g_modes = (u[:, :n_modes] * s[:n_modes]).T.reshape(n_modes, *batch_shape, nx)
+    h_modes = vt[:n_modes, :].copy()
 
-    # 4. Extract Rank-1 Components
-    sigma = S[0]  # The dominant singular value
-    u_vec = U[:, 0]  # The combined batch+x variation
-    v_vec = Vt[0, :]  # The global y variation (h)
+    signs = np.where(np.sum(h_modes, axis=1) < 0.0, -1.0, 1.0)
+    g_modes *= signs.reshape((n_modes,) + (1,) * (g_modes.ndim - 1))
+    h_modes *= signs[:, None]
 
-    # 5. Enforce Positivity Constraint
-    # We check if the integral (sum) of the vector is negative.
-    # If so, we flip both vectors to maintain mathematical equality
-    # while satisfying the physical constraint that h(y) > 0.
-    if np.sum(v_vec) < 0:
-        v_vec *= -1
-        u_vec *= -1
-
-    # 6. Reshape and Scale
-    # Reshape g back to (*batch_shape, nx)
-    g = u_vec.reshape(*batch_shape, nx)
-    h = v_vec
-
-    # Assign the amplitude (sigma) to g(x), leaving h(y) normalized.
-    g = g * sigma
-
-    return g, h
+    return g_modes, h_modes
 
 
 def create_array(

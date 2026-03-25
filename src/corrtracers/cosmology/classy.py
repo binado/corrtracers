@@ -614,6 +614,12 @@ class CLASSCosmology(BaseCosmology):
             [self.quantities.cosmo.comoving_distance(zi) for zi in np.atleast_1d(z)]
         ).squeeze()
 
+    def conformal_time(self, z: npt.ArrayLike) -> npt.NDArray:
+        z = np.asarray(z)
+        return np.array(
+            [self.quantities.cosmo.conformal_time(zi) for zi in np.atleast_1d(z)]
+        ).squeeze()
+
     def hubble_parameter(
         self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
     ) -> npt.NDArray:

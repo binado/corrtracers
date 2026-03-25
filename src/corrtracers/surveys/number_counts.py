@@ -62,13 +62,10 @@ from typing import TYPE_CHECKING, Callable, Literal
 import numpy as np
 import numpy.typing as npt
 
-
 if TYPE_CHECKING:
     from corrtracers.cosmology.base import BaseCosmology
 
-from corrtracers.constants import SPEED_OF_LIGHT
 from corrtracers.surveys.base import DATA_DIR, STERADIANS_IN_DEGREES_SQUARED, Survey
-from corrtracers.utils import safe_interpolate
 
 
 def compute_number_counts_z3_approximation(
@@ -360,15 +357,6 @@ def nbar_to_dndz(
     return nbar * dvolume_dz
 
 
-def _load_sdss_data(filepath: Path, sky_area: float) -> tuple[npt.NDArray, npt.NDArray]:
-    """Load SDSS survey data."""
-    data = np.loadtxt(filepath, skiprows=1)
-    cz = data[:, 0]
-    nbar = data[:, 2]
-    z = cz / SPEED_OF_LIGHT
-    return z, nbar
-
-
 def _load_DESI_data(filepath: Path, sky_area: float) -> tuple[npt.NDArray, npt.NDArray]:
     """Load DESI survey data."""
     data = np.loadtxt(filepath, skiprows=1)
@@ -422,13 +410,6 @@ def _load_LSST_data(filepath: Path, sky_area: float) -> tuple[npt.NDArray, npt.N
     nbar = nbar * (0.7**3 / 1.0e6)
 
     return z, nbar
-
-
-def interpolate_survey_data(
-    z_data: npt.NDArray, nz_data: npt.NDArray, z_arr: npt.NDArray, **kwargs
-) -> npt.NDArray:
-    z_arr = np.atleast_1d(z_arr)
-    return safe_interpolate(z_data, nz_data, z_arr, **kwargs)
 
 
 @dataclass(frozen=True)

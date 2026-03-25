@@ -1,13 +1,250 @@
 """Fisher Matrix computation for angular power spectra."""
 
+import json
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List
+from typing import TYPE_CHECKING, Sequence
 
+import h5py
 import numpy as np
 import numpy.typing as npt
+from numba import njit, prange
 
-from corrtracers.params import ParameterList
+from corrtracers.params import Parameter, ParameterList
+
+if TYPE_CHECKING:
+    from corrtracers.observables import Observable
+
+
+def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
+    """Invert C_ell matrix for each ell using Cholesky decomposition."""
+    try:
+        n = cl_matrix.shape[-1]
+        cho = np.linalg.cholesky(cl_matrix)
+        cho_inv = np.linalg.solve(cho, np.eye(n, dtype=np.float64))
+        return np.swapaxes(cho_inv, -1, -2) @ cho_inv
+    except np.linalg.LinAlgError as e:
+        warnings.warn(
+            f"Cholesky decomposition failed for C_ell matrix: {e}"
+            "Falling back to pseudo-inverse",
+        )
+        return np.linalg.pinv(cl_matrix)
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def _invert_cl_matrix_masked_numba(
+    cl_matrix: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.floating],
+    ell_min_per_obs: npt.NDArray[np.floating],
+    ell_max_per_obs: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    """Invert per-ell active observable block and scatter into full matrix."""
+    n_ell = cl_matrix.shape[0]
+    n_obs = cl_matrix.shape[1]
+
+    for iell in prange(n_ell):  # type: ignore[misc]
+        ell = ells[iell]
+
+        active_idx = np.empty(n_obs, dtype=np.int64)
+        n_active = 0
+        for obs_idx in range(n_obs):
+            if ell_min_per_obs[obs_idx] <= ell <= ell_max_per_obs[obs_idx]:
+                active_idx[n_active] = obs_idx
+                n_active += 1
+
+        out[iell] = 0.0
+        if n_active == 0:
+            continue
+
+        cl_active = np.empty((n_active, n_active), dtype=cl_matrix.dtype)
+        for i in range(n_active):
+            oi = active_idx[i]
+            for j in range(n_active):
+                oj = active_idx[j]
+                cl_active[i, j] = cl_matrix[iell, oi, oj]
+
+        cl_active_inv = np.linalg.inv(cl_active)
+        for i in range(n_active):
+            oi = active_idx[i]
+            for j in range(n_active):
+                oj = active_idx[j]
+                out[iell, oi, oj] = cl_active_inv[i, j]
+
+
+def invert_cl_matrix_masked(
+    cl_matrix: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.floating],
+    ell_min_per_obs: npt.NDArray[np.floating],
+    ell_max_per_obs: npt.NDArray[np.floating],
+) -> npt.NDArray[np.floating]:
+    """Invert per-ell active observable covariance blocks."""
+    out = np.empty_like(cl_matrix, dtype=np.float64)
+    try:
+        _invert_cl_matrix_masked_numba(
+            cl_matrix, ells, ell_min_per_obs, ell_max_per_obs, out
+        )
+    except (np.linalg.LinAlgError, SystemError) as e:
+        warnings.warn(
+            f"Masked C_ell inversion failed: {e}. Falling back to pseudo-inverse."
+        )
+        n_ell = cl_matrix.shape[0]
+        out[:] = 0.0
+        for iell in range(n_ell):
+            ell = ells[iell]
+            active_idx = np.where((ell_min_per_obs <= ell) & (ell <= ell_max_per_obs))[
+                0
+            ]
+            if active_idx.size == 0:
+                continue
+            active_block = cl_matrix[iell][np.ix_(active_idx, active_idx)]
+            active_inv = np.linalg.pinv(active_block)
+            out[iell][np.ix_(active_idx, active_idx)] = active_inv
+    return out
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def _fisher_matrix_trace(
+    cl_inv: npt.NDArray[np.floating],
+    cl_derivatives: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.floating],
+    ell_min_per_obs: npt.NDArray[np.floating],
+    ell_max_per_obs: npt.NDArray[np.floating],
+    f_sky_per_obs: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    n_params = cl_derivatives.shape[0]
+    n_ells = ells.shape[0]
+    n_obs = cl_inv.shape[-1]
+
+    fisher_per_ell = np.zeros((n_ells, n_params, n_params), dtype=out.dtype)
+
+    for iell in prange(n_ells):  # type: ignore[misc]
+        ell = ells[iell]
+
+        active_idx = np.empty(n_obs, dtype=np.int64)
+        n_active = 0
+        for r in range(n_obs):
+            if ell_min_per_obs[r] <= ell <= ell_max_per_obs[r]:
+                active_idx[n_active] = r
+                n_active += 1
+
+        if n_active == 0:
+            continue
+
+        Cinv = cl_inv[iell]
+        weight = ells[iell] + 0.5
+        M = np.empty((n_params, n_obs, n_obs), dtype=out.dtype)
+
+        for i in range(n_params):
+            dCi = cl_derivatives[i, iell]
+            np.dot(Cinv, dCi, out=M[i])
+
+        for i in range(n_params):
+            for j in range(i, n_params):
+                tr = 0.0
+                for ar in range(n_active):
+                    r = active_idx[ar]
+                    for ac in range(n_active):
+                        c = active_idx[ac]
+                        if f_sky_per_obs[r] < f_sky_per_obs[c]:
+                            f_sky_rc = f_sky_per_obs[r]
+                        else:
+                            f_sky_rc = f_sky_per_obs[c]
+                        tr += f_sky_rc * M[i, r, c] * M[j, c, r]
+
+                val = tr * weight
+                fisher_per_ell[iell, i, j] += val
+                if j != i:
+                    fisher_per_ell[iell, j, i] += val
+
+    out[:] = 0.0
+    for iell in range(n_ells):
+        out += fisher_per_ell[iell]
+
+
+def _fisher_matrix_core(
+    cl_matrix: npt.NDArray[np.floating],
+    cl_derivatives: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.floating],
+    ell_min_per_obs: npt.NDArray[np.floating],
+    ell_max_per_obs: npt.NDArray[np.floating],
+    f_sky_per_obs: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    if np.all(ell_min_per_obs <= ells[0]) and np.all(ell_max_per_obs >= ells[-1]):
+        cl_inv = invert_cl_matrix(cl_matrix)
+    else:
+        cl_inv = invert_cl_matrix_masked(
+            cl_matrix, ells, ell_min_per_obs, ell_max_per_obs
+        )
+    _fisher_matrix_trace(
+        cl_inv,
+        cl_derivatives,
+        ells,
+        ell_min_per_obs,
+        ell_max_per_obs,
+        f_sky_per_obs,
+        out,
+    )
+
+
+def _ell_limits_from_observables(
+    ells: npt.NDArray,
+    n_obs: int,
+    observables: Sequence["Observable"],
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Build per-observable ell limits with defaults from the global ell range."""
+    global_ell_min = float(ells[0])
+    global_ell_max = float(ells[-1])
+    ell_min_per_obs = np.full(n_obs, global_ell_min, dtype=np.float64)
+    ell_max_per_obs = np.full(n_obs, global_ell_max, dtype=np.float64)
+
+    if len(observables) != n_obs:
+        raise ValueError(
+            "observables must have length matching cl_matrix shape[-1]. "
+            f"Expected {n_obs}, got {len(observables)}."
+        )
+
+    for iobs, obs in enumerate(observables):
+        obs_ell_min = global_ell_min if obs.ell_min is None else float(obs.ell_min)
+        obs_ell_max = global_ell_max if obs.ell_max is None else float(obs.ell_max)
+        if obs_ell_min > obs_ell_max:
+            raise ValueError(
+                f"Observable index {iobs} has ell_min={obs_ell_min} greater than "
+                f"ell_max={obs_ell_max}."
+            )
+        ell_min_per_obs[iobs] = obs_ell_min
+        ell_max_per_obs[iobs] = obs_ell_max
+
+    return ell_min_per_obs, ell_max_per_obs
+
+
+def _f_sky_per_obs_from_observables(
+    observables: Sequence["Observable"],
+    n_obs: int,
+) -> npt.NDArray[np.float64]:
+    """Build per-observable sky fractions from observable survey metadata."""
+    if len(observables) != n_obs:
+        raise ValueError(
+            "observables must have length matching cl_matrix shape[-1]. "
+            f"Expected {n_obs}, got {len(observables)}."
+        )
+
+    f_sky_per_obs = np.empty(n_obs, dtype=np.float64)
+    for iobs, obs in enumerate(observables):
+        f_sky = float(obs.f_sky)
+        if not np.isfinite(f_sky):
+            raise ValueError(f"Observable index {iobs} has non-finite f_sky={f_sky}.")
+        if not (0.0 < f_sky <= 1.0):
+            raise ValueError(
+                f"Observable index {iobs} has invalid f_sky={f_sky}; expected "
+                "0 < f_sky <= 1."
+            )
+        f_sky_per_obs[iobs] = f_sky
+
+    return f_sky_per_obs
 
 
 @dataclass
@@ -19,39 +256,88 @@ class FisherResult:
     ----------
     matrix : npt.NDArray
         Fisher matrix with shape (n_params, n_params)
-    parameter_names : List[str]
-        Names of parameters in order
-    parameter_values : List[float]
-        Fiducial values of parameters in order
+    parameters : Sequence[Parameter]
+        Parameters in derivative/Fisher-matrix order
     ells : npt.NDArray
         Multipole array used in calculation
-    f_sky : float
-        Sky fraction used in calculation
     """
 
     matrix: npt.NDArray
-    parameter_names: List[str]
-    parameter_values: List[float]
+    parameters: Sequence[Parameter]
     ells: npt.NDArray
-    f_sky: float
+
+    def __post_init__(self) -> None:
+        self.parameters = tuple(self.parameters)
+        if self.matrix.shape != (self.n_params, self.n_params):
+            raise ValueError(
+                "matrix must have shape (n_params, n_params); got "
+                f"{self.matrix.shape} for n_params={self.n_params}."
+            )
 
     @property
     def n_params(self) -> int:
         """Number of parameters."""
-        return len(self.parameter_names)
+        return len(self.parameters)
 
-    def covariance(self) -> npt.NDArray:
+    def covariance(
+        self,
+        *,
+        condition_threshold: float = 1e10,
+        rcond: float | None = None,
+        inverse_residual_threshold: float = 1e-6,
+    ) -> npt.NDArray:
         """
         Compute parameter covariance matrix.
+
+        This method uses a numerically robust strategy:
+        - attempt a direct inverse first and validate it via residual
+        - fall back to pseudo-inverse only if direct inversion fails or is unstable
+        - report ill-conditioning through warnings, without automatically discarding
+          weak-but-finite modes
 
         Returns
         -------
         npt.NDArray
-            Inverse of Fisher matrix (covariance matrix)
+            Covariance matrix derived from the Fisher matrix.
         """
-        return np.linalg.inv(self.matrix)
+        if rcond is None:
+            # Align with numpy's machine-precision scale by default.
+            rcond = np.finfo(np.float64).eps * max(self.matrix.shape)
 
-    def marginalized_errors(self) -> Dict[str, float]:
+        cond = float(np.linalg.cond(self.matrix))
+        try:
+            cov = np.linalg.inv(self.matrix)
+            identity = np.eye(self.n_params, dtype=np.float64)
+            residual = float(np.linalg.norm(self.matrix @ cov - identity, ord=np.inf))
+
+            if np.isfinite(residual) and residual <= inverse_residual_threshold:
+                if not np.isfinite(cond) or cond > condition_threshold:
+                    warnings.warn(
+                        "Fisher matrix is ill-conditioned "
+                        f"(cond={cond:.3e} > {condition_threshold:.3e}), "
+                        "but direct inverse residual is acceptable "
+                        f"(||F F^-1 - I||_inf={residual:.3e}).",
+                        RuntimeWarning,
+                    )
+                return cov
+
+            warnings.warn(
+                "Direct Fisher inverse appears numerically unstable "
+                f"(||F F^-1 - I||_inf={residual:.3e} > "
+                f"{inverse_residual_threshold:.3e}); "
+                f"using pseudo-inverse with rcond={rcond:.3e}.",
+                RuntimeWarning,
+            )
+        except np.linalg.LinAlgError as e:
+            warnings.warn(
+                "Fisher matrix inversion failed "
+                f"({e}); using pseudo-inverse with rcond={rcond:.3e}.",
+                RuntimeWarning,
+            )
+
+        return np.linalg.pinv(self.matrix, rcond=rcond, hermitian=True)
+
+    def marginalized_errors(self) -> dict[str, float]:
         """
         Compute 1-sigma marginalized errors.
 
@@ -60,16 +346,16 @@ class FisherResult:
 
         Returns
         -------
-        Dict[str, float]
+        dict[str, float]
             Parameter name to marginalized 1-sigma error
         """
         cov = self.covariance()
         return {
-            name: float(np.sqrt(cov[i, i]))
-            for i, name in enumerate(self.parameter_names)
+            parameter.name: float(np.sqrt(cov[i, i]))
+            for i, parameter in enumerate(self.parameters)
         }
 
-    def conditional_errors(self) -> Dict[str, float]:
+    def conditional_errors(self) -> dict[str, float]:
         """
         Compute 1-sigma conditional (fixed) errors.
 
@@ -78,54 +364,156 @@ class FisherResult:
 
         Returns
         -------
-        Dict[str, float]
+        dict[str, float]
             Parameter name to conditional 1-sigma error
         """
         return {
-            name: float(1.0 / np.sqrt(self.matrix[i, i]))
-            for i, name in enumerate(self.parameter_names)
+            parameter.name: float(1.0 / np.sqrt(self.matrix[i, i]))
+            for i, parameter in enumerate(self.parameters)
+        }
+
+    @staticmethod
+    def _parameter_to_dict(parameter: Parameter) -> dict[str, object]:
+        return {
+            "name": parameter.name,
+            "value": parameter.value,
+            "parameter_type": parameter.parameter_type,
+            "latex_label": parameter.latex_label,
+            "bounds": parameter.bounds,
+            "is_active": parameter.is_active,
+            "finite_differencing_step": parameter.finite_differencing_step,
+            "finite_differencing_is_relative": parameter.finite_differencing_is_relative,
         }
 
     def to_file(self, path: Path) -> None:
         """
-        Save Fisher result to .npz file.
+        Save Fisher result to HDF5.
 
         Parameters
         ----------
         path : Path
-            Output file path (should end in .npz)
+            Output file path (typically .h5)
         """
-        np.savez(
-            path,
-            matrix=self.matrix,
-            ells=self.ells,
-            f_sky=self.f_sky,
-            parameter_names=self.parameter_names,
-            parameter_values=self.parameter_values,
+        parameters_json = json.dumps(
+            [self._parameter_to_dict(parameter) for parameter in self.parameters]
         )
+        with h5py.File(path, "w") as f:
+            f.create_dataset("matrix", data=self.matrix)
+            f.create_dataset("ells", data=self.ells)
+            f.attrs["parameters_json"] = parameters_json
 
-    @classmethod
-    def from_file(cls, path: Path) -> "FisherResult":
+    def _fix_indices(self, fixed_indices: Sequence[int]) -> "FisherResult":
         """
-        Load Fisher result from .npz file.
+        Return a new FisherResult with specified indices fixed.
 
         Parameters
         ----------
-        path : Path
-            Input file path
+        fixed_indices : Sequence[int]
+            Indices of parameters to fix
 
         Returns
         -------
         FisherResult
-            Loaded Fisher result
+            New FisherResult with fixed parameters removed
         """
-        data = np.load(path)
-        return cls(
-            matrix=data["matrix"],
-            parameter_names=list(data["parameter_names"]),
-            parameter_values=list(data["parameter_values"]),
-            ells=data["ells"],
-            f_sky=float(data["f_sky"]),
+        if not fixed_indices:
+            return self
+
+        fixed_indices = tuple(sorted(set(fixed_indices)))
+        keep = tuple(i for i in range(self.n_params) if i not in fixed_indices)
+        if not keep:
+            raise ValueError("Cannot fix all parameters.")
+
+        matrix = self.matrix[np.ix_(keep, keep)]
+        parameters = tuple(self.parameters[i] for i in keep)
+        return FisherResult(
+            matrix=matrix,
+            parameters=parameters,
+            ells=self.ells,
+        )
+
+    def fix_parameters(self, parameters: Sequence[Parameter]) -> "FisherResult":
+        """
+        Return a new FisherResult with specified parameters fixed.
+
+        Parameters
+        ----------
+        parameters : Sequence[Parameter]
+            Parameters to fix (matched by name)
+
+        Returns
+        -------
+        FisherResult
+            New FisherResult with specified parameters removed
+        """
+        parameter_names_to_fix = {p.name for p in parameters}
+        fixed_indices = [
+            i
+            for i, parameter in enumerate(self.parameters)
+            if parameter.name in parameter_names_to_fix
+        ]
+        return self._fix_indices(fixed_indices)
+
+    def fix_bias_parameters(self) -> "FisherResult":
+        """
+        Return a new FisherResult with bias parameters fixed.
+
+        Returns
+        -------
+        FisherResult
+            New FisherResult with bias parameters removed
+        """
+        bias_indices = [
+            i
+            for i, parameter in enumerate(self.parameters)
+            if parameter.is_bias_parameter
+        ]
+        return self._fix_indices(bias_indices)
+
+    def _marginalize_over_indices(
+        self, marginalized_indices: Sequence[int]
+    ) -> tuple[npt.NDArray[np.float64], tuple[int, ...]]:
+        marginalized = tuple(sorted(set(marginalized_indices)))
+        if not marginalized:
+            return np.array(self.matrix, copy=True), tuple(range(self.n_params))
+
+        keep = tuple(i for i in range(self.n_params) if i not in marginalized)
+        if not keep:
+            raise ValueError("Cannot marginalize over all parameters.")
+
+        fisher_kk = self.matrix[np.ix_(keep, keep)]
+        fisher_km = self.matrix[np.ix_(keep, marginalized)]
+        fisher_mk = self.matrix[np.ix_(marginalized, keep)]
+        fisher_mm = self.matrix[np.ix_(marginalized, marginalized)]
+        reduced = fisher_kk - fisher_km @ np.linalg.inv(fisher_mm) @ fisher_mk
+        return reduced, keep
+
+    def marginalize_bias_parameters(self) -> "FisherResult":
+        """
+        Marginalize over parameters with ``parameter_type='bias'``.
+
+        Returns
+        -------
+        FisherResult
+            Fisher result for non-bias parameters only.
+        """
+        bias_indices = [
+            i
+            for i, parameter in enumerate(self.parameters)
+            if parameter.is_bias_parameter
+        ]
+        if not bias_indices:
+            return FisherResult(
+                matrix=np.array(self.matrix, copy=True),
+                parameters=self.parameters,
+                ells=np.array(self.ells, copy=True),
+            )
+
+        reduced_matrix, keep_indices = self._marginalize_over_indices(bias_indices)
+        return FisherResult(
+            matrix=reduced_matrix,
+            parameters=tuple(self.parameters[i] for i in keep_indices),
+            ells=np.array(self.ells, copy=True),
         )
 
     @classmethod
@@ -133,10 +521,9 @@ class FisherResult:
         cls,
         cl_derivatives: npt.NDArray,
         cl_matrix: npt.NDArray,
-        parameter_names: List[str],
-        parameter_values: List[float],
+        parameters: Sequence[Parameter],
         ells: npt.NDArray,
-        f_sky: float = 1.0,
+        observables: Sequence["Observable"],
     ) -> "FisherResult":
         """
         Compute Fisher result from C_ell derivatives.
@@ -147,28 +534,132 @@ class FisherResult:
             Derivative array with shape (n_params, n_ell, n_obs, n_obs)
         cl_matrix : npt.NDArray
             C_ell matrix with shape (n_ell, n_obs, n_obs)
-        parameter_names : List[str]
-            Parameter names in order
-        parameter_values : List[float]
-            Fiducial parameter values in order
+        parameters : Sequence[Parameter]
+            Parameters in order, matching ``cl_derivatives``
         ells : npt.NDArray
             Multipole array
-        f_sky : float
-            Sky fraction
+        observables : Sequence[Observable]
+            Observables in the same order as ``cl_matrix``. Their
+            per-observable ``ell_min``/``ell_max`` values are used to gate
+            multipole ranges and sky fractions in the Fisher sum.
 
         Returns
         -------
         FisherResult
             Complete Fisher result
         """
-        fisher_matrix = compute_fisher_matrix(cl_derivatives, cl_matrix, ells, f_sky)
-        return cls(
-            matrix=fisher_matrix,
-            parameter_names=parameter_names,
-            parameter_values=parameter_values,
+        n_params_expected = len(parameters)
+        n_params_provided = cl_derivatives.shape[0]
+        if n_params_provided != n_params_expected:
+            raise ValueError(
+                f"Shape mismatch: cl_derivatives has {n_params_provided} parameters "
+                f"in first dimension, but {n_params_expected} parameters were provided."
+            )
+        if observables is None:
+            raise ValueError(
+                "observables are required to compute per-observable f_sky."
+            )
+        matrix = fisher_matrix(
+            cl_matrix=cl_matrix,
+            cl_derivatives=cl_derivatives,
             ells=ells,
-            f_sky=f_sky,
+            observables=observables,
         )
+        return cls(
+            matrix=matrix,
+            parameters=parameters,
+            ells=ells,
+        )
+
+
+def fisher_matrix(
+    cl_matrix: npt.NDArray,
+    cl_derivatives: npt.NDArray,
+    ells: npt.NDArray,
+    observables: Sequence["Observable"],
+) -> npt.NDArray:
+    """
+    Compute Fisher Matrix from C_ell derivatives.
+
+    Wrapper around low-level implementation for easier import.
+
+    Parameters
+    ----------
+    cl_matrix : npt.NDArray
+        C_ell matrix with shape (n_ell, n_obs, n_obs)
+    cl_derivatives : npt.NDArray
+        Derivative array with shape (n_params, n_ell, n_obs, n_obs)
+    ells : npt.NDArray
+        Multipole array
+    observables : Sequence[Observable]
+        Observables in the same order as ``cl_matrix``. Their
+        ``ell_min``/``ell_max`` values define per-observable multipole masks.
+
+    Returns
+    -------
+    npt.NDArray
+        Fisher matrix with shape (n_params, n_params)
+    """
+    if observables is None:
+        raise ValueError("observables are required to compute per-observable f_sky.")
+
+    n_params = cl_derivatives.shape[0]
+    n_obs = cl_matrix.shape[-1]
+    ell_min_per_obs, ell_max_per_obs = _ell_limits_from_observables(
+        ells=ells, n_obs=n_obs, observables=observables
+    )
+    f_sky_per_obs = _f_sky_per_obs_from_observables(
+        observables=observables, n_obs=n_obs
+    )
+    out = np.empty((n_params, n_params), dtype=np.float64)
+    _fisher_matrix_core(
+        cl_matrix,
+        cl_derivatives,
+        ells,
+        ell_min_per_obs,
+        ell_max_per_obs,
+        f_sky_per_obs,
+        out,
+    )
+    return out
+
+
+def compute_fisher_matrix_masked(
+    cl_derivatives: npt.NDArray,
+    cl_matrix: npt.NDArray,
+    ells: npt.NDArray,
+    ell_min_per_obs: npt.NDArray,
+    ell_max_per_obs: npt.NDArray,
+    f_sky_per_obs: npt.ArrayLike | float = 1.0,
+) -> npt.NDArray:
+    """
+    Compute Fisher matrix with explicit per-observable ell limits.
+
+    ``f_sky_per_obs`` may be a scalar (expanded to all observables) or
+    an explicit vector with shape ``(n_obs,)``.
+    """
+    n_params = cl_derivatives.shape[0]
+    n_obs = cl_matrix.shape[-1]
+    if np.isscalar(f_sky_per_obs):
+        f_sky_arr = np.full(n_obs, float(f_sky_per_obs), dtype=np.float64)
+    else:
+        f_sky_arr = np.asarray(f_sky_per_obs, dtype=np.float64)
+        if f_sky_arr.shape != (n_obs,):
+            raise ValueError(
+                "f_sky_per_obs must have shape (n_obs,). "
+                f"Expected {(n_obs,)}, got {f_sky_arr.shape}."
+            )
+    out = np.empty((n_params, n_params), dtype=np.float64)
+    _fisher_matrix_core(
+        cl_matrix,
+        cl_derivatives,
+        ells,
+        np.asarray(ell_min_per_obs, dtype=np.float64),
+        np.asarray(ell_max_per_obs, dtype=np.float64),
+        f_sky_arr,
+        out,
+    )
+    return out
 
 
 def compute_fisher_matrix(
@@ -238,7 +729,7 @@ def compute_fisher_analysis(
     cl_matrix: npt.NDArray,
     ells: npt.NDArray,
     parameters: ParameterList,
-    f_sky: float = 1.0,
+    observables: Sequence["Observable"],
 ) -> FisherResult:
     """
     Compute complete Fisher analysis from ParameterList.
@@ -256,8 +747,9 @@ def compute_fisher_analysis(
         Multipole array
     parameters : ParameterList
         Parameter list with cosmology and tracer parameters
-    f_sky : float
-        Sky fraction
+    observables : Sequence[Observable]
+        Observables in the same order as ``cl_matrix``. Their
+        ``ell_min``/``ell_max`` values define per-observable multipole masks.
 
     Returns
     -------
@@ -272,7 +764,6 @@ def compute_fisher_analysis(
     """
     active_params = parameters.active_params()
     names = [p.name for p in active_params]
-    values = [p.value for p in active_params]
 
     # Validate that cl_derivatives shape matches active parameters
     n_params_expected = len(active_params)
@@ -284,12 +775,13 @@ def compute_fisher_analysis(
             f"in first dimension, but {n_params_expected} active parameters "
             f"provided in ParameterList. Active parameters: {names}"
         )
+    if observables is None:
+        raise ValueError("observables are required to compute per-observable f_sky.")
 
     return FisherResult.from_derivatives(
         cl_derivatives=cl_derivatives,
         cl_matrix=cl_matrix,
-        parameter_names=names,
-        parameter_values=values,
+        parameters=active_params,
         ells=ells,
-        f_sky=f_sky,
+        observables=observables,
     )

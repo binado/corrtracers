@@ -12,7 +12,7 @@ Create a top-hat binned kernel:
 >>> from corrtracers.windows import TopHatWindow
 >>> from corrtracers.kernel import DensityKernel
 >>> window = TopHatWindow(z_center=0.1, z_width=0.05)
->>> kernel = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+>>> kernel = DensityKernel.from_survey(survey, bias=1.5)
 >>> binned_kernel = kernel.apply_window(window)
 
 Create Gaussian-smoothed tomographic bins:
@@ -106,6 +106,7 @@ class TopHatWindow(WindowFunction):
         """Validate that the bin width is positive."""
         if self.z_width <= 0.0:
             raise ValueError(f"z_width must be positive, got {self.z_width}")
+
     @property
     def z_min(self) -> float:
         """Lower edge of the bin."""

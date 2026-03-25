@@ -3,20 +3,163 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, Sequence
 
 import numpy as np
 import numpy.typing as npt
+from numba import njit, prange
 
 from corrtracers.cosmology import BaseCosmology
+from corrtracers.integrator import (
+    FFTLogSourceTermIntegrator,
+    LimberSourceTermIntegrator,
+    SourceTermIntegrator,
+)
 from corrtracers.tracers import TracerType
 
 if TYPE_CHECKING:
+    from corrtracers.kernel import Kernel
     from corrtracers.observables import Observable
 
 TWO_OVER_PI: Final[float] = 2 / np.pi
 FOUR_PI: Final[float] = 4 * np.pi
+TWO_PI_SQUARED: Final[float] = 2 * np.pi**2
+
+
+@njit(cache=True, fastmath=True)
+def angular_cl_limber(
+    source_1: npt.NDArray,
+    source_2: npt.NDArray,
+    pk: npt.NDArray,
+    k: npt.NDArray,
+    ell: int,
+    dlogk: float,
+) -> float:
+    n = k.shape[0]
+    ai = source_1[0] * source_2[0] * pk[0] / k[0] ** 2
+    out = 0.0
+    for i in range(n - 1):
+        aip1 = source_1[i + 1] * source_2[i + 1] * pk[i + 1] / k[i + 1] ** 2
+        out += 0.5 * dlogk * (ai + aip1)
+        ai = aip1
+
+    out *= TWO_PI_SQUARED / (ell + 0.5)
+    return out
+
+
+@njit(cache=True, fastmath=True)
+def angular_cl_fftlog(
+    source_1: npt.NDArray,
+    source_2: npt.NDArray,
+    pk: npt.NDArray,
+    k: npt.NDArray,
+    dlogk: float,
+) -> float:
+    n = k.shape[0]
+    ai = source_1[0] * source_2[0] * pk[0]
+    out = 0.0
+    for i in range(n - 1):
+        aip1 = source_1[i + 1] * source_2[i + 1] * pk[i + 1]
+        out += 0.5 * dlogk * (ai + aip1)
+        ai = aip1
+
+    out *= FOUR_PI
+    return out
+
+
+@njit(cache=True, fastmath=True)
+def angular_cl(
+    source_1: npt.NDArray,
+    source_2: npt.NDArray,
+    pk: npt.NDArray,
+    k: npt.NDArray,
+    ell: int,
+    dlogk: float,
+    use_limber_approximation: bool = True,
+) -> float:
+    if use_limber_approximation:
+        return angular_cl_limber(source_1, source_2, pk, k, ell, dlogk)
+    return angular_cl_fftlog(source_1, source_2, pk, k, dlogk)
+
+
+@njit(cache=True, parallel=True, fastmath=True)
+def integrate_source_term_pairs(
+    sources: npt.NDArray[np.floating],
+    pk: npt.NDArray[np.floating],
+    k: npt.NDArray[np.floating],
+    ells: npt.NDArray[np.integer],
+    dlogk: float,
+    out: npt.NDArray[np.floating],
+    use_limber_approximation: bool = True,
+) -> None:
+    """Integrate all kernel source-term pairs into base spectra."""
+    n_sources = sources.shape[1]
+    n_ell = ells.shape[0]
+    for iell in prange(n_ell):  # type: ignore[misc]
+        ell = ells[iell]
+        for i in range(n_sources):
+            for j in range(i, n_sources):
+                result = angular_cl(
+                    sources[iell, i],
+                    sources[iell, j],
+                    pk,
+                    k,
+                    ell,
+                    dlogk,
+                    use_limber_approximation=use_limber_approximation,
+                )
+                out[iell, i, j] = result
+                out[iell, j, i] = result
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def assemble_cl_matrix_from_kernel_pairs(
+    source_term_pairs: npt.NDArray[np.floating],
+    kernel_to_obs: npt.NDArray[np.integer],
+    obs_prefactor: npt.NDArray[np.floating],
+    kernel_amplitude: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    """Assemble observable C_ell matrix from kernel-pair base spectra."""
+    n_kernel = kernel_to_obs.shape[0]
+    n_ell = out.shape[0]
+
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        out[ell_idx] = 0.0
+
+        for ka in range(n_kernel):
+            oi = int(kernel_to_obs[ka])
+            for kb in range(ka, n_kernel):
+                oj = int(kernel_to_obs[kb])
+                pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
+                # Upper-triangle kernel iteration needs a factor of 2 for
+                # off-diagonal kernel pairs that contribute to the same
+                # observable auto-spectrum.
+                symmetry = 2.0 if (oi == oj and ka != kb) else 1.0
+                val = (
+                    source_term_pairs[ell_idx, ka, kb]
+                    * kernel_amplitude[ka]
+                    * kernel_amplitude[kb]
+                    * pref
+                    * symmetry
+                )
+                out[ell_idx, oi, oj] += val
+                if oi != oj:
+                    out[ell_idx, oj, oi] += val
+
+
+@njit(cache=True, parallel=True, fastmath=True)
+def add_noise_to_cl_matrix(
+    cl_matrix: npt.NDArray[np.floating], noise: npt.NDArray[np.floating]
+) -> None:
+    """Add noise to the diagonal of the C_ell matrix in-place."""
+    n_ell = cl_matrix.shape[0]
+    n_obs = cl_matrix.shape[1]
+    for iell in prange(n_ell):
+        for iobs in range(n_obs):
+            cl_matrix[iell, iobs, iobs] += noise[iell, iobs]
 
 
 @dataclass
@@ -55,7 +198,7 @@ class AngularPowerSpectrum:
 
     Methods
     -------
-    filename(ells)
+    filename
         Generate output filename following the naming convention
 
     Examples
@@ -68,27 +211,27 @@ class AngularPowerSpectrum:
     >>> # Create observables
     >>> cosmology = CAMBCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density_kernel = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[density_kernel])
-    >>> vel_kernel = PeculiarVelocityKernel.from_survey(cosmology, survey, alpha=0.2)
-    >>> obs_u = PeculiarVelocity(cosmology, survey, kernels=[vel_kernel])
+    >>> density_kernel = DensityKernel.from_survey(survey, bias=1.5)
+    >>> obs_g = GalaxyClustering(survey, kernels=[density_kernel])
+    >>> vel_kernel = PeculiarVelocityKernel.from_survey(survey)
+    >>> obs_u = PeculiarVelocity(survey, kernels=[vel_kernel])
     >>>
     >>> # Compute C_ell
-    >>> cl_ug = compute_angular_cl(obs_u, obs_g, cosmology, ells, k_arr)
+    >>> cl_ug = compute_angular_cl(obs_u, obs_g, ells, k_arr)
     >>>
     >>> # Store in dataclass using tracer types
     >>> spectrum = AngularPowerSpectrum(
     ...     cl=cl_ug,
     ...     ells=ells,
-    ...     tracer_type_i=tracer_u.tracer_type,
-    ...     tracer_type_j=tracer_g.tracer_type,
+    ...     tracer_type_i=obs_u.tracer_type,
+    ...     tracer_type_j=obs_g.tracer_type,
     ...     method="fftlog",
     ...     survey="DESI"
     ... )
     >>>
     >>> # Access metadata
     >>> print(spectrum.label)  # "gu" (alphabetically sorted)
-    >>> print(spectrum.filename(ells))  # "cls_gu_fftlog_survey=DESI.npy"
+    >>> print(spectrum.filename)  # "cls_gu_fftlog_survey=DESI.npz"
     >>> print(spectrum.is_auto_correlation)  # False
     """
 
@@ -236,17 +379,17 @@ class AngularPowerSpectrum:
         Returns
         -------
         str
-            Filename for saving C_ell as .npy file
+            Filename for saving C_ell as .npz file
 
         Examples
         --------
         Survey-dependent:
-            cls_ug_fftlog_survey=DESI.npy
-            cls_gg_limber_survey=LSST.npy
+            cls_ug_fftlog_survey=DESI.npz
+            cls_gg_limber_survey=LSST.npz
 
         Survey-independent:
-            cls_bb_fftlog.npy
-            cls_kk_limber.npy
+            cls_bb_fftlog.npz
+            cls_kk_limber.npz
         """
         if self.survey:
             return f"cls_{self.label}_{self.method}_{self.survey}.npz"
@@ -254,9 +397,10 @@ class AngularPowerSpectrum:
             return f"cls_{self.label}_{self.method}.npz"
 
 
+# DEPRECATED
 def compute_angular_cl(
-    obs_i: "Observable",
-    obs_j: "Observable",
+    obs_i: Observable,
+    obs_j: Observable,
     ells: npt.NDArray,
     k: npt.NDArray,
     **kwargs,
@@ -303,12 +447,12 @@ def compute_angular_cl(
     >>> from corrtracers.observables import GalaxyClustering
     >>> from corrtracers.kernel import DensityKernel
     >>> from corrtracers.surveys import NumberCountsSurvey
-    >>> from corrtracers.cosmology import CCLCosmology
+    >>> from corrtracers.cosmology import CAMBCosmology
     >>> # Setup observables
-    >>> cosmology = CCLCosmology(...)
+    >>> cosmology = CAMBCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> galaxy = GalaxyClustering(cosmology, survey, kernels=[density])
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
+    >>> galaxy = GalaxyClustering(survey, kernels=[density])
     >>> # Compute C_ell
     >>> ells = np.arange(2, 1001)
     >>> k_grid = np.logspace(-4, 1, 500)
@@ -333,9 +477,10 @@ def compute_angular_cl(
     return c_ells * prefactor
 
 
+# DEPRECATED
 def compute_angular_cl_limber(
-    tracer_i: "Observable",
-    tracer_j: "Observable",
+    tracer_i: Observable,
+    tracer_j: Observable,
     cosmology: BaseCosmology,
     ells: npt.NDArray,
     z_arr: npt.NDArray,
@@ -389,11 +534,10 @@ def compute_angular_cl_limber(
     >>> from corrtracers.cosmology import CAMBCosmology
     >>> from corrtracers.surveys import NumberCountsSurvey, CMBLensingSurvey
     >>> # Setup observables
-    >>> cosmology = CAMBCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> obs_g = GalaxyClustering(cosmology, survey, kernels=[DensityKernel.from_survey(cosmology, survey, bias=1.5)])
+    >>> obs_g = GalaxyClustering(survey, kernels=[DensityKernel.from_survey(survey, bias=1.5)])
     >>> cmb_survey = CMBLensingSurvey(z_source=1100)
-    >>> obs_k = CMBLensing(cosmology, cmb_survey, kernels=[CMBLensingKernel(cosmology, z_source=1100)])
+    >>> obs_k = CMBLensing(cmb_survey, kernels=[CMBLensingKernel(z_star=1100)])
     >>> # Compute C_ell with Limber
     >>> ells = np.arange(10, 2001)
     >>> z_arr = np.linspace(1e-3, 1100, 1024)  # Mpc
@@ -421,3 +565,219 @@ def compute_angular_cl_limber(
     res = np.trapezoid(integrand, x=chi_arr, axis=-1)
     prefactor = tracer_i.ell_prefactor(ells) * tracer_j.ell_prefactor(ells)
     return res * prefactor
+
+
+def kernel_amplitudes(kernels: Sequence[Kernel]) -> npt.NDArray:
+    """
+    Extract the amplitude factors for each kernel.
+
+    Parameters
+    ----------
+    kernels : Sequence[Kernel]
+        List of kernel instances for which to extract amplitudes
+
+    Returns
+    -------
+    npt.NDArray
+        Array of shape (n_kernels,) containing the amplitude factor for each kernel.
+        This includes any bias factors or other multiplicative constants defined by
+        the kernel, but does not include the k- and ell-dependent parts of the kernel.
+
+    Examples
+    --------
+    >>> from corrtracers.kernel import DensityKernel, CMBLensingKernel
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> cosmology = CAMBCosmology(...)
+    >>> density_kernel = DensityKernel.from_survey(survey, bias=1.5)
+    >>> lensing_kernel = CMBLensingKernel(z_star=1100)
+    >>> kernels = [density_kernel, lensing_kernel]
+    >>> amplitudes = kernel_amplitudes(kernels)
+    """
+    return np.array([kernel.amplitude() for kernel in kernels], dtype=np.float64)
+
+
+class AngularClIntegrator:
+    def __init__(
+        self,
+        observables: Sequence[Observable],
+        ells: npt.ArrayLike,
+        k: npt.ArrayLike,
+        cosmology: BaseCosmology,
+        integrator: Literal["fftlog", "limber"] | SourceTermIntegrator = "limber",
+    ):
+        if isinstance(integrator, str):
+            if integrator == "limber":
+                self._integrator: SourceTermIntegrator = LimberSourceTermIntegrator()
+            else:
+                self._integrator = FFTLogSourceTermIntegrator()
+            self.method: str = integrator
+        else:
+            self._integrator = integrator
+            self.method = (
+                "limber"
+                if isinstance(integrator, LimberSourceTermIntegrator)
+                else "fftlog"
+            )
+
+        self.observables = observables
+        self.cosmology = cosmology
+        self.ells = np.asarray(ells)
+        self.k = np.asarray(k)
+
+    def clear(self) -> None:
+        """Clear cached properties to free memory."""
+        for attr in [
+            "kernels",
+            "kernel_to_observable_mapping",
+            "kernel_source_terms",
+            "kernel_amplitudes",
+            "kernel_source_term_pairs",
+        ]:
+            if attr in self.__dict__:
+                del self.__dict__[attr]
+
+    def set_cosmology(
+        self, cosmology: BaseCosmology, *, clear_cache: bool = True
+    ) -> None:
+        self.cosmology = cosmology
+        if clear_cache:
+            self.clear()
+
+    @cached_property
+    def kernels(self) -> tuple[Kernel, ...]:
+        return tuple(kernel for obs in self.observables for kernel in obs.kernels)
+
+    @cached_property
+    def kernel_to_observable_mapping(self) -> npt.NDArray[np.int32]:
+        """Create a mapping from kernel index to observable index."""
+        kernel_to_obs = []
+        for iobs, obs in enumerate(self.observables):
+            for _ in obs.kernels:
+                kernel_to_obs.append(iobs)
+        return np.asarray(kernel_to_obs, dtype=np.int32)
+
+    @cached_property
+    def kernel_source_terms(self) -> npt.NDArray:
+        return self._integrator(self.kernels, self.cosmology, self.ells, self.k)
+
+    @cached_property
+    def kernel_amplitudes(self) -> npt.NDArray:
+        return kernel_amplitudes(self.kernels)
+
+    @cached_property
+    def kernel_source_term_pairs(self) -> npt.NDArray:
+        n_kernels = len(self.kernels)
+        n_ells = self.ells.shape[0]
+        out = np.empty((n_ells, n_kernels, n_kernels), dtype=np.float64)
+        pk = self.cosmology.primordial_power_spectrum(self.k)
+        dlogk = np.log(self.k[1] / self.k[0])
+        use_limber_approximation = self.method == "limber"
+        integrate_source_term_pairs(
+            self.kernel_source_terms,
+            pk,
+            self.k,
+            self.ells,
+            dlogk,
+            out,
+            use_limber_approximation=use_limber_approximation,
+        )
+        return out
+
+    def observable_ell_prefactors(self) -> npt.NDArray:
+        return np.stack(
+            [obs.ell_prefactor(self.ells) for obs in self.observables], axis=-1
+        )
+
+    def observable_noise_spectra(self) -> npt.NDArray:
+        return np.stack(
+            [obs.noise_spectrum(self.ells, self.cosmology) for obs in self.observables],
+            axis=-1,
+        )
+
+    def angular_cl_matrix(self, include_noise: bool = True) -> npt.NDArray:
+        source_term_pairs = self.kernel_source_term_pairs
+        amplitudes = self.kernel_amplitudes
+        ell_prefactors = self.observable_ell_prefactors()
+        n_ells = self.ells.shape[0]
+        n_obs = len(self.observables)
+        out = np.empty((n_ells, n_obs, n_obs), dtype=np.float64)
+        assemble_cl_matrix_from_kernel_pairs(
+            source_term_pairs,
+            self.kernel_to_observable_mapping,
+            ell_prefactors,
+            amplitudes,
+            out,
+        )
+
+        if include_noise:
+            noise = self.observable_noise_spectra()
+            add_noise_to_cl_matrix(out, noise)
+        return out
+
+
+def angular_cl_matrix(
+    observables: Sequence[Observable],
+    cosmology: BaseCosmology,
+    ells: npt.ArrayLike,
+    k: npt.ArrayLike,
+    integrator: Literal["fftlog", "limber"] | SourceTermIntegrator = "fftlog",
+) -> npt.NDArray:
+    r"""
+    Compute the full matrix of angular power spectra C_ell^{ij} for a list of observables.
+
+    Parameters
+    ----------
+    observables : Sequence[Observable]
+        List of observable instances to compute cross-correlations for.
+    cosmology : BaseCosmology
+        Cosmology instance used to evaluate power spectra and comoving distances.
+    ells : npt.ArrayLike
+        Array of multipole moments to compute.
+    k : npt.ArrayLike
+        Common k grid for integration in 1/Mpc (only used for the "fftlog" integrator).
+    integrator : {"fftlog", "limber"} or SourceTermIntegrator, default="fftlog"
+        Integration method to use. "fftlog" performs full integration via spherical
+        Bessel transforms, while "limber" uses the Limber approximation. A custom
+        :class:`SourceTermIntegrator` instance may also be provided.
+
+    Returns
+    -------
+    npt.NDArray
+        3D array of shape (n_ells, n_observables, n_observables) containing C_ell^{ij}.
+
+    Notes
+    -----
+    The resulting array is symmetric along the last two axes (C_ell^{ij} = C_ell^{ji}).
+    The diagonal elements correspond to auto-correlations (C_ell^{ii}).
+
+    Examples
+    --------
+    >>> from corrtracers.observables import GalaxyClustering, CMBLensing
+    >>> from corrtracers.kernel import DensityKernel, CMBLensingKernel
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> from corrtracers.params import CosmologyParams
+    >>> from corrtracers.surveys import NumberCountsSurvey, CMBLensingSurvey
+    >>> from corrtracers.bias import Parameter
+    >>> # Setup cosmology
+    >>> cosmology = CAMBCosmology.from_params(CosmologyParams.defaults())
+    >>> # Setup galaxy clustering observable
+    >>> survey = NumberCountsSurvey.from_file("DESI")
+    >>> bias = Parameter(name="b1", value=1.5, parameter_type="bias", latex_label=r"$b_1$")
+    >>> obs_g = GalaxyClustering(survey, kernels=[DensityKernel.from_survey(survey, bias=bias)])
+    >>> # Setup CMB lensing observable
+    >>> cmb_survey = CMBLensingSurvey()
+    >>> obs_k = CMBLensing(cmb_survey, kernels=[CMBLensingKernel(z_star=1100)])
+    >>> # Compute full matrix of C_ell
+    >>> observables = [obs_g, obs_k]
+    >>> ells = np.arange(2, 2001)
+    >>> k_grid = np.logspace(-4, 1, 500)
+    >>> cl_matrix_fftlog = angular_cl_matrix(observables, cosmology, ells, k_grid, integrator="fftlog")
+    """
+    cl_integrator = AngularClIntegrator(
+        observables=observables,
+        cosmology=cosmology,
+        ells=ells,
+        k=k,
+        integrator=integrator,
+    )
+    return cl_integrator.angular_cl_matrix(include_noise=True)

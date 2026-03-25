@@ -41,22 +41,15 @@ def test_number_counts_survey_from_file(
     """Test loading NumberCountsSurvey from file."""
     survey = NumberCountsSurvey.from_file(survey_name, cosmology)
 
-    assert isinstance(survey, NumberCountsSurvey)
     assert survey.name == survey_name
-    assert survey.z.size > 0
-    assert survey.nz.size > 0
     assert survey.z.size == survey.nz.size
-    assert survey.sky_area > 0
 
-    # Check normalization
-    # The normalized_nz should integrate to roughly 1
     norm = np.trapezoid(survey.normalized_nz, survey.z)
     assert np.isclose(norm, 1.0)
 
-    # Check total number
     total_number = np.trapezoid(survey.nz, survey.z)
     assert np.isclose(total_number, survey.total_number)
-    assert survey.total_number > 0
+    assert survey.shot_noise() == pytest.approx(survey.sky_area / survey.total_number)
 
 
 def test_number_counts_survey_unknown(cosmology: "BaseCosmology") -> None:
@@ -71,14 +64,12 @@ def test_cmb_lensing_survey_from_file(survey_enum: CMBLensingNoiseData) -> None:
     survey_name = survey_enum.name
     survey = CMBLensingSurvey.from_noise_file(survey_name)
 
-    assert isinstance(survey, CMBLensingSurvey)
     assert survey.name == survey_name
 
-    # Check interpolation
     ells = np.linspace(100, 2000, 10)
     noise = survey.noise_spectrum(ells)
-    assert noise.shape == ells.shape
     assert np.all(noise > 0)
+    assert np.all(np.isfinite(noise))
 
 
 def test_cmb_lensing_survey_unknown() -> None:
@@ -89,19 +80,16 @@ def test_cmb_lensing_survey_unknown() -> None:
 
 def test_gw_survey_from_file(cosmology: "BaseCosmology") -> None:
     """Test loading GWSurvey from file."""
-    # GWSurvey requires a cosmology instance for distance calculations
     n_events = 1000
     survey = GWSurvey.from_gwtc_file(cosmology, n_events=n_events)
 
-    assert isinstance(survey, GWSurvey)
     assert survey.name == "GWTC"
     assert survey.n_events == n_events
     assert survey.total_number == n_events
     assert survey.sky_area == 4 * np.pi
 
-    # Check data loaded
-    assert survey.z.size > 0
-    assert survey.nz.size > 0
+    assert np.isclose(np.trapezoid(survey.nz, survey.z), n_events, rtol=2e-2)
+    assert np.all(survey.nz >= 0)
 
 
 def test_shot_noise_calculation() -> None:

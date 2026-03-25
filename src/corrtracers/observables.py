@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from corrtracers.constants import SPEED_OF_LIGHT
-from corrtracers.cosmology import BaseCosmology, CAMBCosmology
+from corrtracers.cosmology import BaseCosmology
 from corrtracers.kernel import (
     CMBLensingKernel,
     DensityKernel,
@@ -19,6 +19,7 @@ from corrtracers.kernel import (
     PeculiarVelocityKernel,
     WeakLensingKernel,
 )
+from corrtracers.params import Parameter
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey, Survey
 from corrtracers.tracers import TracerType
 
@@ -49,18 +50,20 @@ class Observable(ABC, Generic[S]):
         Survey data (can be any Survey subclass)
     kernels : list[Kernel]
         List of kernel contributions
+    ell_min : float | None
+        Optional minimum multipole to include in Fisher analyses
+    ell_max : float | None
+        Optional maximum multipole to include in Fisher analyses
     _total_kernel : KernelInterpolator | None
         Cached summed kernel
 
     Examples
     --------
-    >>> from corrtracers.cosmology import CCLCosmology
     >>> from corrtracers.surveys import NumberCountsSurvey
     >>> from corrtracers.kernel import DensityKernel
-    >>> cosmology = CCLCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
+    >>> number_counts = NumberCounts(survey, kernels=[density])
     >>> ells = np.arange(2, 1001)
     >>> kernel = number_counts.compute_kernel(ells)
     """
@@ -69,32 +72,48 @@ class Observable(ABC, Generic[S]):
 
     def __init__(
         self,
-        cosmology: BaseCosmology,
         survey: S,
         kernels: list[Kernel],
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
         """
         Initialize observable.
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : S
             Survey data (can be any Survey subclass)
         kernels : list[Kernel]
             List of kernel contributions to sum
+        ell_min : float | None, optional
+            Minimum multipole for this observable in Fisher analyses.
+            If None, Fisher routines use the global minimum ell.
+        ell_max : float | None, optional
+            Maximum multipole for this observable in Fisher analyses.
+            If None, Fisher routines use the global maximum ell.
 
         Raises
         ------
         ValueError
             If kernels use different cosmology instances
         """
-        self.cosmology = cosmology
         self.survey = survey
         self.kernels = kernels
+        self.ell_min = float(ell_min) if ell_min is not None else None
+        self.ell_max = float(ell_max) if ell_max is not None else None
         self._total_kernel: KernelInterpolator | None = None
         self._kernel_cache: dict[tuple, list[KernelInterpolator]] = {}
+
+        if (
+            self.ell_min is not None
+            and self.ell_max is not None
+            and self.ell_min > self.ell_max
+        ):
+            raise ValueError(
+                f"Observable '{self.__class__.__name__}' has ell_min={self.ell_min} "
+                f"greater than ell_max={self.ell_max}."
+            )
 
         # Validate all kernels use same cosmology
         # Note: We relaxed this check because CMBLensingKernel creates a new
@@ -104,7 +123,9 @@ class Observable(ABC, Generic[S]):
         #     if kernel.cosmology is not cosmology:
         #         raise ValueError("All kernels must use same cosmology instance")
 
-    def window_function(self, chi: npt.NDArray) -> npt.NDArray:
+    def window_function(
+        self, cosmology: BaseCosmology, chi: npt.NDArray
+    ) -> npt.NDArray:
         """
         Compute total window function W(chi) by summing kernel contributions.
 
@@ -122,10 +143,12 @@ class Observable(ABC, Generic[S]):
         """
         total_window = np.zeros_like(chi)
         for kernel in self.kernels:
-            total_window += kernel.window_function(chi)
+            total_window += kernel.amplitude() * kernel.window_function(cosmology, chi)
         return total_window
 
-    def limber_integrand(self, z: npt.NDArray, ells: npt.NDArray) -> npt.NDArray:
+    def limber_integrand(
+        self, cosmology: BaseCosmology, z: npt.NDArray, ells: npt.NDArray
+    ) -> npt.NDArray:
         """
         Compute the integrand for Limber approximation.
 
@@ -145,11 +168,17 @@ class Observable(ABC, Generic[S]):
             Integrand values
         """
         return np.sum(
-            [kernel.limber_integrand(z, ells) for kernel in self.kernels], axis=0
+            [
+                kernel.amplitude() * kernel.limber_integrand(cosmology, z, ells)
+                for kernel in self.kernels
+            ],
+            axis=0,
         )
 
     @abstractmethod
-    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+    def noise_spectrum(
+        self, ells: npt.ArrayLike, cosmology: BaseCosmology
+    ) -> npt.NDArray:
         """
         Compute noise power spectrum for this observable.
 
@@ -169,8 +198,28 @@ class Observable(ABC, Generic[S]):
         ells = np.asarray(ells)
         return np.ones_like(ells, dtype=float)
 
+    @property
+    def f_sky(self) -> float:
+        """Sky fraction covered by this observable's survey."""
+        return self.survey.sky_area / (4.0 * np.pi)
+
+    @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        """Non-cosmological parameters owned by the kernels of this observable."""
+        return ()
+
+    def _get_kernel_z(self, kernel: Kernel) -> npt.NDArray:
+        """Return the redshift grid to use when computing a kernel.
+
+        The default implementation reads ``kernel.z``, which is available on all
+        ``NumberCountsKernel`` subclasses. Observables that use kernels without a
+        stored z-grid (e.g. ``CMBLensing``) must override this method.
+        """
+        return kernel.z  # type: ignore[attr-defined]
+
     def _compute_kernel_interpolators(
         self,
+        cosmology: BaseCosmology,
         ells: npt.ArrayLike,
         **kwargs,
     ) -> list[KernelInterpolator]:
@@ -190,7 +239,7 @@ class Observable(ABC, Generic[S]):
             List of kernel interpolators for each contribution
         """
         ells = np.asarray(ells)
-        cache_key = tuple(ells)
+        cache_key = (id(cosmology), tuple(ells))
 
         # Check cache
         if cache_key in self._kernel_cache:
@@ -201,7 +250,8 @@ class Observable(ABC, Generic[S]):
 
         kernel_results: list[KernelInterpolator] = []
         for kernel_contrib in self.kernels:
-            kernel_contrib.compute_kernel(ells, **kwargs)
+            z = self._get_kernel_z(kernel_contrib)
+            kernel_contrib.compute_kernel(ells, cosmology=cosmology, z=z, **kwargs)
             kernel_results.append(kernel_contrib.kernel)
 
         self._kernel_cache[cache_key] = kernel_results
@@ -218,6 +268,7 @@ class Observable(ABC, Generic[S]):
 
     def compute_kernel(
         self,
+        cosmology: BaseCosmology,
         ells: npt.ArrayLike,
         k: npt.ArrayLike,
         **kwargs,
@@ -257,16 +308,16 @@ class Observable(ABC, Generic[S]):
         k = np.asarray(k)
 
         # Get cached or compute kernel interpolators
-        kernel_results = self._compute_kernel_interpolators(ells, **kwargs)
+        kernel_results = self._compute_kernel_interpolators(cosmology, ells, **kwargs)
 
         if len(kernel_results) == 0:
             raise ValueError("No kernels provided")
 
         # Sum interpolated kernels on common k grid
         total_kernel_vals = np.zeros((len(ells), len(k)))
-        for kernel_obj in kernel_results:
+        for kernel, kernel_obj in zip(self.kernels, kernel_results, strict=True):
             kernel_interp = kernel_obj(k, ells)
-            total_kernel_vals += kernel_interp
+            total_kernel_vals += kernel.amplitude() * kernel_interp
 
         return total_kernel_vals
 
@@ -287,11 +338,11 @@ class Observable(ABC, Generic[S]):
 
         Examples
         --------
-        >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+        >>> number_counts = NumberCounts(survey, kernels=[density])
         >>> ells = np.arange(2, 101)
         >>> number_counts.compute_kernel(ells)
         >>> # Access cached kernel
-        >>> k_interp = galaxy.kernel
+        >>> k_interp = number_counts.kernel
         >>> kernel_vals = k_interp(k_array, ell_array)
         """
         if self._total_kernel is None:
@@ -320,8 +371,6 @@ class NumberCounts(Observable[NumberCountsSurvey]):
 
     Parameters
     ----------
-    cosmology : BaseCosmology
-        Cosmology instance
     survey : NumberCountsSurvey
         Survey with galaxy n(z)
     kernels : list[Kernel]
@@ -332,17 +381,16 @@ class NumberCounts(Observable[NumberCountsSurvey]):
     >>> # Phase 1: density only
     >>> from corrtracers.surveys import NumberCountsSurvey
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
+    >>> number_counts = NumberCounts(survey, kernels=[density])
 
     >>> # Alternative: create kernel directly
-    >>> density = DensityKernel(cosmology, survey.z, survey.normalized_nz, bias=1.5)
-    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density])
+    >>> density = DensityKernel(survey.z, survey.normalized_nz, bias=1.5)
+    >>> number_counts = NumberCounts(survey, kernels=[density])
 
     >>> # Future - Phase 2: density + RSD
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-    >>> rsd = RSDKernel.from_survey(cosmology, survey)
-    >>> number_counts = NumberCounts(cosmology, survey, kernels=[density, rsd])
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
+    >>> number_counts = NumberCounts(survey, kernels=[density])
 
     >>> # Compute kernel
     >>> ells = np.arange(2, 1001)
@@ -351,7 +399,7 @@ class NumberCounts(Observable[NumberCountsSurvey]):
     >>> # Compute C_ell
     >>> from corrtracers.correlations import compute_angular_cl
     >>> k = np.logspace(-4, 1, 500)
-    >>> cls = compute_angular_cl(number_counts, number_counts, cosmology, ells, k)
+    >>> cls = compute_angular_cl(number_counts, number_counts, ells, k)
     """
 
     survey: NumberCountsSurvey
@@ -359,59 +407,62 @@ class NumberCounts(Observable[NumberCountsSurvey]):
 
     def __init__(
         self,
-        cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         kernels: list[Kernel],
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
         """
         Initialize number counts observable.
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with number counts distribution
         kernels : list[Kernel]
             Kernel contributions to sum
+        ell_min : float | None, optional
+            Minimum multipole for this observable in Fisher analyses.
+        ell_max : float | None, optional
+            Maximum multipole for this observable in Fisher analyses.
 
         Raises
         ------
         ValueError
             If kernels use different cosmology instances
         """
-        super().__init__(cosmology, survey, kernels)
+        super().__init__(survey, kernels, ell_min=ell_min, ell_max=ell_max)
 
-    def add_density_kernel(self, bias: npt.ArrayLike) -> Self:
+    def add_density_kernel(self, bias: Parameter) -> Self:
         """
         Add density kernel contribution.
 
         Parameters
         ----------
-        bias : ArrayLike
-            Galaxy bias
+        bias : Parameter
+            Scalar galaxy bias amplitude
 
         Returns
         -------
         NumberCounts
             Updated number counts observable
         """
-        kernel = DensityKernel.from_survey(self.cosmology, self.survey, bias)
+        kernel = DensityKernel.from_survey(self.survey, bias)
         self.kernels.append(kernel)
         return self
 
     def add_density_png_kernel(
-        self, bias: npt.ArrayLike, f_NL: float = 1, p: float = 1
+        self, bias: Parameter, f_NL: Parameter, p: float = 1
     ) -> Self:
         """
         Add density PNG kernel contribution.
 
         Parameters
         ----------
-        bias : ArrayLike
-            Galaxy bias
-        f_NL : float, optional
-            Non-linear bias factor, by default 1
+        bias : Parameter
+            Scalar galaxy bias amplitude
+        f_NL : Parameter
+            Non-linear bias factor
         p : float, optional
             Power law index, by default 1
 
@@ -420,11 +471,17 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         NumberCounts
             Updated number counts observable
         """
-        kernel = DensityPNGKernel.from_survey(
-            self.cosmology, self.survey, bias=bias, f_NL=f_NL, p=p
-        )
+        kernel = DensityPNGKernel.from_survey(self.survey, bias=bias, f_NL=f_NL, p=p)
         self.kernels.append(kernel)
         return self
+
+    @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        """All non-cosmological parameters from all kernels, deduplicated by name."""
+        seen: set[Parameter] = set()
+        for kernel in self.kernels:
+            seen.update(kernel.parameters)
+        return tuple(seen)
 
     @property
     def shot_noise(self) -> float:
@@ -442,7 +499,9 @@ class NumberCounts(Observable[NumberCountsSurvey]):
         """
         return self.survey.shot_noise()
 
-    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+    def noise_spectrum(
+        self, ells: npt.ArrayLike, cosmology: BaseCosmology
+    ) -> npt.NDArray:
         """
         Compute noise spectrum.
 
@@ -478,12 +537,13 @@ class BinaryBlackHoleClustering(NumberCounts):
 
     def __init__(
         self,
-        cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         kernels: list[Kernel],
         sky_area_uncertainty: float | None = None,
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
-        super().__init__(cosmology, survey, kernels)
+        super().__init__(survey, kernels, ell_min=ell_min, ell_max=ell_max)
         self._ell_dampen: float | None = None
         if sky_area_uncertainty is not None:
             self._ell_dampen = self._ell_dampen_from_sky_area_uncertainty(
@@ -521,8 +581,6 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
 
     Parameters
     ----------
-    cosmology : BaseCosmology
-        Cosmology instance
     survey : NumberCountsSurvey
         Survey with galaxy n(z) distribution
     kernels : list[Kernel]
@@ -532,11 +590,10 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
 
     Examples
     --------
-    >>> from corrtracers.cosmology import CCLCosmology
     >>> from corrtracers.surveys import NumberCountsSurvey
-    >>> cosmology = CCLCosmology(...)
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> pec_vel = PeculiarVelocity(cosmology, survey)
+    >>> kernel = PeculiarVelocityKernel.from_survey(survey)
+    >>> pec_vel = PeculiarVelocity(survey, kernels=[kernel])
     >>> ells = np.arange(2, 1001)
     >>> kernel = pec_vel.compute_kernel(ells)
     """
@@ -546,31 +603,34 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
 
     def __init__(
         self,
-        cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         kernels: list[Kernel] | None = None,
         alpha: float = 0.2,
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
         """
         Initialize peculiar velocity observable.
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with galaxy n(z) distribution
         kernels : list[Kernel], optional
             Kernel contributions to sum. If None, creates default PeculiarVelocityKernel.
         alpha : float, optional
             Velocity uncertainty parameter, by default 0.2
+        ell_min : float | None, optional
+            Minimum multipole for this observable in Fisher analyses.
+        ell_max : float | None, optional
+            Maximum multipole for this observable in Fisher analyses.
 
         Raises
         ------
         ValueError
             If kernels use different cosmology instances
         """
-        super().__init__(cosmology, survey, kernels or [])
+        super().__init__(survey, kernels or [], ell_min=ell_min, ell_max=ell_max)
         self.alpha = alpha
 
     def add_peculiar_velocity_kernel(self, z: npt.ArrayLike | None = None) -> Self:
@@ -582,11 +642,11 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         PeculiarVelocity
             Updated peculiar velocity observable
         """
-        kernel = PeculiarVelocityKernel.from_survey(self.cosmology, self.survey, z=z)
+        kernel = PeculiarVelocityKernel.from_survey(self.survey, z=z)
         self.kernels.append(kernel)
         return self
 
-    def _compute_shot_noise(self) -> float:
+    def _compute_shot_noise(self, cosmology: BaseCosmology) -> float:
         """
         Compute shot noise for peculiar velocity following PeculiarVelocityTracer logic.
 
@@ -598,12 +658,12 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         float
             Shot noise value
         """
-        H0_inverse_Mpc = self.cosmology.H0 / SPEED_OF_LIGHT
+        H0_inverse_Mpc = cosmology.H0 / SPEED_OF_LIGHT
         # Get Hubble parameter for dn/dz -> dn/dchi conversion
-        hubble_parameter = self.cosmology.hubble_parameter(
+        hubble_parameter = cosmology.hubble_parameter(
             self.survey.z, units="inverse_Mpc"
         )
-        chi = self.cosmology.comoving_radial_distance(self.survey.z)
+        chi = cosmology.comoving_radial_distance(self.survey.z)
         # Convert dn/dz to dn/dchi
         dn_dchi = self.survey.normalized_nz * hubble_parameter
         # Compute integral
@@ -614,8 +674,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
             (H0_inverse_Mpc * self.alpha * integral_value) ** 2 / angular_number_density
         )
 
-    @property
-    def shot_noise(self) -> float:
+    def shot_noise(self, cosmology: BaseCosmology) -> float:
         """
         Compute shot noise.
 
@@ -624,9 +683,11 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
         float
             Shot noise value
         """
-        return self._compute_shot_noise()
+        return self._compute_shot_noise(cosmology)
 
-    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+    def noise_spectrum(
+        self, ells: npt.ArrayLike, cosmology: BaseCosmology
+    ) -> npt.NDArray:
         """
         Compute noise power spectrum for peculiar velocity observable.
 
@@ -643,7 +704,7 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
             Noise power spectrum
         """
         ells = np.asarray(ells)
-        shot_noise = self._compute_shot_noise()
+        shot_noise = self._compute_shot_noise(cosmology)
         return shot_noise * np.ones_like(ells)
 
 
@@ -656,26 +717,29 @@ class CMBLensing(Observable[CMBLensingSurvey]):
 
     def __init__(
         self,
-        cosmology: BaseCosmology,
         survey: CMBLensingSurvey,
         kernels: list[Kernel] | None = None,
+        z_star: float = 1100.0,
+        zmin: float = 1e-3,
+        npoints: int = 1024,
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
-        if not isinstance(cosmology, CAMBCosmology):
-            raise ValueError("CMBLensing observable requires CAMBCosmology instance.")
-
         if kernels is None:
-            # Create default kernel
-            # CMBLensingKernel needs z array. We can use survey.z
-            kernel = CMBLensingKernel(cosmology)
+            kernel = CMBLensingKernel(z_star=z_star)
             kernels = [kernel]
+        else:
+            # Infer z_star from the first CMBLensingKernel found
+            for k in kernels:
+                if isinstance(k, CMBLensingKernel):
+                    z_star = k.z_star
+                    break
+        self._z_grid = np.geomspace(zmin, z_star, npoints)
+        super().__init__(survey, kernels, ell_min=ell_min, ell_max=ell_max)
 
-        _cosmology = cosmology
-        for kernel in kernels:
-            if isinstance(kernel, CMBLensingKernel):
-                _cosmology = kernel.cosmology
-                break
-
-        super().__init__(_cosmology, survey, kernels)
+    def _get_kernel_z(self, kernel: Kernel) -> npt.NDArray:
+        """Return the z-grid for CMB lensing kernel integration."""
+        return self._z_grid
 
     @property
     def cmb_lensing_kernel(self) -> CMBLensingKernel:
@@ -684,7 +748,9 @@ class CMBLensing(Observable[CMBLensingSurvey]):
                 return kernel
         raise ValueError("No CMBLensingKernel found in kernels.")
 
-    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+    def noise_spectrum(
+        self, ells: npt.ArrayLike, cosmology: BaseCosmology
+    ) -> npt.NDArray:
         return self.survey.noise_spectrum(ells)
 
 
@@ -718,11 +784,10 @@ class WeakLensing(Observable[NumberCountsSurvey]):
 
     Examples
     --------
-    >>> from corrtracers.cosmology import CAMBCosmology
     >>> from corrtracers.surveys import NumberCountsSurvey
-    >>> cosmology = CAMBCosmology(...)
-    >>> survey = NumberCountsSurvey.from_file("LSST", cosmology)
-    >>> weak_lensing = WeakLensing(cosmology, survey, shape_noise=0.26)
+    >>> survey = NumberCountsSurvey.from_file("LSST")
+    >>> kernel = WeakLensingKernel.from_survey(survey)
+    >>> weak_lensing = WeakLensing(survey, kernels=[kernel], shape_noise=0.26)
     >>> ells = np.arange(2, 1001)
     >>> kernel = weak_lensing.compute_kernel(ells)
 
@@ -735,35 +800,35 @@ class WeakLensing(Observable[NumberCountsSurvey]):
 
     def __init__(
         self,
-        cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         kernels: list[Kernel] | None = None,
         shape_noise: float = 0.3,
+        ell_min: float | None = None,
+        ell_max: float | None = None,
     ):
         """
         Initialize weak lensing observable.
 
         Parameters
         ----------
-        cosmology : CAMBCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with source galaxy redshift distribution
         kernels : list[Kernel], optional
             Kernel contributions to sum. If None, creates default WeakLensingKernel.
         shape_noise : float, optional
             Intrinsic ellipticity dispersion per component, by default 0.3
+        ell_min : float | None, optional
+            Minimum multipole for this observable in Fisher analyses.
+        ell_max : float | None, optional
+            Maximum multipole for this observable in Fisher analyses.
         """
-        if not isinstance(cosmology, CAMBCosmology):
-            raise ValueError("WeakLensing observable requires CAMBCosmology instance.")
-
         self.shape_noise = shape_noise
 
         if kernels is None:
-            kernel = WeakLensingKernel.from_survey(cosmology, survey)
+            kernel = WeakLensingKernel.from_survey(survey)
             kernels = [kernel]
 
-        super().__init__(cosmology, survey, kernels)
+        super().__init__(survey, kernels, ell_min=ell_min, ell_max=ell_max)
 
     @property
     def weak_lensing_kernel(self) -> WeakLensingKernel:
@@ -789,7 +854,9 @@ class WeakLensing(Observable[NumberCountsSurvey]):
         angular_number_density = self.survey.total_number / self.survey.sky_area
         return self.shape_noise**2 / angular_number_density
 
-    def noise_spectrum(self, ells: npt.ArrayLike) -> npt.NDArray:
+    def noise_spectrum(
+        self, ells: npt.ArrayLike, cosmology: BaseCosmology
+    ) -> npt.NDArray:
         """
         Compute noise power spectrum for weak lensing observable.
 

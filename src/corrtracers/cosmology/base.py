@@ -107,6 +107,16 @@ class BaseCosmology(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def conformal_time(self, z: npt.ArrayLike) -> npt.NDArray:
+        """Conformal time (comoving horizon distance) at redshift z, in Mpc/h."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def redshift_at_comoving_radial_distance(self, chi: npt.ArrayLike) -> npt.NDArray:
+        """Convert comoving radial distance to redshift."""
+        raise NotImplementedError
+
+    @abstractmethod
     def hubble_parameter(
         self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
     ) -> npt.NDArray:

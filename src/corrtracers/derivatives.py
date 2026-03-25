@@ -1,66 +1,66 @@
 """Numerical derivatives of angular power spectra for Fisher matrix calculation."""
 
+from __future__ import annotations
+
 import logging
-from typing import Callable, List, Tuple
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Sequence
 
 import numpy as np
 import numpy.typing as npt
+from numba import njit, prange
 
-from corrtracers.correlations import compute_angular_cl
+from corrtracers.correlations import AngularClIntegrator
+from corrtracers.cosmology.base import BaseCosmology
+from corrtracers.kernel import Kernel
 from corrtracers.observables import Observable
 from corrtracers.params import Parameter
 
 logger = logging.getLogger(__name__)
 
 
-def compute_cl_matrix(
-    observables: List[Observable],
-    ells: npt.NDArray,
-    k: npt.NDArray,
-    include_noise: bool = True,
-) -> npt.NDArray:
-    """
-    Compute the C_ell matrix at each multipole.
+@njit(cache=True, parallel=True, fastmath=False)
+def assemble_dcl_matrix_from_kernel_pairs(
+    pair_cl_base: npt.NDArray[np.floating],
+    kernel_to_obs: npt.NDArray[np.integer],
+    obs_prefactor: npt.NDArray[np.floating],
+    kernel_amplitude: npt.NDArray[np.floating],
+    dkernel_amplitude: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    """Assemble tracer-parameter derivatives from kernel-pair base spectra."""
+    n_param = dkernel_amplitude.shape[0]
+    n_kernel = kernel_to_obs.shape[0]
+    n_ell = out.shape[0]
 
-    Parameters
-    ----------
-    observables : List[Observable]
-        Ordered list of observables
-    ells : npt.NDArray
-        Multipole array
-    k : npt.NDArray
-        Wavenumber array for FFTLog integration
-    include_noise : bool
-        If True, add noise to diagonal (auto-spectra)
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        out[ell_idx] = 0.0
 
-    Returns
-    -------
-    npt.NDArray
-        Shape (n_ell, n_obs, n_obs) symmetric C_ell matrix
-    """
-    n_obs = len(observables)
-    n_ell = len(ells)
-    cl_matrix = np.zeros((n_ell, n_obs, n_obs))
+        for param_idx in range(n_param):
+            for ka in range(n_kernel):
+                oi = int(kernel_to_obs[ka])
+                dka = dkernel_amplitude[param_idx, ka]
+                for kb in range(ka, n_kernel):
+                    oj = int(kernel_to_obs[kb])
+                    dkb = dkernel_amplitude[param_idx, kb]
+                    if dka == 0.0 and dkb == 0.0:
+                        continue
 
-    for i in range(n_obs):
-        for j in range(i, n_obs):
-            obs_i = observables[i]
-            obs_j = observables[j]
-
-            # Compute C_ell
-            cl = compute_angular_cl(obs_i, obs_j, ells, k)
-            cl_matrix[:, i, j] = cl
-
-            # Add noise for auto-spectra
-            if include_noise and i == j:
-                noise = obs_i.noise_spectrum(ells)
-                cl_matrix[:, i, j] += noise
-
-            # Symmetric
-            if i != j:
-                cl_matrix[:, j, i] = cl_matrix[:, i, j]
-
-    return cl_matrix
+                    pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
+                    # Upper-triangle kernel iteration needs a factor of 2 for
+                    # off-diagonal kernel pairs that contribute to the same
+                    # observable auto-spectrum.
+                    symmetry = 2.0 if (oi == oj and ka != kb) else 1.0
+                    val = (
+                        pair_cl_base[ell_idx, ka, kb]
+                        * (dka * kernel_amplitude[kb] + kernel_amplitude[ka] * dkb)
+                        * pref
+                        * symmetry
+                    )
+                    out[ell_idx, param_idx, oi, oj] += val
+                    if oi != oj:
+                        out[ell_idx, param_idx, oj, oi] += val
 
 
 def _compute_step(parameter: Parameter, delta: float, relative: bool) -> float:
@@ -78,58 +78,183 @@ def _compute_step(parameter: Parameter, delta: float, relative: bool) -> float:
     return delta
 
 
-def compute_cl_derivatives(
-    parameters: List[Parameter],
-    cl_evaluator: Callable[[str, float], npt.NDArray],
-    delta: float = 1e-3,
-    relative: bool = True,
-) -> Tuple[List[str], npt.NDArray]:
-    """
-    Compute derivatives of C_ell matrix w.r.t. all parameters.
+def _validate_parameter_observable_map(
+    parameters: Sequence[Parameter], observables: Sequence[Observable]
+) -> dict[str, set[int]]:
+    """Build parameter -> observable map and validate same-name compatibility."""
+    representative: dict[str, Parameter] = {}
+    param_to_observable: dict[str, set[int]] = {}
 
-    Uses central finite differences:
+    for obs_idx, obs in enumerate(observables):
+        for kernel in obs.kernels:
+            for kernel_param in kernel.parameters:
+                known = representative.get(kernel_param.name)
+                if known is None:
+                    representative[kernel_param.name] = kernel_param
+                elif not known.is_compatible_with(kernel_param):
+                    raise ValueError(
+                        f"Incompatible definitions for parameter '{kernel_param.name}' "
+                        f"between kernels (observable index {obs_idx})."
+                    )
 
-    .. math::
+                param_to_observable.setdefault(kernel_param.name, set()).add(obs_idx)
 
-        \\partial_i C_\\ell \\approx \\frac{C(\\theta_i + \\delta) - C(\\theta_i - \\delta)}{2\\delta}
-
-    Parameters
-    ----------
-    parameters : List[Parameter]
-        List of parameters to differentiate
-    cl_evaluator : Callable[[str, float], npt.NDArray]
-        Function that evaluates C_ell matrix for a given parameter value.
-        Signature: evaluator(param_name, param_value) -> cl_matrix
-        Should return shape (n_ell, n_obs, n_obs).
-    delta : float
-        Step size for finite differences
-    relative : bool
-        If True, delta is fractional; if False, absolute
-
-    Returns
-    -------
-    Tuple[List[str], npt.NDArray]
-        - List of parameter names in order
-        - Derivative array with shape (n_params, n_ell, n_obs, n_obs)
-    """
-    if not parameters:
-        raise ValueError("At least one parameter required for derivative computation")
-
-    names = [p.name for p in parameters]
-    derivatives_list = []
+    supported = sorted(param_to_observable)
 
     for param in parameters:
-        step = _compute_step(param, delta, relative)
-        fiducial = param.value
+        if param.is_cosmological_parameter:
+            continue
 
-        # Central difference: (C(θ+δ) - C(θ-δ)) / 2δ
-        cl_plus = cl_evaluator(param.name, fiducial + step)
-        cl_minus = cl_evaluator(param.name, fiducial - step)
-        dcl = (cl_plus - cl_minus) / (2 * step)
+        if param.name not in param_to_observable:
+            raise ValueError(
+                f"Parameter '{param.name}' is not supported by any observable kernel. "
+                f"Supported tracer parameters: {supported}"
+            )
 
-        derivatives_list.append(dcl)
+        known = representative[param.name]
+        if not param.is_compatible_with(known):
+            raise ValueError(
+                f"Parameter '{param.name}' is incompatible with kernel definition "
+                f"(type/bounds/finite-differencing settings do not match)."
+            )
 
-    # Stack: (n_params, n_ell, n_obs, n_obs)
-    derivatives = np.stack(derivatives_list, axis=0)
+    return param_to_observable
 
-    return names, derivatives
+
+def _build_amplitude_matrices(
+    kernels: Sequence[Kernel],
+    tracer_param_names: Sequence[str],
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Build kernel amplitudes and d(amplitude)/d(parameter) matrix."""
+    n_kernel = len(kernels)
+    n_param = len(tracer_param_names)
+
+    amplitudes = np.ones(n_kernel, dtype=np.float64)
+    d_amplitudes = np.zeros((n_param, n_kernel), dtype=np.float64)
+    param_to_row = {name: idx for idx, name in enumerate(tracer_param_names)}
+    requested = set(tracer_param_names)
+
+    for kernel_idx, kernel in enumerate(kernels):
+        amplitude = kernel.amplitude()
+        gradients = kernel.amplitude_gradients()
+        amplitudes[kernel_idx] = amplitude
+
+        kernel_param_names = {param.name for param in kernel.parameters}
+        missing_supported = (kernel_param_names & requested) - set(gradients)
+        if missing_supported:
+            raise NotImplementedError(
+                f"Kernel '{type(kernel).__name__}' includes tracer parameter(s) "
+                f"{sorted(missing_supported)} but has no amplitude model in "
+                "angular_cl_derivatives()."
+            )
+
+        for param_name, grad in gradients.items():
+            row = param_to_row.get(param_name)
+            if row is not None:
+                d_amplitudes[row, kernel_idx] = grad
+
+    return amplitudes, d_amplitudes
+
+
+def _assemble_tracer_derivatives_from_pairs(
+    integrator: AngularClIntegrator,
+    amplitudes: npt.NDArray[np.float64],
+    d_amplitudes: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    n_param = d_amplitudes.shape[0]
+    n_obs = len(integrator.observables)
+    n_ell = integrator.ells.size
+
+    derivatives = np.empty((n_ell, n_param, n_obs, n_obs), dtype=np.float64)
+    assemble_dcl_matrix_from_kernel_pairs(
+        integrator.kernel_source_term_pairs,
+        integrator.kernel_to_observable_mapping,
+        integrator.observable_ell_prefactors(),
+        amplitudes,
+        d_amplitudes,
+        derivatives,
+    )
+    return np.swapaxes(derivatives, 0, 1)
+
+
+def angular_cl_derivatives(
+    parameters: Sequence[Parameter],
+    *,
+    integrator: AngularClIntegrator,
+    delta: float = 1e-3,
+    relative: bool = True,
+    include_noise: bool = True,
+    cosmology_context: (
+        Callable[[str, float], AbstractContextManager[BaseCosmology]] | None
+    ) = None,
+) -> tuple[list[str], npt.NDArray[np.float64]]:
+    """Compute derivatives of C_ell matrix with respect to input parameters.
+
+    Tracer parameters are assembled analytically from the fiducial kernel-pair base
+    matrix. Cosmological parameters are finite-differenced by reusing the same
+    integrator instance with ``set_cosmology(...)`` + cache clears.
+    """
+    if not parameters:
+        raise ValueError("At least one parameter required for derivative computation.")
+
+    names = [param.name for param in parameters]
+    if len(set(names)) != len(names):
+        raise ValueError("Duplicate parameter names are not allowed.")
+
+    _validate_parameter_observable_map(parameters, integrator.observables)
+
+    tracer_param_names: list[str] = []
+    for param in parameters:
+        if not param.is_cosmological_parameter:
+            tracer_param_names.append(param.name)
+    tracer_param_names = list(dict.fromkeys(tracer_param_names))
+
+    amplitudes, d_amplitudes = _build_amplitude_matrices(
+        integrator.kernels, tracer_param_names
+    )
+    tracer_derivatives = _assemble_tracer_derivatives_from_pairs(
+        integrator,
+        amplitudes,
+        d_amplitudes,
+    )
+    tracer_name_to_idx = {name: idx for idx, name in enumerate(tracer_param_names)}
+
+    fiducial_cosmology = integrator.cosmology
+    derivatives_list: list[npt.NDArray[np.float64]] = []
+
+    try:
+        for param in parameters:
+            if not param.is_cosmological_parameter:
+                derivatives_list.append(
+                    tracer_derivatives[tracer_name_to_idx[param.name]]
+                )
+                continue
+
+            if cosmology_context is None:
+                raise ValueError(
+                    "Cosmological derivatives require cosmology_context in "
+                    "angular_cl_derivatives()."
+                )
+
+            step = _compute_step(param, delta, relative)
+            fiducial = param.value
+
+            with cosmology_context(param.name, fiducial + step) as cosmology_plus:
+                integrator.set_cosmology(cosmology_plus, clear_cache=True)
+                cl_plus = np.asarray(
+                    integrator.angular_cl_matrix(include_noise=include_noise),
+                    dtype=np.float64,
+                )
+
+            with cosmology_context(param.name, fiducial - step) as cosmology_minus:
+                integrator.set_cosmology(cosmology_minus, clear_cache=True)
+                cl_minus = np.asarray(
+                    integrator.angular_cl_matrix(include_noise=include_noise),
+                    dtype=np.float64,
+                )
+
+            derivatives_list.append((cl_plus - cl_minus) / (2.0 * step))
+    finally:
+        integrator.set_cosmology(fiducial_cosmology, clear_cache=True)
+
+    return names, np.stack(derivatives_list, axis=0)

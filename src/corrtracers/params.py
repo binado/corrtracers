@@ -7,8 +7,9 @@ with methods for serialization and backend-specific conversion.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
-from typing import Any, Self
+from typing import Any, Generator, Literal, Self
 
 import numpy as np
 
@@ -20,44 +21,85 @@ def unbounded_tuple() -> tuple[float, float]:
     return (-np.inf, np.inf)
 
 
-@dataclass
+ParameterType = Literal["cosmology", "bias", "fnl"]
+
+
+@dataclass(eq=False)
 class Parameter:
     name: str
     value: float
+    parameter_type: ParameterType
     latex_label: str
     bounds: tuple[float, float] = field(default_factory=unbounded_tuple)
     is_active: bool = field(default=False)
+    finite_differencing_step: float = 1e-3
+    finite_differencing_is_relative: bool = True
 
-    def shift(self, delta: float = 1e-3, relative: bool = False) -> Self:
+    def __hash__(self) -> int:
+        return hash(self.name)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Parameter):
+            return self.name == other.name
+        return NotImplemented
+
+    def is_compatible_with(self, other: "Parameter") -> bool:
+        """Return whether two parameters can be treated as the same model degree of freedom.
+
+        Compatibility is stricter than ``__eq__`` (which is intentionally name-based)
+        and is used when the same name appears in multiple kernels/observables.
         """
-        Return a new Parameter with the value shifted.
+        return (
+            self.name == other.name
+            and self.parameter_type == other.parameter_type
+            and self.bounds == other.bounds
+            and self.finite_differencing_step == other.finite_differencing_step
+            and self.finite_differencing_is_relative
+            == other.finite_differencing_is_relative
+        )
 
-        Parameters
-        ----------
-        delta : float
-            Amount to shift the parameter.
-        relative : bool, optional
-            If True, delta is interpreted as a fractional change
-            (value *= 1 + delta). If False, delta is added directly
-            (value += delta). Default is False.
+    @property
+    def is_fnl(self) -> bool:
+        return self.parameter_type == "fnl"
 
-        Returns
-        -------
-        Parameter
-            New Parameter instance with shifted value.
-        """
-        if relative:
+    @property
+    def is_cosmological_parameter(self) -> bool:
+        return self.parameter_type == "cosmology"
+
+    @property
+    def is_bias_parameter(self) -> bool:
+        return self.parameter_type == "bias"
+
+    def escaped_latex_label(self) -> str:
+        """Return a LaTeX label with special characters escaped for matplotlib."""
+        _label_stripped = self.latex_label.lstrip("$").rstrip("$")
+        return rf"${_label_stripped}$"
+
+    @contextmanager
+    def with_value(self, value: float) -> Generator[Parameter, None, None]:
+        """Temporarily set this parameter's value and restore it on exit."""
+        original_value = self.value
+        try:
+            self.value = float(value)
+            yield self
+        finally:
+            self.value = original_value
+
+    @contextmanager
+    def shift(
+        self, direction: Literal["left", "right"]
+    ) -> Generator[Parameter, None, None]:
+        """Temporarily shift this parameter value left/right by its finite-difference step."""
+        delta = self.finite_differencing_step
+        if direction == "left":
+            delta = -delta
+        if self.finite_differencing_is_relative:
             new_value = self.value * (1 + delta)
         else:
             new_value = self.value + delta
         new_value = np.clip(new_value, self.bounds[0], self.bounds[1]).item()
-        return Parameter(
-            name=self.name,
-            value=new_value,
-            latex_label=self.latex_label,
-            bounds=self.bounds,
-            is_active=self.is_active,
-        )
+        with self.with_value(new_value) as shifted:
+            yield shifted
 
     def to_dict(self) -> dict[str, str | float | tuple[float, float] | bool]:
         """
@@ -77,7 +119,7 @@ class Parameter:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Parameter":
+    def from_dict(cls, d: dict[str, Any]) -> Self:
         """
         Create Parameter from a dictionary.
 
@@ -94,6 +136,7 @@ class Parameter:
         return cls(
             name=d["name"],
             value=d["value"],
+            parameter_type=d["parameter_type"],
             latex_label=d["latex_label"],
             bounds=d.get("bounds", unbounded_tuple()),
             is_active=d.get("is_active", False),
@@ -151,40 +194,68 @@ class CosmologyParams:
         Omega_k: float = 0.0,
         w0: float = -1.0,
         wa: float = 0.0,
-    ) -> "CosmologyParams":
+    ) -> Self:
         return cls(
-            h=Parameter(name="h", value=h, latex_label=r"$h$", bounds=(0.4, 1.0)),
+            h=Parameter(
+                name="h",
+                value=h,
+                parameter_type="cosmology",
+                latex_label="h",
+                bounds=(0.4, 1.0),
+            ),
             Omega_b=Parameter(
                 name="Omega_b",
                 value=Omega_b,
-                latex_label=r"$\Omega_b$",
+                parameter_type="cosmology",
+                latex_label="\\Omega_b",
                 bounds=(0.0, 1.0),
             ),
             Omega_c=Parameter(
                 name="Omega_c",
                 value=Omega_c,
-                latex_label=r"$\Omega_c$",
+                parameter_type="cosmology",
+                latex_label="\\Omega_c",
                 bounds=(0.0, 1.0),
             ),
             A_s=Parameter(
                 name="A_s",
                 value=A_s,
-                latex_label=r"$A_s$",
+                parameter_type="cosmology",
+                latex_label="A_s",
                 bounds=(1e-10, 1e-8),
             ),
             n_s=Parameter(
-                name="n_s", value=n_s, latex_label=r"$n_s$", bounds=(0.8, 1.2)
+                name="n_s",
+                value=n_s,
+                parameter_type="cosmology",
+                latex_label="n_s",
+                bounds=(0.8, 1.2),
             ),
-            Neff=Parameter(name="Neff", value=Neff, latex_label=r"$N_\mathrm{eff}$"),
+            Neff=Parameter(
+                name="Neff",
+                value=Neff,
+                parameter_type="cosmology",
+                latex_label="N_\\mathrm{eff}",
+            ),
             m_nu=Parameter(
                 name="m_nu",
                 value=m_nu,
-                latex_label=r"$\sum m_\nu$",
+                parameter_type="cosmology",
+                latex_label="\\sum m_{\\nu}",
                 bounds=(0.0, np.inf),
             ),
-            Omega_k=Parameter(name="Omega_k", value=Omega_k, latex_label=r"$\Omega_k$"),
-            w0=Parameter(name="w0", value=w0, latex_label=r"$w_0$"),
-            wa=Parameter(name="wa", value=wa, latex_label=r"$w_a$"),
+            Omega_k=Parameter(
+                name="Omega_k",
+                value=Omega_k,
+                parameter_type="cosmology",
+                latex_label="\\Omega_k",
+            ),
+            w0=Parameter(
+                name="w0", value=w0, parameter_type="cosmology", latex_label="w_0"
+            ),
+            wa=Parameter(
+                name="wa", value=wa, parameter_type="cosmology", latex_label="w_a"
+            ),
         )
 
     @classmethod
@@ -323,7 +394,23 @@ class CosmologyParams:
                 f"'{param_name}' is not a Parameter instance (got {type(current_param).__name__}). "
                 f"Use one of: {', '.join(self.param_names())}"
             )
-        shifted_param = current_param.shift(delta, relative)
+        if relative:
+            shifted_value = current_param.value * (1 + delta)
+        else:
+            shifted_value = current_param.value + delta
+        shifted_value = float(
+            np.clip(shifted_value, current_param.bounds[0], current_param.bounds[1])
+        )
+        shifted_param = Parameter(
+            name=current_param.name,
+            value=shifted_value,
+            parameter_type=current_param.parameter_type,
+            latex_label=current_param.latex_label,
+            bounds=current_param.bounds,
+            is_active=current_param.is_active,
+            finite_differencing_step=current_param.finite_differencing_step,
+            finite_differencing_is_relative=current_param.finite_differencing_is_relative,
+        )
 
         # Build kwargs for all parameters
         kwargs = {}
@@ -407,6 +494,7 @@ class ParameterList:
             new_cosmo_kwargs[param_name] = Parameter(
                 name=old_param.name,
                 value=old_param.value,
+                parameter_type=old_param.parameter_type,
                 latex_label=old_param.latex_label,
                 bounds=old_param.bounds,
                 is_active=param_name in names_set,
@@ -418,6 +506,7 @@ class ParameterList:
             Parameter(
                 name=p.name,
                 value=p.value,
+                parameter_type=p.parameter_type,
                 latex_label=p.latex_label,
                 bounds=p.bounds,
                 is_active=p.name in names_set,

@@ -225,38 +225,22 @@ class TestSurveyLoaders:
     @pytest.mark.parametrize("survey_name", ["DESI", "4HS", "LSST"])
     def test_survey_loading(self, survey_name: str, cosmology: "BaseCosmology") -> None:
         """Test that survey loaders work correctly with refactored functions."""
-        try:
-            survey = NumberCountsSurvey.from_file(survey_name, cosmology)
+        survey = NumberCountsSurvey.from_file(survey_name, cosmology)
 
-            # Should have loaded successfully
-            assert survey.z.size > 0
-            assert survey.nz.size > 0
-
-            # Total number should be positive
-            assert survey.total_number > 0
-
-            # Normalized should integrate to ~1
-            norm = np.trapezoid(survey.normalized_nz, survey.z)
-            assert np.isclose(norm, 1.0, rtol=0.01)
-
-        except FileNotFoundError:
-            # Skip if data files not available
-            pytest.skip(f"Survey data for {survey_name} not found")
+        norm = np.trapezoid(survey.normalized_nz, survey.z)
+        assert np.isclose(norm, 1.0, rtol=0.01)
+        assert np.isclose(np.trapezoid(survey.nz, survey.z), survey.total_number)
+        assert survey.shot_noise() == pytest.approx(
+            survey.sky_area / survey.total_number
+        )
 
     def test_backward_compatibility(self, cosmology: "BaseCosmology") -> None:
         """Test that refactored loaders produce same results as before."""
-        # This is a regression test - if data files exist, verify results are unchanged
-        try:
-            survey = NumberCountsSurvey.from_file("DESI", cosmology)
+        survey = NumberCountsSurvey.from_file("DESI", cosmology)
 
-            # Basic sanity checks that would fail if refactoring broke something
-            assert survey.z.size > 0
-            assert survey.nz.size == survey.z.size
-            assert np.all(survey.nz >= 0)
-            assert np.all(np.isfinite(survey.nz))
-
-        except FileNotFoundError:
-            pytest.skip("DESI survey data not found")
+        assert survey.nz.size == survey.z.size
+        assert np.all(survey.nz >= 0)
+        assert np.all(np.isfinite(survey.nz))
 
 
 class TestEdgeCases:

@@ -9,11 +9,11 @@ import numpy as np
 import numpy.typing as npt
 from numba import njit, prange
 
-from corrtracers.cosmology.camb import N_POINTS_DEFAULT_CAMB
-from corrtracers.cosmology import BaseCosmology, CAMBCosmology, TransferFunction
+from corrtracers.cosmology import BaseCosmology, TransferFunction
 from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
+from corrtracers.params import Parameter
 from corrtracers.surveys import NumberCountsSurvey
-from corrtracers.utils import safe_interpolate
+from corrtracers.utils import batch_interp, safe_interpolate
 
 if TYPE_CHECKING:
     from corrtracers.windows import WindowFunction
@@ -21,36 +21,53 @@ if TYPE_CHECKING:
 SPHERICAL_COLLAPSE_THRESHOLD: Final[float] = 1.686  # Critical density for collapse
 
 
-@njit(parallel=True)
-def batch_interp(
-    x_grid: npt.NDArray, y_grid: npt.NDArray, x_new: npt.NDArray
+@njit(cache=True, fastmath=False)
+def _lensing_projection_kernel_trapz_1d(
+    chi: npt.NDArray,
+    dn_dchi: npt.NDArray,
+    out: npt.NDArray,
+) -> None:
+    """Compute lensing efficiency for a single 1D chi grid."""
+    n = chi.shape[0]
+    for i in range(n):
+        chi_lens = chi[i]
+        acc = 0.0
+        if i + 1 < n:
+            chi_src = chi[i + 1]
+            f_prev = dn_dchi[i + 1] * (1 - chi_lens / chi_src)
+            acc = 0.5 * f_prev * (chi[i + 1] - chi[i])
+            for j in range(i + 2, n):
+                chi_src = chi[j]
+                f_j = dn_dchi[j] * (1 - chi_lens / chi_src)
+                acc += 0.5 * (f_prev + f_j) * (chi[j] - chi[j - 1])
+                f_prev = f_j
+        out[i] = acc
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def _lensing_projection_kernel_trapz_2d(
+    chi: npt.NDArray,
+    dn_dchi: npt.NDArray,
 ) -> npt.NDArray:
-    """
-    Numba optimized batch linear interpolation.
+    """Compute lensing efficiency for a batch of 1D chi grids in parallel."""
+    n_batch = chi.shape[0]
+    n = chi.shape[1]
+    result = np.empty((n_batch, n))
+    for b in prange(n_batch):  # type: ignore[misc]
+        _lensing_projection_kernel_trapz_1d(chi[b], dn_dchi[b], result[b])
+    return result
 
-    Parameters
-    ----------
-    x_grid : ndarray
-        Grid x values, shape (n_batch, n_grid)
-    y_grid : ndarray
-        Grid y values, shape (n_batch, n_grid)
-    x_new : ndarray
-        Target x values, shape (n_batch, n_target)
 
-    Returns
-    -------
-    out : ndarray
-        Interpolated values, shape (n_batch, n_target)
-    """
-    n_batch = x_grid.shape[0]
-    n_out = x_new.shape[1]
-    out = np.empty((n_batch, n_out), dtype=y_grid.dtype)
-
-    for i in prange(n_batch):  # type: ignore[misc]
-        # np.interp is supported natively in Numba
-        out[i, :] = np.interp(x_new[i], x_grid[i], y_grid[i])
-
-    return out
+def lensing_projection_kernel_trapz(
+    chi: npt.NDArray,
+    dn_dchi: npt.NDArray,
+) -> npt.NDArray:
+    """Dispatch lensing efficiency computation based on chi dimensionality."""
+    if chi.ndim == 1:
+        result = np.empty_like(chi)
+        _lensing_projection_kernel_trapz_1d(chi, dn_dchi, result)
+        return result
+    return _lensing_projection_kernel_trapz_2d(chi, dn_dchi)
 
 
 @dataclass
@@ -154,17 +171,13 @@ class Kernel(ABC):
     transfer_function_type : TransferFunction
         Type of transfer function this kernel represents.
         Set as class attribute in subclasses.
-    cosmology : BaseCosmology
-        Cosmology instance for computing distances and growth
-    z : npt.NDArray
-        Redshift array
     _kernel : KernelInterpolator | None
         Cached kernel after compute_kernel() is called
 
     Examples
     --------
-    >>> from corrtracers.cosmology import CCLCosmology
-    >>> cosmology = CCLCosmology(...)
+    >>> from corrtracers.cosmology import CAMBCosmology
+    >>> cosmology = CAMBCosmology(...)
     >>> z = np.linspace(0.0, 2.0, 100)
     >>> nz = np.exp(-((z - 0.5) / 0.2) ** 2)  # Gaussian n(z)
     >>> density = DensityKernel(cosmology, z, nz, bias=1.5)
@@ -174,34 +187,19 @@ class Kernel(ABC):
 
     # Subclasses must set these class attributes
     derivative_order: int = 0
+    fftlog_shift: int = 0
     transfer_function_type: TransferFunction
 
-    def __init__(
-        self,
-        cosmology: BaseCosmology,
-        z: npt.ArrayLike,
-    ):
-        """
-        Initialize kernel contribution.
-
-        Parameters
-        ----------
-        cosmology : BaseCosmology
-            Cosmology instance
-        z : array_like
-            Redshift array
-        """
-        self.cosmology = cosmology
-        self.z = np.asarray(z)
+    def __init__(self):
+        """Initialize kernel contribution."""
         self._kernel: KernelInterpolator | None = None
 
-    @property
-    def chi(self) -> npt.NDArray:
-        """Comoving distance array corresponding to redshifts."""
-        return self.cosmology.comoving_radial_distance(self.z)
-
     @abstractmethod
-    def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
+    def window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray,
+    ) -> npt.NDArray:
         """
         Compute radial window function W(chi).
 
@@ -210,6 +208,8 @@ class Kernel(ABC):
 
         Parameters
         ----------
+        cosmology: BaseCosmology
+            The cosmology instance
         chi : npt.NDArray, optional
             Comoving distance array in Mpc. If None, uses self.chi from survey.
 
@@ -221,7 +221,10 @@ class Kernel(ABC):
         pass
 
     def transfer_function(
-        self, k: npt.NDArray, z: npt.NDArray | None = None
+        self,
+        cosmology: BaseCosmology,
+        k: npt.NDArray,
+        z: npt.NDArray,
     ) -> npt.NDArray:
         """
         Compute k-dependent transfer function T(k).
@@ -230,27 +233,27 @@ class Kernel(ABC):
         ----------
         k : npt.NDArray
             Wavenumber array in 1/Mpc
+        z : npt.NDArray
+            Redshift array
 
         Returns
         -------
         npt.NDArray
             Transfer function values, same shape as k
         """
-        if z is None:
-            z = self.z
-        return self.cosmology.transfer_function(k, z, self.transfer_function_type)
+        return cosmology.transfer_function(k, z, self.transfer_function_type) * (
+            self.transfer_k_prefactor(k)
+        )
 
-    def get_transfer_k(self, k: npt.NDArray) -> npt.NDArray:
+    def transfer_k_prefactor(self, k: npt.NDArray) -> npt.NDArray:
         """
-        Compute k-dependent part of transfer function T(k).
-        """
-        return self.cosmology.get_transfer_k(k, self.transfer_function_type)
+        Compute a kernel-specific multiplicative prefactor that depends only on k.
 
-    def get_transfer_z(self, z: npt.NDArray) -> npt.NDArray:
+        This is used by grouped source-term integrators that share or decompose
+        the backend transfer function by ``transfer_function_type`` while still
+        supporting kernel-specific k-only corrections.
         """
-        Compute z-dependent part of transfer function T(z).
-        """
-        return self.cosmology.get_transfer_z(z, self.transfer_function_type)
+        return np.ones_like(k, dtype=np.float64)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
@@ -258,22 +261,29 @@ class Kernel(ABC):
         """
         return np.ones_like(ells)
 
-    def limber_integrand(self, z: npt.NDArray, ells: npt.NDArray) -> npt.NDArray:
+    def limber_integrand(
+        self,
+        cosmology: BaseCosmology,
+        z: npt.NDArray,
+        ells: npt.NDArray,
+    ) -> npt.NDArray:
         """
         Compute the integrand for Limber approximation.
         """
-        chi = self.cosmology.comoving_radial_distance(z)
+        chi = cosmology.comoving_radial_distance(z)
         ells_batched_shape = ells.shape + (1,) * chi.ndim
         k = (ells + 0.5).reshape(ells_batched_shape) / chi
         return (
-            self.window_function(chi)
-            * self.transfer_function(k, z)
+            self.window_function(cosmology, chi)
+            * self.transfer_function(cosmology, k, z)
             * self.ell_prefactor(ells).reshape(ells_batched_shape)
         )
 
     def compute_kernel(
         self,
         ells: npt.ArrayLike,
+        cosmology: BaseCosmology,
+        z: npt.ArrayLike,
         nfftlog: int = 1024,
         bias: float = 0.1,
         lowring: bool = True,
@@ -318,8 +328,8 @@ class Kernel(ABC):
 
         ells = np.asarray(ells)
         # Clip redshift array to avoid numerical issues
-        z = np.clip(self.z, zmin, None)
-        chi = self.cosmology.comoving_radial_distance(z)
+        z = np.clip(np.asarray(z), zmin, None)
+        chi = cosmology.comoving_radial_distance(z)
 
         # 1. Create FFTLog grid for all ells
         # This generates grid.k with shape (N_ell, N_fftlog)
@@ -333,17 +343,16 @@ class Kernel(ABC):
             padding_nfolds=padding_nfolds,
         )
 
-        # 2. Get separable transfer functions directly
-        # T(z) - depends only on z
-        tz = self.get_transfer_z(z)
-
-        # T(k) - evaluate on FFTLog grid.k
-        # We evaluate on the flattened array for efficiency
-        tk = self.get_transfer_k(grid.k.flatten()).reshape(grid.k.shape)
+        # 2. Get separable backend transfer functions directly from the cosmology.
+        tz = cosmology.get_transfer_z(z, self.transfer_function_type)
+        tk = cosmology.get_transfer_k(
+            grid.k.flatten(), self.transfer_function_type
+        ).reshape(grid.k.shape)
+        tk *= self.transfer_k_prefactor(grid.k.flatten()).reshape(grid.k.shape)
 
         # 3. Compute radial integral
         # Integrand is W(chi) * T(z)
-        window = self.window_function(chi)
+        window = self.window_function(cosmology, chi)
         integrand = window * tz
 
         # radial_integral broadcasts the 1D integrand to the 2D grid
@@ -364,6 +373,24 @@ class Kernel(ABC):
         return result
 
     @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        """Non-cosmological parameters owned by this kernel."""
+        return ()
+
+    def amplitude(self) -> float:
+        """Scalar amplitude multiplying this kernel source term."""
+        return 1.0
+
+    def amplitude_gradients(self) -> dict[str, float]:
+        """Analytic derivatives of ``amplitude`` with respect to tracer parameters."""
+        return {}
+
+    def amplitude_gradient(self, parameter: str | Parameter) -> float:
+        """Convenience scalar derivative ``d(amplitude)/d(parameter)``."""
+        name = parameter.name if isinstance(parameter, Parameter) else parameter
+        return self.amplitude_gradients().get(name, 0.0)
+
+    @property
     def kernel(self) -> KernelInterpolator:
         """
         Access cached kernel.
@@ -380,7 +407,7 @@ class Kernel(ABC):
 
         Examples
         --------
-        >>> density = DensityContribution(cosmology, survey, bias=1.5)
+        >>> density = DensityKernel.from_survey(survey, bias=1.5)
         >>> ells = np.arange(2, 101)
         >>> density.compute_kernel(ells)
         >>> # Access cached kernel
@@ -393,6 +420,35 @@ class Kernel(ABC):
                 "Call compute_kernel() first."
             )
         return self._kernel
+
+    def fftlog_window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray,
+    ) -> npt.NDArray:
+        """
+        Compute radial window function W(chi) optimized for FFTLog.
+
+        This is used in subclasses where the window function diverges
+        for small chi (e.g. in CMB lensing and weak lensing kernels).
+
+        The divergent scaling is dealt with by a judicious shift in
+        the FFTLog transform kernel.
+
+
+        Parameters
+        ----------
+        cosmology: BaseCosmology
+            The cosmology instance
+        chi : npt.NDArray, optional
+            Comoving distance array in Mpc. If None, uses self.chi from survey.
+
+        Returns
+        -------
+        npt.NDArray
+            Window function values W(chi)
+        """
+        return self.window_function(cosmology, chi)
 
 
 class NumberCountsKernel(Kernel):
@@ -420,11 +476,11 @@ class NumberCountsKernel(Kernel):
 
     def __init__(
         self,
-        cosmology: BaseCosmology,
         z: npt.ArrayLike,
         nz: npt.ArrayLike,
     ):
-        super().__init__(cosmology, z)
+        super().__init__()
+        self.z = np.asarray(z)
         self.nz = np.asarray(nz)
 
         if self.nz.shape != self.z.shape:
@@ -437,7 +493,9 @@ class NumberCountsKernel(Kernel):
         if nz_norm > 0:
             self.nz = self.nz / nz_norm
 
-    def _normalized_dn_dchi(self, chi: npt.NDArray) -> npt.NDArray:
+    def _normalized_dn_dchi(
+        self, cosmology: BaseCosmology, chi: npt.NDArray
+    ) -> npt.NDArray:
         """
         Compute normalized comoving number density dn/dchi.
 
@@ -451,10 +509,13 @@ class NumberCountsKernel(Kernel):
         npt.NDArray
             Normalized dn/dchi values at input chi
         """
-        z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
+        z = cosmology.redshift_at_comoving_radial_distance(chi)
         nz_chi = safe_interpolate(self.z, self.nz, z, fill_value=0.0)
-        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
-        return nz_chi * hubble_parameter
+        hubble_parameter = cosmology.hubble_parameter(z, units="inverse_Mpc")
+        # The chi -> z mapping may produce invalid values of z
+        # for values of chi beyond the particle horizon. We set those to zero here.
+        dn_dchi = nz_chi * hubble_parameter
+        return np.nan_to_num(dn_dchi)
 
     def apply_window(self, window: "WindowFunction") -> Self:
         """
@@ -497,11 +558,11 @@ class DensityKernel(NumberCountsKernel):
     the correlation between galaxies and the underlying matter density field,
     modulated by a bias parameter.
 
-    Window function:
+    Source term:
 
     .. math::
 
-        W(\\chi) = b(z) \\times \\frac{dn}{d\\chi}
+        W(\\chi) = \\frac{dn}{d\\chi}
 
     Transfer function: T(k) = 1.0
 
@@ -517,17 +578,15 @@ class DensityKernel(NumberCountsKernel):
         Redshift array
     nz : array_like
         Number density dn/dz (will be normalized internally)
-    bias : float or array_like, default=1.0
-        Galaxy bias b(z). Can be:
-            - Scalar float: constant bias at all redshifts
-            - Array matching z shape: redshift-dependent bias
+    bias : float or Parameter or BiasBinding, default=1.0
+        Scalar galaxy bias amplitude for this observable/bin.
 
     Attributes
     ----------
     nz : npt.NDArray
         Normalized number density, shape matching z
-    bias : npt.NDArray
-        Galaxy bias as function of redshift, shape matching z
+    bias : float
+        Scalar galaxy bias amplitude
 
     Examples
     --------
@@ -536,10 +595,6 @@ class DensityKernel(NumberCountsKernel):
     >>> nz = np.exp(-((z - 0.5) / 0.2) ** 2)  # Gaussian n(z) - doesn't need to be normalized
     >>> density = DensityKernel(cosmology, z, nz, bias=1.5)
 
-    >>> # Redshift-dependent bias: b(z) = 1.5 * (1 + z)^0.5
-    >>> bias_z = 1.5 * (1 + z)**0.5
-    >>> density = DensityKernel(cosmology, z, nz, bias=bias_z)
-
     >>> # Compute kernel
     >>> ells = np.arange(2, 1001)
     >>> kernel = density.compute_kernel(ells)
@@ -547,7 +602,7 @@ class DensityKernel(NumberCountsKernel):
     >>> # Create from Survey object
     >>> from corrtracers.surveys import NumberCountsSurvey
     >>> survey = NumberCountsSurvey.from_file("DESI")
-    >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
+    >>> density = DensityKernel.from_survey(survey, bias=1.5)
     """
 
     derivative_order = 0  # Standard Bessel functions
@@ -555,31 +610,30 @@ class DensityKernel(NumberCountsKernel):
 
     def __init__(
         self,
-        cosmology: BaseCosmology,
         z: npt.ArrayLike,
         nz: npt.ArrayLike,
-        bias: npt.ArrayLike = 1.0,
+        bias: Parameter,
     ):
-        super().__init__(cosmology, z, nz)
-        self.bias = np.asarray(bias)
-
-        # Expand scalar bias to z-dependent array
-        if self.bias.ndim == 0:
-            self.bias = self.bias * np.ones_like(self.z)
-
-        # Validate bias array shape
-        if self.bias.shape != self.z.shape:
-            raise ValueError(
-                f"Bias array shape {self.bias.shape} does not match "
-                f"redshift shape {self.z.shape}"
+        if not isinstance(bias, Parameter):
+            raise TypeError(
+                f"bias must be a Parameter instance, got {type(bias).__name__}"
             )
+        if bias.parameter_type != "bias":
+            raise ValueError(
+                f"bias parameter must have parameter_type='bias', got '{bias.parameter_type}'"
+            )
+        super().__init__(z, nz)
+        self.bias: Parameter = bias
+
+    @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        return (self.bias,)
 
     @classmethod
     def from_survey(
         cls,
-        cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
-        bias: npt.ArrayLike = 1.0,
+        bias: Parameter,
         z: npt.ArrayLike | None = None,
     ) -> "DensityKernel":
         """
@@ -587,12 +641,10 @@ class DensityKernel(NumberCountsKernel):
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with redshift distribution
-        bias : float or array_like, default=1.0
-            Galaxy bias b(z)
+        bias : float or Parameter or BiasBinding, default=1.0
+            Scalar galaxy bias amplitude
         z : array_like, optional
             Redshift array to interpolate to. If None, uses survey's z grid.
 
@@ -604,43 +656,42 @@ class DensityKernel(NumberCountsKernel):
         if z is not None:
             z_new = np.asarray(z)
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
-            return cls(cosmology, z_new, nz_new, bias)
-        return cls(cosmology, survey.z, survey.normalized_nz, bias)
+            return cls(z_new, nz_new, bias)
+        return cls(survey.z, survey.normalized_nz, bias)
 
-    def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
+    def window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray,
+    ) -> npt.NDArray:
         """
         Compute density window function.
 
         .. math::
 
-            W^{\\mathrm{density}}(\\chi) = b(z) \\times \\frac{dn}{d\\chi}
+            W^{\\mathrm{density}}(\\chi) = \\frac{dn}{d\\chi}
 
-        The window function combines the galaxy bias with the comoving
-        number density. The factor dn/dchi is obtained by converting the
-        survey's dn/dz using dn/dchi = dn/dz * H(z).
+        This method returns only the source term. The tracer amplitude
+        (galaxy bias) is provided by :meth:`amplitude` and applied by
+        downstream C_ell assembly.
 
         Parameters
         ----------
-        chi : npt.NDArray, optional
-            Comoving distance array in Mpc. If None, uses survey's chi grid.
-
+        chi : npt.NDArray
+            Comoving distance array in Mpc.
 
         Returns
         -------
         npt.NDArray
-            Window function values, same shape as input chi (or self.chi)
+            Window function values, same shape as input chi
         """
-        if chi is None:
-            # Use survey's native grid
-            chi = self.chi
-            bias = self.bias
-        else:
-            bias = safe_interpolate(self.chi, self.bias, chi, fill_value=1.0)
+        return self._normalized_dn_dchi(cosmology, chi)
 
-        dn_dchi = self._normalized_dn_dchi(chi)
+    def amplitude(self) -> float:
+        return float(self.bias.value)
 
-        # W^density(chi) = b(z) * dn/dchi
-        return bias * dn_dchi
+    def amplitude_gradients(self) -> dict[str, float]:
+        return {self.bias.name: 1.0}
 
 
 class DensityPNGKernel(DensityKernel):
@@ -649,82 +700,87 @@ class DensityPNGKernel(DensityKernel):
 
     Parameters
     ----------
-    cosmology : BaseCosmology
-        Cosmology instance
     z : array_like
         Redshift array
     nz : array_like
         Number density dn/dz (will be normalized internally)
-    bias : float or array_like, default=1.0
-        Galaxy bias b(z)
-    f_NL : float, default=0.0
-        Local-type primordial non-Gaussianity parameter
+    bias : Parameter
+        Scalar galaxy bias amplitude (parameter_type must be "bias")
+    f_NL : Parameter
+        Local-type primordial non-Gaussianity parameter (parameter_type must be "fnl")
     p : float, default=1.0
         Universal relation parameter for PNG bias
-    bphi : float or array_like, optional
+    bphi : Parameter, optional
         PNG bias coefficient b_phi(z). If provided, bypasses the universal
-        relation b_phi = 2(b-p)delta_c. Can be a scalar or array matching z shape.
+        relation b_phi = 2(b-p)delta_c. (parameter_type must be "bias")
     """
 
     transfer_function_type = TransferFunction.WEYL_POTENTIAL
 
     def __init__(
         self,
-        cosmology: BaseCosmology,
         z: npt.ArrayLike,
         nz: npt.ArrayLike,
-        bias: npt.ArrayLike = 1.0,
-        f_NL: float = 0.0,
+        bias: Parameter,
+        f_NL: Parameter,
         p: float = 1.0,
-        bphi: float | npt.ArrayLike | None = None,
+        bphi: Parameter | None = None,
     ):
-        super().__init__(cosmology, z, nz, bias)
-        self.f_NL = f_NL
-        self.p = p
-
-        # Store bphi and validate shape if array
+        if not isinstance(f_NL, Parameter):
+            raise TypeError(
+                f"f_NL must be a Parameter instance, got {type(f_NL).__name__}"
+            )
+        if f_NL.parameter_type != "fnl":
+            raise ValueError(
+                f"f_NL parameter must have parameter_type='fnl', got '{f_NL.parameter_type}'"
+            )
         if bphi is not None:
-            self.bphi = np.asarray(bphi)
-            if self.bphi.ndim == 0:
-                # Scalar case: broadcast to match z array
-                self.bphi = self.bphi * np.ones_like(self.z)
-            if self.bphi.shape != self.z.shape:
-                raise ValueError(
-                    f"bphi array shape {self.bphi.shape} does not match "
-                    f"redshift shape {self.z.shape}"
+            if not isinstance(bphi, Parameter):
+                raise TypeError(
+                    f"bphi must be a Parameter instance or None, got {type(bphi).__name__}"
                 )
-        else:
-            self.bphi = None
+            if bphi.parameter_type != "bias":
+                raise ValueError(
+                    f"bphi parameter must have parameter_type='bias', got '{bphi.parameter_type}'"
+                )
+        super().__init__(z, nz, bias)
+        self.f_NL: Parameter = f_NL
+        self.p = p
+        self.bphi: Parameter | None = bphi
+
+    @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        base = super().parameters
+        if self.bphi is not None:
+            return (*base, self.f_NL, self.bphi)
+        return (*base, self.f_NL)
 
     @classmethod
     def from_survey(
         cls,
-        cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
-        bias: npt.ArrayLike = 1.0,
+        bias: Parameter,
+        f_NL: Parameter,
         z: npt.ArrayLike | None = None,
-        f_NL: float = 0.0,
         p: float = 1.0,
-        bphi: float | npt.ArrayLike | None = None,
+        bphi: Parameter | None = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from a Survey instance.
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with redshift distribution
-        bias : float or array_like, default=1.0
-            Galaxy bias b(z)
+        bias : Parameter
+            Scalar galaxy bias amplitude
+        f_NL : Parameter
+            Local-type primordial non-Gaussianity parameter
         z : array_like, optional
             Redshift array to interpolate to. If None, uses survey's z grid.
-        f_NL : float, default=0.0
-            Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
-        bphi : float or array_like, optional
+        bphi : Parameter, optional
             PNG bias coefficient b_phi(z). If provided, bypasses the
             universal relation b_phi = 2(b-p)delta_c.
 
@@ -736,16 +792,16 @@ class DensityPNGKernel(DensityKernel):
         if z is not None:
             z_new = np.asarray(z)
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
-            return cls(cosmology, z_new, nz_new, bias, f_NL, p, bphi)
-        return cls(cosmology, survey.z, survey.normalized_nz, bias, f_NL, p, bphi)
+            return cls(z_new, nz_new, bias, f_NL, p, bphi)
+        return cls(survey.z, survey.normalized_nz, bias, f_NL, p, bphi)
 
     @classmethod
     def from_density_kernel(
         cls,
         density_kernel: DensityKernel,
-        f_NL: float = 0.0,
+        f_NL: Parameter,
         p: float = 1.0,
-        bphi: float | npt.ArrayLike | None = None,
+        bphi: Parameter | None = None,
     ) -> "DensityPNGKernel":
         """
         Create DensityPNGKernel from an existing DensityKernel.
@@ -758,11 +814,11 @@ class DensityPNGKernel(DensityKernel):
         ----------
         density_kernel : DensityKernel
             Existing density kernel to copy parameters from
-        f_NL : float, default=0.0
+        f_NL : Parameter
             Local-type primordial non-Gaussianity parameter
         p : float, default=1.0
             Universal relation parameter for PNG bias
-        bphi : float or array_like, optional
+        bphi : Parameter, optional
             PNG bias coefficient b_phi(z). If provided, bypasses the
             universal relation b_phi = 2(b-p)delta_c.
 
@@ -770,24 +826,8 @@ class DensityPNGKernel(DensityKernel):
         -------
         DensityPNGKernel
             PNG kernel with parameters copied from density_kernel
-
-        Examples
-        --------
-        >>> # Create standard density kernel
-        >>> density = DensityKernel.from_survey(cosmology, survey, bias=1.5)
-        >>>
-        >>> # Create companion PNG kernel with same setup
-        >>> png = DensityPNGKernel.from_density_kernel(
-        ...     density, f_NL=10.0, p=1.0
-        ... )
-        >>>
-        >>> # Or with explicit b_phi
-        >>> png_custom = DensityPNGKernel.from_density_kernel(
-        ...     density, f_NL=10.0, bphi=2.5
-        ... )
         """
         return cls(
-            cosmology=density_kernel.cosmology,
             z=density_kernel.z,
             nz=density_kernel.nz,
             bias=density_kernel.bias,
@@ -796,60 +836,50 @@ class DensityPNGKernel(DensityKernel):
             bphi=bphi,
         )
 
-    def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
+    def bphi_value(self) -> float:
+        """Resolve bphi from explicit value or universal relation."""
+        if self.bphi is None:
+            return 2 * (self.bias.value - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
+        else:
+            return self.bphi.value
+
+    def window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray,
+    ) -> npt.NDArray:
         """
-        Compute density window function with PNG correction.
+        Compute PNG source term.
 
-        If bphi is provided, uses that directly. Otherwise, assumes the
-        universal relation for the local PNG bias coefficient:
-
-            b_phi = 2(b - p) * delta_c
-
-        where delta_c approx. 1.686 is the spherical collapse threshold.
-
-        .. math::
-
-            W^{\\mathrm{PNG}}(\\chi) = b_\\phi f_{\\mathrm{NL}} \\frac{dn}{d\\chi}
-
-        The full PNG bias correction in Fourier space is:
-
-        .. math::
-
-            \\Delta b_{\\mathrm{PNG}}(k, z) = 3 b_\\phi f_{\\mathrm{NL}} \\frac{\\Omega_m H_0^2}{k^2 T(k) D(z)}
+        This method returns only the source term ``dn/dchi``. The PNG
+        amplitude is provided by :meth:`amplitude` and applied by downstream
+        C_ell assembly.
 
         Parameters
         ----------
-        chi : npt.NDArray, optional
-            Comoving distance array in Mpc. If None, uses survey's chi grid.
+        chi : npt.NDArray
+            Comoving distance array in Mpc.
 
         Returns
         -------
         npt.NDArray
-            Window function values, same shape as input chi (or self.chi)
+            Window function values, same shape as input chi
         """
-        # Early exit if no PNG signal
-        if self.f_NL == 0.0:
-            return np.zeros_like(chi if chi is not None else self.chi)
+        return self._normalized_dn_dchi(cosmology, chi)
 
-        if chi is None:
-            # Use survey's native grid
-            chi = self.chi
-            bias = self.bias
-            bphi = self.bphi
-        else:
-            bias = safe_interpolate(self.chi, self.bias, chi, fill_value=1.0)
-            if self.bphi is not None:
-                bphi = safe_interpolate(self.chi, self.bphi, chi, fill_value=0.0)
-            else:
-                bphi = None
+    def amplitude(self) -> float:
+        return float(self.f_NL.value * self.bphi_value())
 
-        dn_dchi = self._normalized_dn_dchi(chi)
-
-        # Conditional b_phi calculation: use provided value or universal relation
-        if bphi is None:
-            bphi = 2 * (bias - self.p) * SPHERICAL_COLLAPSE_THRESHOLD
-
-        return bphi * self.f_NL * dn_dchi
+    def amplitude_gradients(self) -> dict[str, float]:
+        if self.bphi is None:
+            return {
+                self.f_NL.name: self.bphi_value(),
+                self.bias.name: 2.0 * SPHERICAL_COLLAPSE_THRESHOLD * self.f_NL.value,
+            }
+        return {
+            self.f_NL.name: self.bphi.value,
+            self.bphi.name: self.f_NL.value,
+        }
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
@@ -914,50 +944,56 @@ class CMBLensingKernel(Kernel):
     """
 
     derivative_order = 0  # Standard Bessel functions
+    fftlog_shift = -1
     transfer_function_type = TransferFunction.WEYL_POTENTIAL
 
     def __init__(
         self,
-        cosmology: CAMBCosmology,
-        z: npt.ArrayLike | None = None,
-        zmin: float = 1e-3,
-        npoints: int = 1024,
+        z_star: float = 1100.0,
+        fftlog_high_chi_taper_width: float = 0.0,
     ):
         """
         Initialize CMB lensing kernel.
 
         Parameters
         ----------
-        cosmology : CAMBCosmology
-            Cosmology instance.
-        z : array_like
-            Redshift array (from z_min to z_star).
-        zmin : float, optional
-            Minimum redshift to consider. Default is 1e-3.
-        npoints : int, optional
-            Number of points to use for the redshift grid. Default is 1024.
+        z_star : float, optional
+            Redshift of the last-scattering surface.
+        fftlog_high_chi_taper_width : float, optional
+            Fractional width of a cosine taper applied near the high-chi end
+            of the FFTLog-only radial support, i.e. close to chi_star. Must
+            lie in the interval [0, 0.5). A value of 0 disables tapering.
         """
-        # Get redshift of last scattering
-        self.z_star = cosmology.z_star
-        self.chi_star = cosmology.comoving_radial_distance(self.z_star)
+        super().__init__()
+        self.z_star = float(z_star)
+        self.fftlog_high_chi_taper_width = float(fftlog_high_chi_taper_width)
+        if not 0.0 <= self.fftlog_high_chi_taper_width < 0.5:
+            raise ValueError(
+                "fftlog_high_chi_taper_width must satisfy 0 <= width < 0.5"
+            )
 
-        # Resample redshift arrays to geometric grid up to z_star
-        if z is not None:
-            z = np.asarray(z)
-            zmin = z[0]
-            npoints = z.shape[0]
+    def _validate_cosmology_support(self, cosmology: BaseCosmology) -> None:
+        z_required = np.array([self.z_star], dtype=np.float64)
+        try:
+            cosmology.comoving_radial_distance(z_required)
+            cosmology.get_transfer_z(z_required, self.transfer_function_type)
+        except Exception as exc:  # pragma: no cover - backend-specific failures
+            raise ValueError(
+                "CMBLensingKernel requires cosmology background and transfer support "
+                f"up to z={self.z_star}. Configure cosmology accordingly."
+            ) from exc
 
-        z_cmb = np.geomspace(zmin, self.z_star, npoints)
-        params = cosmology.camb_params.copy()
-        z_resampled_cmb = np.geomspace(zmin, self.z_star, N_POINTS_DEFAULT_CAMB)
-        params.Transfer.PK_redshifts = z_resampled_cmb[::-1]
+    def lensing_projection_kernel(self, cosmology: BaseCosmology, chi: npt.NDArray):
+        self._validate_cosmology_support(cosmology)
+        chi_star = cosmology.comoving_radial_distance(self.z_star)
+        heaviside = (chi <= chi_star).astype(chi.dtype)
+        return (chi_star - chi) / chi_star * heaviside
 
-        # Use new factory method
-        cosmology_cmb = CAMBCosmology.from_camb_params(params, z_cmb)
-
-        super().__init__(cosmology_cmb, z_cmb)
-
-    def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
+    def window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray,
+    ) -> npt.NDArray:
         """
         Compute CMB lensing window function.
 
@@ -967,20 +1003,44 @@ class CMBLensingKernel(Kernel):
 
         Parameters
         ----------
-        chi : npt.NDArray, optional
-            Comoving distance array in Mpc. If None, uses self.chi from survey.
+        chi : npt.NDArray
+            Comoving distance array in Mpc.
 
         Returns
         -------
         npt.NDArray
             Window function values W(chi)
         """
-        if chi is None:
-            chi = self.chi
+        lensing_efficiency = self.lensing_projection_kernel(cosmology, chi)
+        return lensing_efficiency / chi
 
-        chi_star = self.cosmology.chi_star
-        heaviside = (chi <= chi_star).astype(chi.dtype)
-        return (chi_star - chi) / (chi_star * chi) * heaviside
+    def fftlog_window_function(
+        self, cosmology: BaseCosmology, chi: npt.NDArray
+    ) -> npt.NDArray:
+        lensing_efficiency = self.lensing_projection_kernel(cosmology, chi)
+        width = self.fftlog_high_chi_taper_width
+        if width == 0.0:
+            return lensing_efficiency
+
+        chi = np.asarray(chi, dtype=float)
+        chi_star = cosmology.comoving_radial_distance(self.z_star)
+        chi_min = float(np.min(chi))
+        interval = chi_star - chi_min
+        if interval <= 0.0:
+            return lensing_efficiency
+
+        taper_span = width * interval
+        if taper_span <= 0.0:
+            return lensing_efficiency
+
+        taper = np.ones_like(chi)
+
+        high_mask = chi > (chi_star - taper_span)
+        if np.any(high_mask):
+            x_high = (chi_star - chi[high_mask]) / taper_span
+            taper[high_mask] *= 0.5 * (1.0 - np.cos(np.pi * x_high))
+
+        return lensing_efficiency * taper
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         return -ells * (ells + 1)
@@ -1028,11 +1088,11 @@ class WeakLensingKernel(NumberCountsKernel):
     """
 
     derivative_order = 0  # Standard Bessel functions
+    fftlog_shift = -1
     transfer_function_type = TransferFunction.WEYL_POTENTIAL
 
     def __init__(
         self,
-        cosmology: CAMBCosmology,
         z: npt.ArrayLike,
         nz: npt.ArrayLike,
     ):
@@ -1041,23 +1101,19 @@ class WeakLensingKernel(NumberCountsKernel):
 
         Parameters
         ----------
-        cosmology : CAMBCosmology
-            Cosmology instance
         z : array_like
             Redshift array of source galaxies
         nz : array_like
             Source galaxy distribution dn/dz (will be normalized internally)
         """
-        super().__init__(cosmology, z, nz)
+        super().__init__(z, nz)
 
         # chi_star is the maximum source distance (from survey's zmax)
         self.z_star = float(self.z[-1])
-        self.chi_star = float(cosmology.comoving_radial_distance(self.z_star))
 
     @classmethod
     def from_survey(
         cls,
-        cosmology: CAMBCosmology,
         survey: NumberCountsSurvey,
         z: npt.ArrayLike | None = None,
     ) -> "WeakLensingKernel":
@@ -1066,8 +1122,6 @@ class WeakLensingKernel(NumberCountsKernel):
 
         Parameters
         ----------
-        cosmology : CAMBCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with source galaxy redshift distribution
         z : array_like, optional
@@ -1081,10 +1135,45 @@ class WeakLensingKernel(NumberCountsKernel):
         if z is not None:
             z_new = np.asarray(z)
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
-            return cls(cosmology, z_new, nz_new)
-        return cls(cosmology, survey.z, survey.normalized_nz)
+            return cls(z_new, nz_new)
+        return cls(survey.z, survey.normalized_nz)
 
-    def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
+    def lensing_projection_kernel(
+        self, cosmology: BaseCosmology, chi: npt.NDArray
+    ) -> npt.NDArray:
+        r"""
+        Compute the lensing projection_kernel for this kernel.
+
+        .. math::
+
+            g(\chi) = \int d\chi' n(\chi') \left (1 - \frac{\chi}{\chi'} \right)
+
+
+        Parameters
+        ----------
+        cosmology : BaseCosmology
+            Cosmology instance
+        chi : npt.NDArray
+            Array of comoving radial distance values
+
+        Returns
+        -------
+        npt.NDArray
+            Array of lensing projection kernel for each chi
+
+        Notes
+        -----
+        The weak lensing window function has an overall factor of :math:`1 / \chi`
+          with respect to the quantity calculated here.
+        """
+        dn_dchi = self._normalized_dn_dchi(cosmology, chi)
+        return lensing_projection_kernel_trapz(chi, dn_dchi)
+
+    def window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray,
+    ) -> npt.NDArray:
         """
         Compute weak lensing window function with proper source integration.
 
@@ -1100,29 +1189,21 @@ class WeakLensingKernel(NumberCountsKernel):
 
         Parameters
         ----------
-        chi : npt.NDArray, optional
-            Comoving distance array in Mpc. If None, uses self.chi from survey.
+        chi : npt.NDArray
+            Comoving distance array in Mpc.
 
         Returns
         -------
         npt.NDArray
             Window function values W(chi)
         """
-        if chi is None:
-            chi = self.chi
+        projection_kernel = self.lensing_projection_kernel(cosmology, chi)
+        return projection_kernel / chi  # type: ignore
 
-        dn_dchi = self._normalized_dn_dchi(chi)
-
-        chi_lens = chi[:, np.newaxis]
-        chi_source = chi[np.newaxis, :]
-
-        with np.errstate(divide="ignore", invalid="ignore"):
-            integrand = dn_dchi * (chi_source - chi_lens) / (chi_source * chi_lens)
-            integrand = np.where(chi_source > chi_lens, integrand, 0.0)
-
-        lensing_efficiency = np.trapezoid(integrand, chi, axis=1)
-
-        return lensing_efficiency  # type: ignore
+    def fftlog_window_function(
+        self, cosmology: BaseCosmology, chi: npt.NDArray
+    ) -> npt.NDArray:
+        return self.lensing_projection_kernel(cosmology, chi)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         """
@@ -1188,7 +1269,6 @@ class PeculiarVelocityKernel(NumberCountsKernel):
     @classmethod
     def from_survey(
         cls,
-        cosmology: BaseCosmology,
         survey: NumberCountsSurvey,
         z: npt.ArrayLike | None = None,
     ) -> "PeculiarVelocityKernel":
@@ -1197,8 +1277,6 @@ class PeculiarVelocityKernel(NumberCountsKernel):
 
         Parameters
         ----------
-        cosmology : BaseCosmology
-            Cosmology instance
         survey : NumberCountsSurvey
             Survey with redshift distribution
         z : array_like, optional
@@ -1212,10 +1290,14 @@ class PeculiarVelocityKernel(NumberCountsKernel):
         if z is not None:
             z_new = np.asarray(z)
             nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
-            return cls(cosmology, z_new, nz_new)
-        return cls(cosmology, survey.z, survey.normalized_nz)
+            return cls(z_new, nz_new)
+        return cls(survey.z, survey.normalized_nz)
 
-    def window_function(self, chi: npt.NDArray | None = None) -> npt.NDArray:
+    def window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray,
+    ) -> npt.NDArray:
         """
         Compute peculiar velocity window function.
 
@@ -1231,62 +1313,29 @@ class PeculiarVelocityKernel(NumberCountsKernel):
 
         Parameters
         ----------
-        chi : npt.NDArray, optional
-            Comoving distance array in Mpc. If None, uses self.chi from survey.
+        chi : npt.NDArray
+            Comoving distance array in Mpc.
 
         Returns
         -------
         npt.NDArray
             Window function values W(chi)
         """
-        if chi is None:
-            # Use survey's native grid
-            chi = self.chi
-            z = self.z
-        else:
-            # Interpolate z from chi
-            z = safe_interpolate(self.chi, self.z, chi, fill_value=0.0)
+        z = cosmology.redshift_at_comoving_radial_distance(chi)
 
         # Get cosmological quantities
-        hubble_parameter = self.cosmology.hubble_parameter(z, units="inverse_Mpc")
-        growth_rate = self.cosmology.growth_rate(z)
+        hubble_parameter = cosmology.hubble_parameter(z, units="inverse_Mpc")
+        growth_rate = cosmology.growth_rate(z)
 
         # Get dn/dchi
-        dn_dchi = self._normalized_dn_dchi(chi)
+        dn_dchi = self._normalized_dn_dchi(cosmology, chi)
 
         # W^u(chi) = H * f / a * dn/dchi = H * f * (1+z)^{-1} * dn/dchi
-        return hubble_parameter * growth_rate * dn_dchi / (1 + z)
+        window = hubble_parameter * growth_rate * dn_dchi / (1 + z)
+        return np.nan_to_num(window)
 
-    def get_transfer_k(self, k: npt.NDArray) -> npt.NDArray:
+    def transfer_k_prefactor(self, k: npt.NDArray) -> npt.NDArray:
         """
-        Compute k-dependent part of transfer function T(k) = 1/k.
+        Compute the k-dependent velocity prefactor, 1 / k.
         """
-        base = super().get_transfer_k(k)
-        return base / k
-
-    def transfer_function(
-        self, k: npt.NDArray, z: npt.NDArray | None = None
-    ) -> npt.NDArray:
-        """
-        Compute k-dependent transfer function T(k) = 1/k for peculiar velocity.
-
-        The 1/k factor accounts for the velocity transfer function.
-
-        Parameters
-        ----------
-        k : npt.NDArray
-            Wavenumber array in 1/Mpc
-        z : npt.NDArray, optional
-            Redshift array
-
-        Returns
-        -------
-        npt.NDArray
-            Transfer function values, same shape as base transfer function
-        """
-        if z is None:
-            z = self.z
-        # For peculiar velocity, we need to override the base transfer function
-        # to include the 1/k factor
-        base_transfer = super().transfer_function(k, z)
-        return base_transfer / k
+        return 1.0 / np.asarray(k, dtype=np.float64)

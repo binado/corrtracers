@@ -11,7 +11,10 @@ from camb.sources import SplinedSourceWindow
 
 from corrtracers.cosmology.base import BaseCosmology, TransferFunction
 from corrtracers.params import CosmologyParams
-from corrtracers.utils import create_array
+from corrtracers.utils import (
+    create_array,
+    decompose_separable_projection,
+)
 
 N_POINTS_DEFAULT_CAMB: Final[int] = 256
 
@@ -44,7 +47,9 @@ def get_camb_parameters(
         redshifts=z_sparse_arr, kmax=kmax, nonlinear=nonlinear, silent=True
     )
     pars.set_cosmology(neutrino_hierarchy=neutrino_hierarchy, **kwargs)
-    pars.NonLinear = camb.model.NonLinear_both
+    pars.NonLinear = (
+        camb.model.NonLinear_both if nonlinear else camb.model.NonLinear_none
+    )
     if windows is not None:
         pars.SourceWindows = list(windows)
 
@@ -111,6 +116,7 @@ class CAMBCosmology(BaseCosmology):
         self._transfer_interpolators: dict[TransferFunction, Any] = {}
         self._transfer_k_interpolators: dict[TransferFunction, Any] = {}
         self._transfer_z_interpolators: dict[TransferFunction, Any] = {}
+        self._matter_transfer_data: Any | None = None
 
         # Trigger computation
         self._compute_results()
@@ -141,7 +147,6 @@ class CAMBCosmology(BaseCosmology):
             Redshift array for computations.
         cosmology_params : CosmologyParams, optional
             Original cosmology parameters (for reference).
-
         Returns
         -------
         CAMBCosmology
@@ -195,7 +200,6 @@ class CAMBCosmology(BaseCosmology):
             Source windows for CAMB.
         accuracy_boost : int, optional
             CAMB accuracy parameter (default: 4).
-
         Returns
         -------
         CAMBCosmology
@@ -337,14 +341,29 @@ class CAMBCosmology(BaseCosmology):
         res = self.results.comoving_radial_distance(z)
         return res.squeeze(0) if res.size == 1 else res
 
+    def redshift_at_comoving_radial_distance(self, chi: npt.ArrayLike) -> npt.NDArray:
+        chi = np.asarray(chi)
+        shape = chi.shape
+        chi_max = self.results.conformal_time(0)
+        mask = chi > chi_max
+        z = self.results.redshift_at_comoving_radial_distance(chi.ravel()).reshape(
+            shape
+        )
+        z[mask] = np.nan
+        return z
+
+    def conformal_time(self, z: npt.ArrayLike) -> npt.NDArray:
+        return self.results.conformal_time(np.atleast_1d(z))
+
     def hubble_parameter(
         self, z: npt.ArrayLike, units: Literal["inverse_Mpc", "default"] = "default"
     ) -> npt.NDArray:
         z = np.asarray(z)
+        shape = z.shape
         if units == "inverse_Mpc":
-            return self.results.h_of_z(z)
+            return self.results.h_of_z(z.ravel()).reshape(shape)
         else:
-            return self.results.hubble_parameter(z)
+            return self.results.hubble_parameter(z.ravel()).reshape(shape)
 
     def normalized_growth_factor(self, z: npt.ArrayLike) -> npt.NDArray:
         """Compute linear growth factor D(z) normalized to D(z=0)=1."""
@@ -383,7 +402,10 @@ class CAMBCosmology(BaseCosmology):
     def _ensure_separable_transfer(self, transfer_function: TransferFunction):
         """Ensure separable transfer functions are computed and cached."""
         if transfer_function not in self._transfer_k_interpolators:
-            matter_transfer_data = self.results.get_matter_transfer_data()
+            if self._matter_transfer_data is None:
+                self._matter_transfer_data = self.results.get_matter_transfer_data()
+
+            matter_transfer_data = self._matter_transfer_data
 
             k_camb = matter_transfer_data.q
             z_camb = np.array(self.results.transfer_redshifts)[::-1]
@@ -393,8 +415,6 @@ class CAMBCosmology(BaseCosmology):
             ]
             if transfer_function is not TransferFunction.WEYL_POTENTIAL:
                 t_kz *= k_camb[:, np.newaxis] ** 2
-
-            from corrtracers.utils import decompose_separable_projection
 
             tk_camb, tz_camb = decompose_separable_projection(t_kz)
 
