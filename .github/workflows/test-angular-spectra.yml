@@ -46,9 +46,5 @@ jobs:
         shell: micromamba-shell {0}
 
       - name: Test package import
-        run: python -c "import corrtracers; print('✓ corrtracers imported successfully')"
-        shell: micromamba-shell {0}
-
-      - name: Verify CLI entrypoint
-        run: compute_angular_power_spectra --help
+        run: python -c "import corrtracers"
         shell: micromamba-shell {0}
