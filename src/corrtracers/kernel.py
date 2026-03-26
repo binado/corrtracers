@@ -10,7 +10,6 @@ import numpy.typing as npt
 from numba import njit, prange
 
 from corrtracers.cosmology import BaseCosmology, TransferFunction
-from corrtracers.fftlog import create_fftlog_and_grid, radial_integral
 from corrtracers.params import Parameter
 from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import batch_interp, safe_interpolate
@@ -171,9 +170,6 @@ class Kernel(ABC):
     transfer_function_type : TransferFunction
         Type of transfer function this kernel represents.
         Set as class attribute in subclasses.
-    _kernel : KernelInterpolator | None
-        Cached kernel after compute_kernel() is called
-
     Examples
     --------
     >>> from corrtracers.cosmology import CAMBCosmology
@@ -181,8 +177,7 @@ class Kernel(ABC):
     >>> z = np.linspace(0.0, 2.0, 100)
     >>> nz = np.exp(-((z - 0.5) / 0.2) ** 2)  # Gaussian n(z)
     >>> density = DensityKernel(cosmology, z, nz, bias=1.5)
-    >>> ells = np.arange(2, 1001)
-    >>> kernel = density.compute_kernel(ells)
+    >>> # Use this kernel in an Observable and evaluate C_ell with AngularClIntegrator.
     """
 
     # Subclasses must set these class attributes
@@ -192,7 +187,7 @@ class Kernel(ABC):
 
     def __init__(self):
         """Initialize kernel contribution."""
-        self._kernel: KernelInterpolator | None = None
+        pass
 
     @abstractmethod
     def window_function(
@@ -261,117 +256,6 @@ class Kernel(ABC):
         """
         return np.ones_like(ells)
 
-    def limber_integrand(
-        self,
-        cosmology: BaseCosmology,
-        z: npt.NDArray,
-        ells: npt.NDArray,
-    ) -> npt.NDArray:
-        """
-        Compute the integrand for Limber approximation.
-        """
-        chi = cosmology.comoving_radial_distance(z)
-        ells_batched_shape = ells.shape + (1,) * chi.ndim
-        k = (ells + 0.5).reshape(ells_batched_shape) / chi
-        return (
-            self.window_function(cosmology, chi)
-            * self.transfer_function(cosmology, k, z)
-            * self.ell_prefactor(ells).reshape(ells_batched_shape)
-        )
-
-    def compute_kernel(
-        self,
-        ells: npt.ArrayLike,
-        cosmology: BaseCosmology,
-        z: npt.ArrayLike,
-        nfftlog: int = 1024,
-        bias: float = 0.1,
-        lowring: bool = True,
-        padding_nfolds: int = 2,
-        zmin: float = 1e-3,
-    ) -> KernelInterpolator:
-        """
-        Compute kernel using FFTLog integration.
-
-        The kernel integrates the window function and growth factor against
-        spherical Bessel functions:
-
-        .. math::
-
-            \\Delta_\\ell(k) = T(k) \\int d\\chi \\, W(\\chi) \\, D(z(\\chi)) \\, j_\\ell^{(n)}(k\\chi)
-
-        Parameters
-        ----------
-        ells : array_like
-            Multipole moments to compute
-        nfftlog : int, default=1024
-            FFTLog grid size for integration
-        bias : float, default=0.1
-            FFTLog bias parameter for optimal sampling
-        lowring : bool, default=True
-            Whether to use low-ringing condition in FFTLog
-        padding_nfolds : int, default=2
-            Number of padding folds to reduce aliasing artifacts
-        zmin : float, default=1e-3
-            Minimum redshift for FFTLog integration
-
-        Returns
-        -------
-        KernelInterpolator
-            Kernel object with k, kernel arrays and 2D interpolation capability
-
-        See Also
-        --------
-        corrtracers.fftlog.create_fftlog_and_grid : FFTLog setup
-        corrtracers.fftlog.radial_integral : Radial integration implementation
-        """
-
-        ells = np.asarray(ells)
-        # Clip redshift array to avoid numerical issues
-        z = np.clip(np.asarray(z), zmin, None)
-        chi = cosmology.comoving_radial_distance(z)
-
-        # 1. Create FFTLog grid for all ells
-        # This generates grid.k with shape (N_ell, N_fftlog)
-        fftlog, grid, mask = create_fftlog_and_grid(
-            chi,
-            ells,
-            nfftlog,
-            bias,
-            lowring,
-            derivative_order=self.derivative_order,
-            padding_nfolds=padding_nfolds,
-        )
-
-        # 2. Get separable backend transfer functions directly from the cosmology.
-        tz = cosmology.get_transfer_z(z, self.transfer_function_type)
-        tk = cosmology.get_transfer_k(
-            grid.k.flatten(), self.transfer_function_type
-        ).reshape(grid.k.shape)
-        tk *= self.transfer_k_prefactor(grid.k.flatten()).reshape(grid.k.shape)
-
-        # 3. Compute radial integral
-        # Integrand is W(chi) * T(z)
-        window = self.window_function(cosmology, chi)
-        integrand = window * tz
-
-        # radial_integral broadcasts the 1D integrand to the 2D grid
-        _, kernel_result = radial_integral(fftlog, grid, chi, integrand)
-
-        # Apply k-dependent transfer function
-        kernel_result *= tk
-
-        # Apply ell prefactor
-        kernel_result *= self.ell_prefactor(ells)[:, np.newaxis]
-
-        # Mask to valid region (exclude artifacts from padding)
-        k_masked = grid.k[..., mask]
-        kernel_masked = kernel_result[..., mask]
-
-        result = KernelInterpolator(k=k_masked, kernel=kernel_masked, ells=ells)
-        self._kernel = result
-        return result
-
     @property
     def parameters(self) -> tuple[Parameter, ...]:
         """Non-cosmological parameters owned by this kernel."""
@@ -389,37 +273,6 @@ class Kernel(ABC):
         """Convenience scalar derivative ``d(amplitude)/d(parameter)``."""
         name = parameter.name if isinstance(parameter, Parameter) else parameter
         return self.amplitude_gradients().get(name, 0.0)
-
-    @property
-    def kernel(self) -> KernelInterpolator:
-        """
-        Access cached kernel.
-
-        Returns
-        -------
-        KernelInterpolator
-            Cached kernel computed by compute_kernel()
-
-        Raises
-        ------
-        ValueError
-            If compute_kernel() has not been called yet
-
-        Examples
-        --------
-        >>> density = DensityKernel.from_survey(survey, bias=1.5)
-        >>> ells = np.arange(2, 101)
-        >>> density.compute_kernel(ells)
-        >>> # Access cached kernel
-        >>> k_interp = density.kernel
-        >>> kernel_vals = k_interp(k_array, ell_array)
-        """
-        if self._kernel is None:
-            raise ValueError(
-                f"Kernel not computed for {self.__class__.__name__}. "
-                "Call compute_kernel() first."
-            )
-        return self._kernel
 
     def fftlog_window_function(
         self,
@@ -546,7 +399,6 @@ class NumberCountsKernel(Kernel):
         """
         new_kernel = copy.copy(self)
         new_kernel.nz = self.nz * window(self.z)
-        new_kernel._kernel = None
         return new_kernel
 
 
@@ -594,10 +446,6 @@ class DensityKernel(NumberCountsKernel):
     >>> z = np.linspace(0.0, 2.0, 100)
     >>> nz = np.exp(-((z - 0.5) / 0.2) ** 2)  # Gaussian n(z) - doesn't need to be normalized
     >>> density = DensityKernel(cosmology, z, nz, bias=1.5)
-
-    >>> # Compute kernel
-    >>> ells = np.arange(2, 1001)
-    >>> kernel = density.compute_kernel(ells)
 
     >>> # Create from Survey object
     >>> from corrtracers.surveys import NumberCountsSurvey
@@ -929,10 +777,7 @@ class CMBLensingKernel(Kernel):
 
     Examples
     --------
-    >>> z = np.geomspace(0.01, 1100, 100)
-    >>> cmb_lensing = CMBLensingKernel(cosmology, z, z_star=1100)
-    >>> ells = np.arange(2, 1001)
-    >>> kernel = cmb_lensing.compute_kernel(ells)
+    >>> cmb_lensing = CMBLensingKernel(z_star=1100)
 
     Notes
     -----

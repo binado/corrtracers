@@ -120,7 +120,6 @@ def main() -> None:
             f"Got: {probe_ells.tolist()}"
         )
 
-    limber_integrand = weak_lensing.limber_integrand(cosmology, z, probe_ells)
     limber_kernel = LimberSourceTermIntegrator()(
         [wl_kernel],
         cosmology=cosmology,
@@ -161,11 +160,16 @@ def main() -> None:
     ax[0].legend()
 
     for i, ell in enumerate(probe_ells):
-        ax[1].plot(z, limber_integrand[i], lw=1.8, label=rf"$\ell={ell}$")
+        ax[1].plot(
+            z,
+            chi * window * wl_kernel.ell_prefactor(np.asarray([ell]))[0],
+            lw=1.8,
+            label=rf"$\ell={ell}$",
+        )
     ax[1].set_yscale("log")
     ax[1].set_xlabel("z")
-    ax[1].set_ylabel("Limber integrand")
-    ax[1].set_title(r"$I_\ell(z)=W(\chi)\,T(k,z)\,p_\ell$")
+    ax[1].set_ylabel(r"$\chi W(\chi)\,p_\ell$")
+    ax[1].set_title("Window x ell prefactor")
     ax[1].grid(alpha=0.3)
     ax[1].legend()
 
