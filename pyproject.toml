@@ -52,7 +52,7 @@ check-all = [
     { task = "type-check" },
 ]
 run-notebook = "jupytext --execute --sync notebooks/*.py"
-clear-notebook = "bash -c 'shopt -s nullglob; for notebook in notebooks/*.ipynb; do jupyter nbconvert --clear-output \"$notebook\"; done'"
+clear-notebook = "bash -c 'shopt -s nullglob; for notebook in notebooks/*.ipynb; do jupyter nbconvert --to notebook --clear-output --inplace \"$notebook\"; done'"
 
 [tool.pixi.feature.notebooks.tasks]
 notebook-create = "bash -c 'jupytext --to notebook notebooks/*.py'"
