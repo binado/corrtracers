@@ -459,22 +459,37 @@ fig.tight_layout()
 #
 # These estimators give the correct result when $\mathcal{T}^X(k, z)$ is separable. Notice that the normalization of the two functions is arbitrary and may not be correct, but the normalization of their product - which is ultimately what matters - is indeed correct. In a future fix to the code, we intend to implement the natural choice of setting $\mathcal{T}^X(z = 0) = 1$.
 
+
 # %%
+def compute_observable_kernel(observable) -> np.ndarray:
+    if len(observable.kernels) != 1:
+        raise ValueError("Notebook kernel plots assume a single-kernel observable.")
+    integrator = AngularClIntegrator(
+        [observable],
+        ells=ells,
+        k=k_arr,
+        cosmology=cosmology,
+        integrator="fftlog",
+    )
+    kernel = observable.kernels[0]
+    return kernel.amplitude() * integrator.kernel_source_terms[:, 0, :]
+
+
 print("Computing kernels...")
 kernels_data = {}
 
 for survey_name, tracers in tracers_per_survey.items():
     print(f"  {survey_name}...")
     kernels_data[survey_name] = {
-        "u": tracers["u"].compute_kernel(cosmology, ells, k_arr),
-        "g": tracers["g"].compute_kernel(cosmology, ells, k_arr),
+        "u": compute_observable_kernel(tracers["u"]),
+        "g": compute_observable_kernel(tracers["g"]),
     }
 
 print("  BBH...")
-kernel_b = tracer_b.compute_kernel(cosmology, ells, k_arr)
+kernel_b = compute_observable_kernel(tracer_b)
 
 print("  CMB lensing...")
-kernel_k = tracer_k.compute_kernel(cosmology, ells, k_arr)
+kernel_k = compute_observable_kernel(tracer_k)
 
 print("Done!")
 

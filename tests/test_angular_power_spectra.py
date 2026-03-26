@@ -145,8 +145,13 @@ def test_weak_lensing_limber_matches_direct_chi_integration(
 
     z_arr = survey.z
     chi_arr = cosmology.comoving_radial_distance(z_arr)
-    w = weak_lensing_obs.limber_integrand(cosmology, z_arr, ells)
     k_limber = (ells[:, None] + 0.5) / chi_arr
+    w = (
+        kernel.amplitude()
+        * kernel.window_function(cosmology, chi_arr)[None, :]
+        * kernel.transfer_function(cosmology, k_limber, z_arr[None, :])
+        * kernel.ell_prefactor(ells)[:, None]
+    )
     pk = cosmology.primordial_power_spectrum(k_limber) / (k_limber**3 / (2 * np.pi**2))
     cl_ref = np.trapezoid(w * w * pk / chi_arr**2, x=chi_arr, axis=-1)
     cl_ref *= weak_lensing_obs.ell_prefactor(ells) ** 2

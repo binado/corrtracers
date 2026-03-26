@@ -2,8 +2,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from corrtracers.correlations import (
-    compute_angular_cl,
-    compute_angular_cl_limber,
+    AngularClIntegrator,
 )
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.observables import CMBLensing
@@ -40,16 +39,13 @@ def main():
     )
 
     cmb_survey = CMBLensingSurvey.from_noise_file("PLANCK")
-    cmb_lensing_obs = CMBLensing(cosmology, cmb_survey)
-    cmb_lensing_obs.compute_kernel(ells, k)
-    cl_fftlog = compute_angular_cl(cmb_lensing_obs, cmb_lensing_obs, ells, k)
-    cl_limber = compute_angular_cl_limber(
-        cmb_lensing_obs,
-        cmb_lensing_obs,
-        cmb_lensing_obs.cosmology,
-        ells,
-        cmb_lensing_obs.cmb_lensing_kernel.z,
-    )
+    cmb_lensing_obs = CMBLensing(cmb_survey)
+    cl_fftlog = AngularClIntegrator(
+        [cmb_lensing_obs], ells, k, cosmology, integrator="fftlog"
+    ).angular_cl_matrix(include_noise=False)[:, 0, 0]
+    cl_limber = AngularClIntegrator(
+        [cmb_lensing_obs], ells, k, cosmology, integrator="limber"
+    ).angular_cl_matrix(include_noise=False)[:, 0, 0]
 
     lmin = ells[0]
     cl_camb = 0.5 * np.pi * cosmology.results.get_lens_potential_cls(lmax)[lmin:, 0]

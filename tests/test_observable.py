@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from corrtracers.correlations import AngularClIntegrator
 from corrtracers.kernel import DensityKernel, DensityPNGKernel
 from corrtracers.observables import (
     BinaryBlackHoleClustering,
@@ -100,7 +101,7 @@ def test_parameters_property_number_counts_deduplicates_names(survey) -> None:
     assert param_names == {"b1", "bphi", "f_NL"}
 
 
-def test_compute_kernel_respects_density_amplitude(cosmology, survey) -> None:
+def test_density_amplitude_rescales_signal_cl(cosmology, survey) -> None:
     density_unit = DensityKernel.from_survey(
         survey, bias=make_bias("b_unit", value=1.0)
     )
@@ -112,7 +113,11 @@ def test_compute_kernel_respects_density_amplitude(cosmology, survey) -> None:
 
     ells = np.array([10.0, 20.0, 30.0])
     k = np.array([0.01, 0.05, 0.1])
-    kernel_unit = obs_unit.compute_kernel(cosmology, ells, k)
-    kernel_scaled = obs_scaled.compute_kernel(cosmology, ells, k)
+    kernel_unit = AngularClIntegrator(
+        [obs_unit], ells, k, cosmology, integrator="fftlog"
+    ).angular_cl_matrix(include_noise=False)[:, 0, 0]
+    kernel_scaled = AngularClIntegrator(
+        [obs_scaled], ells, k, cosmology, integrator="fftlog"
+    ).angular_cl_matrix(include_noise=False)[:, 0, 0]
 
-    np.testing.assert_allclose(kernel_scaled, 2.5 * kernel_unit, rtol=1e-10)
+    np.testing.assert_allclose(kernel_scaled, (2.5**2) * kernel_unit, rtol=1e-10)

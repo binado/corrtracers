@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from corrtracers.config import AppSettings
-from corrtracers.correlations import compute_angular_cl
+from corrtracers.correlations import AngularClIntegrator
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.kernel import (
     DensityKernel,
@@ -83,7 +83,7 @@ def main():
         # If strict, we might need a dummy survey, but let's try standard flow.
         raise
 
-    obs_cmb = CMBLensing(cosmology, cmb_survey)
+    obs_cmb = CMBLensing(cmb_survey)
 
     # f_NL values to iterate
     f_nl_values = [-50, 0, 50]
@@ -132,16 +132,14 @@ def main():
                 )
             )
 
-        obs_bbh = BinaryBlackHoleClustering(cosmology, gw_survey, kernels=kernels)
+        obs_bbh = BinaryBlackHoleClustering(gw_survey, kernels=kernels)
 
-        # Compute spectra
-        # Auto BBH
-        cl_bb = compute_angular_cl(obs_bbh, obs_bbh, ells, k_arr)
-        results["bb"][f_nl] = cl_bb
-
-        # Cross BBH-CMB
-        cl_bk = compute_angular_cl(obs_bbh, obs_cmb, ells, k_arr)
-        results["bk"][f_nl] = cl_bk
+        # Compute spectra from full matrix
+        cl_matrix = AngularClIntegrator(
+            [obs_bbh, obs_cmb], ells, k_arr, cosmology, integrator="fftlog"
+        ).angular_cl_matrix(include_noise=False)
+        results["bb"][f_nl] = cl_matrix[:, 0, 0]
+        results["bk"][f_nl] = cl_matrix[:, 0, 1]
 
     # Plotting
     logger.info("Generating plots...")

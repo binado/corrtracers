@@ -15,7 +15,6 @@ from corrtracers.kernel import (
     DensityKernel,
     DensityPNGKernel,
     Kernel,
-    KernelInterpolator,
     PeculiarVelocityKernel,
     WeakLensingKernel,
 )
@@ -54,9 +53,6 @@ class Observable(ABC, Generic[S]):
         Optional minimum multipole to include in Fisher analyses
     ell_max : float | None
         Optional maximum multipole to include in Fisher analyses
-    _total_kernel : KernelInterpolator | None
-        Cached summed kernel
-
     Examples
     --------
     >>> from corrtracers.surveys import NumberCountsSurvey
@@ -64,8 +60,6 @@ class Observable(ABC, Generic[S]):
     >>> survey = NumberCountsSurvey.from_file("DESI")
     >>> density = DensityKernel.from_survey(survey, bias=1.5)
     >>> number_counts = NumberCounts(survey, kernels=[density])
-    >>> ells = np.arange(2, 1001)
-    >>> kernel = number_counts.compute_kernel(ells)
     """
 
     tracer_type: TracerType  # Set by subclasses
@@ -102,8 +96,6 @@ class Observable(ABC, Generic[S]):
         self.kernels = kernels
         self.ell_min = float(ell_min) if ell_min is not None else None
         self.ell_max = float(ell_max) if ell_max is not None else None
-        self._total_kernel: KernelInterpolator | None = None
-        self._kernel_cache: dict[tuple, list[KernelInterpolator]] = {}
 
         if (
             self.ell_min is not None
@@ -146,35 +138,6 @@ class Observable(ABC, Generic[S]):
             total_window += kernel.amplitude() * kernel.window_function(cosmology, chi)
         return total_window
 
-    def limber_integrand(
-        self, cosmology: BaseCosmology, z: npt.NDArray, ells: npt.NDArray
-    ) -> npt.NDArray:
-        """
-        Compute the integrand for Limber approximation.
-
-        This function already includes the transfer function for each kernel,
-        therefore it must be multiplied by the primordial scalar power spectrum.
-
-        Parameters
-        ----------
-        z : npt.NDArray
-            Redshift array
-        ells : npt.NDArray
-            Multipole moments
-
-        Returns
-        -------
-        npt.NDArray
-            Integrand values
-        """
-        return np.sum(
-            [
-                kernel.amplitude() * kernel.limber_integrand(cosmology, z, ells)
-                for kernel in self.kernels
-            ],
-            axis=0,
-        )
-
     @abstractmethod
     def noise_spectrum(
         self, ells: npt.ArrayLike, cosmology: BaseCosmology
@@ -207,150 +170,6 @@ class Observable(ABC, Generic[S]):
     def parameters(self) -> tuple[Parameter, ...]:
         """Non-cosmological parameters owned by the kernels of this observable."""
         return ()
-
-    def _get_kernel_z(self, kernel: Kernel) -> npt.NDArray:
-        """Return the redshift grid to use when computing a kernel.
-
-        The default implementation reads ``kernel.z``, which is available on all
-        ``NumberCountsKernel`` subclasses. Observables that use kernels without a
-        stored z-grid (e.g. ``CMBLensing``) must override this method.
-        """
-        return kernel.z  # type: ignore[attr-defined]
-
-    def _compute_kernel_interpolators(
-        self,
-        cosmology: BaseCosmology,
-        ells: npt.ArrayLike,
-        **kwargs,
-    ) -> list[KernelInterpolator]:
-        """
-        Compute and cache kernel interpolators for all contributions.
-
-        Parameters
-        ----------
-        ells : array_like
-            Multipole moments
-        **kwargs
-            Additional arguments passed to kernel.compute_kernel()
-
-        Returns
-        -------
-        list[KernelInterpolator]
-            List of kernel interpolators for each contribution
-        """
-        ells = np.asarray(ells)
-        cache_key = (id(cosmology), tuple(ells))
-
-        # Check cache
-        if cache_key in self._kernel_cache:
-            return self._kernel_cache[cache_key]
-
-        # Cache miss: clear and recompute
-        self._kernel_cache.clear()
-
-        kernel_results: list[KernelInterpolator] = []
-        for kernel_contrib in self.kernels:
-            z = self._get_kernel_z(kernel_contrib)
-            kernel_contrib.compute_kernel(ells, cosmology=cosmology, z=z, **kwargs)
-            kernel_results.append(kernel_contrib.kernel)
-
-        self._kernel_cache[cache_key] = kernel_results
-        return kernel_results
-
-    def clear_cache(self) -> None:
-        """
-        Clear cached kernel interpolators.
-
-        This can be called to free memory or force recomputation on the next call
-        to compute_kernel().
-        """
-        self._kernel_cache.clear()
-
-    def compute_kernel(
-        self,
-        cosmology: BaseCosmology,
-        ells: npt.ArrayLike,
-        k: npt.ArrayLike,
-        **kwargs,
-    ) -> npt.NDArray:
-        """
-        Compute total kernel by summing kernel contributions.
-
-        Process:
-        1. Get or compute kernel interpolators for each contribution (cached by ells)
-        2. Interpolate all kernels to common k grid
-        3. Sum kernels
-
-        .. math::
-
-            \\Delta_{\\ell}^{\\mathrm{total}}(k) = \\sum_i \\Delta_{\\ell}^{(i)}(k)
-
-        Parameters
-        ----------
-        ells : array_like
-            Multipole moments
-        k : array_like
-            Wavenumbers
-        **kwargs
-            Additional arguments passed to kernel.compute_kernel()
-
-        Returns
-        -------
-        ndarray
-            Total kernel array with shape (n_ell, n_k)
-
-        Raises
-        ------
-        ValueError
-            If no kernels are provided
-        """
-        ells = np.asarray(ells)
-        k = np.asarray(k)
-
-        # Get cached or compute kernel interpolators
-        kernel_results = self._compute_kernel_interpolators(cosmology, ells, **kwargs)
-
-        if len(kernel_results) == 0:
-            raise ValueError("No kernels provided")
-
-        # Sum interpolated kernels on common k grid
-        total_kernel_vals = np.zeros((len(ells), len(k)))
-        for kernel, kernel_obj in zip(self.kernels, kernel_results, strict=True):
-            kernel_interp = kernel_obj(k, ells)
-            total_kernel_vals += kernel.amplitude() * kernel_interp
-
-        return total_kernel_vals
-
-    @property
-    def kernel(self) -> KernelInterpolator:
-        """
-        Access cached total kernel.
-
-        Returns
-        -------
-        KernelInterpolator
-            Cached kernel computed by compute_kernel()
-
-        Raises
-        ------
-        ValueError
-            If compute_kernel() has not been called yet
-
-        Examples
-        --------
-        >>> number_counts = NumberCounts(survey, kernels=[density])
-        >>> ells = np.arange(2, 101)
-        >>> number_counts.compute_kernel(ells)
-        >>> # Access cached kernel
-        >>> k_interp = number_counts.kernel
-        >>> kernel_vals = k_interp(k_array, ell_array)
-        """
-        if self._total_kernel is None:
-            raise ValueError(
-                f"Kernel not computed for {self.__class__.__name__}. "
-                "Call compute_kernel() first."
-            )
-        return self._total_kernel
 
 
 class NumberCounts(Observable[NumberCountsSurvey]):
@@ -392,14 +211,11 @@ class NumberCounts(Observable[NumberCountsSurvey]):
     >>> density = DensityKernel.from_survey(survey, bias=1.5)
     >>> number_counts = NumberCounts(survey, kernels=[density])
 
-    >>> # Compute kernel
-    >>> ells = np.arange(2, 1001)
-    >>> kernel = number_counts.compute_kernel(ells)
-
     >>> # Compute C_ell
-    >>> from corrtracers.correlations import compute_angular_cl
+    >>> from corrtracers.correlations import angular_cl_matrix
+    >>> ells = np.arange(2, 1001)
     >>> k = np.logspace(-4, 1, 500)
-    >>> cls = compute_angular_cl(number_counts, number_counts, ells, k)
+    >>> cls = angular_cl_matrix([number_counts], cosmology, ells, k, integrator="fftlog")[:, 0, 0]
     """
 
     survey: NumberCountsSurvey
@@ -595,7 +411,6 @@ class PeculiarVelocity(Observable[NumberCountsSurvey]):
     >>> kernel = PeculiarVelocityKernel.from_survey(survey)
     >>> pec_vel = PeculiarVelocity(survey, kernels=[kernel])
     >>> ells = np.arange(2, 1001)
-    >>> kernel = pec_vel.compute_kernel(ells)
     """
 
     survey: NumberCountsSurvey
@@ -734,12 +549,7 @@ class CMBLensing(Observable[CMBLensingSurvey]):
                 if isinstance(k, CMBLensingKernel):
                     z_star = k.z_star
                     break
-        self._z_grid = np.geomspace(zmin, z_star, npoints)
         super().__init__(survey, kernels, ell_min=ell_min, ell_max=ell_max)
-
-    def _get_kernel_z(self, kernel: Kernel) -> npt.NDArray:
-        """Return the z-grid for CMB lensing kernel integration."""
-        return self._z_grid
 
     @property
     def cmb_lensing_kernel(self) -> CMBLensingKernel:
@@ -789,7 +599,6 @@ class WeakLensing(Observable[NumberCountsSurvey]):
     >>> kernel = WeakLensingKernel.from_survey(survey)
     >>> weak_lensing = WeakLensing(survey, kernels=[kernel], shape_noise=0.26)
     >>> ells = np.arange(2, 1001)
-    >>> kernel = weak_lensing.compute_kernel(ells)
 
     References
     ----------
