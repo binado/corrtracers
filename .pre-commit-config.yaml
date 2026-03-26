@@ -16,13 +16,6 @@ repos:
       # Run the formatter.
       - id: ruff-format
         types_or: [python]
-  - repo: https://github.com/srstevenson/nb-clean
-    rev: 4.0.1
-    hooks:
-      - id: nb-clean
-        args:
-        - --remove-empty-cells
-        - --remove-all-notebook-metadata
   - repo: https://github.com/commitizen-tools/commitizen
     rev: v4.10.0
     hooks:

@@ -36,12 +36,9 @@ numba = ">=0.62.1,<0.63"
 camb = ">=1.6.5,<2"
 
 [tool.pixi.feature.dev.dependencies]
-ipython = "*"
 ruff = ">=0.12.10,<0.13"
 pre-commit = ">=4.3.0,<5"
-nb-clean = ">=4.0.1,<5"
 pytest = ">=9.0.2,<10"
-nbconvert = ">=7.16.6,<8"
 ty = ">=0.0.13,<0.0.14"
 
 [tool.pixi.feature.dev.tasks]
@@ -54,22 +51,20 @@ check-all = [
     { task = "lint" },
     { task = "type-check" },
 ]
-run-notebook = "bash scripts/run-notebook.sh"
-clear-notebook = "bash scripts/run-notebook.sh --clear"
+run-notebook = "jupytext --execute --sync notebooks/*.py"
+clear-notebook = "bash -c 'shopt -s nullglob; for notebook in notebooks/*.ipynb; do jupyter nbconvert --clear-output \"$notebook\"; done'"
 
 [tool.pixi.feature.notebooks.tasks]
-notebook-clean = "bash -c 'rm -f notebooks/*.py'"
 notebook-create = "bash -c 'jupytext --to notebook notebooks/*.py'"
 notebook-to-file = "bash -c 'jupytext --to py:percent notebooks/*.ipynb'"
-notebook-sync = [
-    { task = "notebook-clean" },
-    { task = "notebook-to-file" },
-]
+notebook-sync = "jupytext --sync notebooks/*.py"
 
 [tool.pixi.feature.notebooks.dependencies]
+ipython = "*"
 getdist = "*"
 pandas = ">=3.0.1,<4"
 jupytext = ">=1.19.1,<2"
+nbconvert = ">=7.16.6,<8"
 pyccl = ">=3.3.0,<4"
 
 [tool.ruff]

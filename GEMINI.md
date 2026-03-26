@@ -29,7 +29,7 @@ This file provides comprehensive guidance for AI coding agents working with the 
 ### Development Dependencies
 - **ruff**: Fast Python linter and formatter
 - **pre-commit**: Git hooks for code quality
-- **nb-clean**: Jupyter notebook cleaning
+- **jupytext**: Notebook source/pair synchronization
 - **pyrefly**: Type checking and analysis
 - **pytest**: Test framework (test suite now implemented)
 
@@ -162,7 +162,7 @@ pixi run python src/corrtracers/scripts/angular_power_spectra.py config.toml
 
 ### Code Quality
 ```bash
-# Run all pre-commit hooks (ruff, nb-clean, commitizen)
+# Run all pre-commit hooks (ruff, notebook sync, commitizen)
 pixi run pre-commit run --all-files
 
 # Manual ruff usage
@@ -244,7 +244,7 @@ The `config.toml` file controls all computation aspects:
 - **Branch Protection**: Standard GitHub practices
 
 ### Notebook Management
-- **Cleaning**: nb-clean removes outputs and metadata
+- **Cleaning**: Jupytext sync keeps `py:percent` notebooks and paired `.ipynb` files aligned
 - **Version Control**: Notebooks tracked with cleaned outputs
 - **Documentation**: Primary analysis in `angular_power_spectra_camb.ipynb`
 
