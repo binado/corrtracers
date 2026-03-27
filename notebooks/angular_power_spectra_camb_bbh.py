@@ -459,7 +459,7 @@ print(f"Input directory: {input_dir}")
 #
 # For peculiar velocity tracers, we compute (Eq. 3.9)
 #
-# $$ W^u(\chi) = Hfa \frac{dn}{d\chi}$$
+# $$ W^u(\chi) = aH \frac{dn}{d\chi}$$
 #
 # For galaxy clustering number counts, we compute (Eq. 3.10)
 #
@@ -506,7 +506,7 @@ for survey_name in surveys:
 
 
 # %% [markdown]
-# We plot the window functions for the different surveys below. This is similar to Fig. 3 in the paper, except that the peculiar velocity kernels picks up a factor of $Hfa$ (which varies little at low redshifts) and both tracers pick up a jacobian $dz/d\chi = H(z)/c$.
+# We plot the window functions for the different surveys below. This is similar to Fig. 3 in the paper, except that the peculiar velocity kernels picks up a factor of $aH$ and both tracers pick up a jacobian $dz/d\chi = H(z)/c$.
 
 # %%
 f = cosmology.normalized_growth_factor(z_arr_late)
@@ -523,8 +523,7 @@ figsize = get_figure_size(width=colwidth)
 fig, ax = plt.subplots(figsize=figsize)
 
 hubble_0 = cosmology.hubble_parameter(np.array([z_arr_late[1]]), units="inverse_Mpc")[0]
-growth_rate_0 = cosmology.growth_rate(np.array([z_arr_late[1]]))[0]
-wu_rescaling_factor = hubble_0 * growth_rate_0
+wu_rescaling_factor = hubble_0 / (1 + z_arr_late[1])
 
 for survey, tracers in tracers_per_survey.items():
     wu = tracers["u"].window_function(cosmology, chi_arr_late)
@@ -541,7 +540,7 @@ for survey, tracers in tracers_per_survey.items():
 
 ax.set(
     xlabel=r"$z$",
-    ylabel=r"$W^g(z), \,  W^u(z) / (H_0 f_0)$",
+    ylabel=r"$W^g(z), \,  W^u(z) / (a_0 H_0)$",
     xscale="linear",
     yscale="linear",
 )

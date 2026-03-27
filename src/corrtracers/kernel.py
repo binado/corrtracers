@@ -1084,19 +1084,18 @@ class PeculiarVelocityKernel(NumberCountsKernel):
 
     .. math::
 
-        W^{\\mathrm{peculiar\\ velocity}}(\\chi) = H(z) \\times f(z) \\times (1+z)^{-1} \\times \\frac{dn}{d\\chi}
+        W^{\\mathrm{peculiar\\ velocity}}(\\chi) = H(z) \\times (1+z)^{-1} \\times \\frac{dn}{d\\chi}
 
     where:
         - H(z) is the Hubble parameter
-        - f(z) is the growth rate
-        - (1+z)^{-1} is the redshift evolution factor
+        - (1+z)^{-1} is the scale-factor prefactor a(z)
         - dn/dchi is the comoving number density
 
-    Transfer function: T(k) = 1/k (velocity transfer function)
+    Transfer function: CAMB Newtonian CDM velocity with an additional 1/k prefactor
 
     Derivative order: 1 (first derivative of spherical Bessel functions)
 
-    Transfer function type: DENSITY_CONTRAST
+    Transfer function type: NEWTONIAN_CDM_VELOCITY
 
     Parameters
     ----------
@@ -1109,7 +1108,7 @@ class PeculiarVelocityKernel(NumberCountsKernel):
     """
 
     derivative_order = 1  # First derivative of Bessel functions for velocity
-    transfer_function_type = TransferFunction.DENSITY_CONTRAST
+    transfer_function_type = TransferFunction.NEWTONIAN_CDM_VELOCITY
 
     @classmethod
     def from_survey(
@@ -1148,12 +1147,11 @@ class PeculiarVelocityKernel(NumberCountsKernel):
 
         .. math::
 
-            W^{\\mathrm{u}}(\\chi) = H(z) \\times f(z) \\times (1+z)^{-1} \\times \\frac{dn}{d\\chi}
+            W^{\\mathrm{u}}(\\chi) = H(z) \\times (1+z)^{-1} \\times \\frac{dn}{d\\chi}
 
         The window function combines:
             - Hubble parameter H(z)
-            - Growth rate f(z)
-            - Redshift evolution factor (1+z)^{-1}
+            - Scale factor a(z) = (1+z)^{-1}
             - Comoving number density dn/dchi
 
         Parameters
@@ -1170,13 +1168,11 @@ class PeculiarVelocityKernel(NumberCountsKernel):
 
         # Get cosmological quantities
         hubble_parameter = cosmology.hubble_parameter(z, units="inverse_Mpc")
-        growth_rate = cosmology.growth_rate(z)
-
         # Get dn/dchi
         dn_dchi = self._normalized_dn_dchi(cosmology, chi)
 
-        # W^u(chi) = H * f / a * dn/dchi = H * f * (1+z)^{-1} * dn/dchi
-        window = hubble_parameter * growth_rate * dn_dchi / (1 + z)
+        # W^u(chi) = a H dn/dchi = H * (1+z)^-1 * dn/dchi.
+        window = hubble_parameter * dn_dchi / (1 + z)
         return np.nan_to_num(window)
 
     def transfer_k_prefactor(self, k: npt.NDArray) -> npt.NDArray:
