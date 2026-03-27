@@ -34,7 +34,7 @@ pip install -e .
 The package provides an object-oriented tracer system with the following components:
 
 **Tracer Classes** (in [`src/corrtracers/tracers.py`](./src/corrtracers/tracers.py)):
-- `PeculiarVelocityTracer`: Radial velocity field with window function W^u(χ) = H(z) × f(z) × (1+z)^{-1} × dn/dχ
+- `PeculiarVelocityTracer`: Radial velocity field with window function W^u(χ) = H(z) × (1+z)^{-1} × dn/dχ and CAMB's Newtonian CDM velocity transfer
 - `GalaxyClusteringTracer`: Galaxy number counts with bias and optional RSD
 - `BBHTracer`: Binary black hole clustering with luminosity distance conversion
 - `CMBLensingTracer`: CMB lensing convergence at last scattering surface
