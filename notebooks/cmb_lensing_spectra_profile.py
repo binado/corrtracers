@@ -1,8 +1,11 @@
+# %%
 import gc
 import resource
 
+# %%
 import numpy as np
 
+# %%
 from corrtracers.correlations import AngularClIntegrator
 from corrtracers.cosmology import CAMBCosmology
 from corrtracers.integrator import (
@@ -15,11 +18,13 @@ from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
 
 
+# %%
 def report_memory(label: str) -> None:
     max_rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
     print(f"[mem] {label}: max_rss_mb={max_rss_mb:.1f}", flush=True)
 
 
+# %%
 def build_common_inputs() -> tuple[np.ndarray, np.ndarray, CAMBCosmology]:
     lmax = 2000
     npoints = 1024
@@ -46,6 +51,7 @@ def build_common_inputs() -> tuple[np.ndarray, np.ndarray, CAMBCosmology]:
     return ells, k, cosmology
 
 
+# %%
 def run_cmb_lensing_case(
     ells: np.ndarray,
     k: np.ndarray,
@@ -113,6 +119,7 @@ def run_cmb_lensing_case(
     }
 
 
+# %%
 def run_density_case(
     ells: np.ndarray,
     k: np.ndarray,
@@ -181,6 +188,7 @@ def run_density_case(
     }
 
 
+# %%
 def summarize_results(label: str, results: dict[str, np.ndarray]) -> None:
     print(label)
     for key, value in results.items():
@@ -191,6 +199,7 @@ def summarize_results(label: str, results: dict[str, np.ndarray]) -> None:
         )
 
 
+# %%
 def main() -> None:
     ells, k, cosmology = build_common_inputs()
     report_memory("after cosmology setup")
@@ -208,5 +217,6 @@ def main() -> None:
     report_memory("after releasing density results")
 
 
+# %%
 if __name__ == "__main__":
     main()

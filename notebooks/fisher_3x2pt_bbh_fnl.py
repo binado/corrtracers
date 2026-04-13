@@ -210,13 +210,13 @@ class NotebookSettings(BaseSettings):
 
 
 settings = NotebookSettings(
-    paths=PathsSettings(output_dir=get_current_dir().parent / "fnl/setup2-p16"),
+    paths=PathsSettings(output_dir=get_current_dir().parent / "fnl/test-new-5-years"),
     survey=SurveySettings(ell_min=None),
     cosmology=CosmologySettings(
-        matter_power_spectrum="linear", universality_relation_p=1.6
+        matter_power_spectrum="linear", universality_relation_p=1.0
     ),
-    bbh=BBHSettings(data_setup=2, distance_uncertainty=None),
-    fisher=FisherSettings(omega_b_active=False, n_s_active=False),
+    bbh=BBHSettings(data_setup=3, distance_uncertainty=None, n_events=500_000),
+    fisher=FisherSettings(omega_b_active=True, n_s_active=True),
 )
 settings.paths.output_dir.mkdir(parents=True, exist_ok=True)
 
