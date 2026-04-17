@@ -210,7 +210,7 @@ class NotebookSettings(BaseSettings):
 
 
 settings = NotebookSettings(
-    paths=PathsSettings(output_dir=get_current_dir().parent / "fnl/test-new-5-years"),
+    paths=PathsSettings(output_dir=get_current_dir().parent / "fnl/test-spectroscopic"),
     survey=SurveySettings(ell_min=None),
     cosmology=CosmologySettings(
         matter_power_spectrum="linear", universality_relation_p=1.0
@@ -380,7 +380,7 @@ def lsst_gaussian_window(
     if galaxy_type == "source":
         sigma_z = 0.05 * (1 + zc)
     elif galaxy_type == "lens":
-        sigma_z = 0.03 * (1 + zc)
+        sigma_z = 0.003 * (1 + zc)
     else:
         raise ValueError("galaxy_type must be 'source' or 'lens'")
     return GaussianWindow(z_center=zc, sigma=sigma_z)

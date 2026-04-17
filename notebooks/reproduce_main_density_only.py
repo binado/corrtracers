@@ -114,7 +114,7 @@ def get_current_dir() -> Path:
 
 @dataclass(frozen=True)
 class NotebookSettings:
-    output_dir: Path = get_current_dir().parent / "outputs_reproduce_main_density_only"
+    output_dir: Path = get_current_dir().parent / "outputs/euclid_bbh_10yr"
     zmin: float = 1.0e-3
     zmax: float = 8.0
     n_z_gal: int = 1024
@@ -135,13 +135,16 @@ class NotebookSettings:
     include_fnl_png: bool = False
     f_nl_fiducial: float = 0.0
     universality_relation_p: float = 1.0
+    ell_min_gal: int | None = None
 
     @property
     def euclid_sky_area_sr(self) -> float:
         return self.euclid_sky_area_deg2 * (np.pi / 180.0) ** 2
 
 
-settings = NotebookSettings(include_fnl_png=True)
+settings = NotebookSettings(
+    include_fnl_png=False, ell_min_gal=None, observation_time_years=5.0
+)
 settings.output_dir.mkdir(parents=True, exist_ok=True)
 
 GW_BIAS_A = 1.20
@@ -283,24 +286,6 @@ def plot_galazy_nz_and_bias(
 
 
 plot_galazy_nz_and_bias(galaxy_clustering_df)
-
-
-# %%
-def _plt_distance(z, zs, cosmology, k_peak=1e-2):
-    ds = cosmology.comoving_radial_distance(zs)
-    ells = np.asarray(ds) * k_peak
-    fig, ax = plt.subplots()
-    d_of_oz = cosmology.comoving_radial_distance(z)
-    ax.semilogy(z, d_of_oz)
-    for zs_i, ell_i in zip(zs, ells):
-        ax.scatter(zs_i, ell_i, label=rf"$\ell={ell_i}$")
-    ax.legend()
-    ax.set_xlabel(r"$z$")
-    ax.set_ylabel(r"$d(z)$ [Mpc]")
-    fig.tight_layout()
-
-
-_plt_distance(np.linspace(0.01, 2.5, 400), [0.15, 0.76, 1.16], cosmology)
 
 # %% [markdown]
 # The first and last data points are artificially set to zero to help with interpolating the quantities onto larger redshift grids.
@@ -475,6 +460,10 @@ _gw_redshift_bin_centers = 0.5 * (binning_df["z_min"] + binning_df["z_max"])
 _gw_ell_min_indices = np.searchsorted(_gw_ell_min_redshift, _gw_redshift_bin_centers)
 _gw_ell_min_values_for_bins = _gw_ell_min_values[_gw_ell_min_indices]
 binning_df["ell_min"] = _gw_ell_min_values_for_bins
+if settings.ell_min_gal is not None:
+    binning_df["ell_min_gal"] = settings.ell_min_gal
+else:
+    binning_df["ell_min_gal"] = binning_df["ell_min"]
 binning_df.style.format(precision=2)
 
 # %% [markdown]
@@ -739,7 +728,7 @@ window_function = LogNormalWindowFunction(sigma_relative=settings.photoz_sigma_l
 #     sky_area=settings.euclid_sky_area_sr,
 # )
 _galaxy_binning_df = binning_df.loc[binning_df["is_galaxy_bin"]].dropna(
-    subset=["z_min", "z_max", "ell_min", "ell_max_gal"]
+    subset=["z_min", "z_max", "ell_min_gal", "ell_max_gal"]
 )
 bins_galaxy, bias_parameters_galaxy, observables_galaxy = (
     create_galaxy_clustering_observables(
@@ -750,7 +739,7 @@ bins_galaxy, bias_parameters_galaxy, observables_galaxy = (
         bias_interp=bias_poly,
         sky_area=settings.euclid_sky_area_sr,
         window_function=window_function,
-        ell_min=_galaxy_binning_df["ell_min"].to_numpy(),
+        ell_min=_galaxy_binning_df["ell_min_gal"].to_numpy(),
         ell_max=_galaxy_binning_df["ell_max_gal"].to_numpy(),
         include_fnl_png=settings.include_fnl_png,
         f_nl=f_nl_param,
@@ -1232,6 +1221,7 @@ def plot_cells(
     j: int,
     title: str,
     *,
+    ell_max: float | None = None,
     outfile: Path | None = None,
 ) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(14, 4.5), sharex=True, sharey=True)
@@ -1254,6 +1244,8 @@ def plot_cells(
         ax.grid(alpha=0.2)
     axes[0].set_ylabel(r"$C_\ell$")
     axes[0].set_ylim(bottom=1e-10, top=1e-4)
+    if ell_max is not None:
+        axes[0].set_xlim(left=0, right=ell_max)
     fig.tight_layout()
     if outfile is not None:
         fig.savefig(outfile, dpi=300)
@@ -1268,6 +1260,7 @@ plot_cells(
     _i_gal,
     _j_gw,
     f"Auto and cross angular power spectra for bin {_i_gal} (galaxy) and bin {_j_gw} (GW)",
+    ell_max=300,
 )
 
 
@@ -1294,7 +1287,7 @@ def sum_snr_multipoles(
     gal_mask = binning_df["is_galaxy_bin"]
     gw_mask = binning_df["is_gw_bin"]
     ell_min_bbh = binning_df.loc[gw_mask, "ell_min"].to_numpy()
-    ell_min_gal = binning_df.loc[gal_mask, "ell_min"].to_numpy()
+    ell_min_gal = binning_df.loc[gal_mask, "ell_min_gal"].to_numpy()
     ell_max_gal = binning_df.loc[gal_mask, "ell_max_gal"].to_numpy()
     ell_max_bbh = binning_df.loc[gw_mask, "ell_max_bbh"].to_numpy()
     ell_min = np.concatenate([ell_min_gal, ell_min_bbh])
@@ -1570,6 +1563,23 @@ def plot_fisher_matrix(
 _df = plot_fisher_matrix(gg_analysis.matrix, gg_analysis.parameters)
 _df.style.format({"Fisher Diagonal": "{:.3e}"})
 
+# %%
+_gg_covariance = gg_analysis.covariance()
+params = gg_analysis.parameters
+labels = [param.escaped_latex_label() for param in params]
+diagonals = np.diag(_gg_covariance)
+normalized = _gg_covariance / np.sqrt(np.outer(diagonals, diagonals))
+nparams = len(params)
+fig, ax = plt.subplots(figsize=(0.5 * nparams, 0.5 * nparams))
+im = ax.imshow(normalized, cmap="seismic", origin="lower")
+fig.colorbar(im, ax=ax)
+ax.set_title("Correlation matrix")
+ax.set_xticks(range(len(labels)))
+ax.set_yticks(range(len(labels)))
+ax.set_xticklabels(labels, rotation=45, ha="right")
+ax.set_yticklabels(labels)
+fig.tight_layout()
+
 # %% [markdown]
 # bb analysis:
 
@@ -1611,6 +1621,12 @@ def uncertainties_table(fisher_result: FisherResult) -> pd.DataFrame:
 gg_uncertainties_df = uncertainties_table(gg_analysis)
 bb_uncertainties_df = uncertainties_table(bb_analysis)
 full_uncertainties_df = uncertainties_table(full_analysis)
+
+gg_uncertainties_df.to_csv(settings.output_dir / "uncertainties_gg.csv", index=False)
+bb_uncertainties_df.to_csv(settings.output_dir / "uncertainties_bb.csv", index=False)
+full_uncertainties_df.to_csv(
+    settings.output_dir / "uncertainties_full.csv", index=False
+)
 
 # %% [markdown]
 # #### Galaxy-galaxy only

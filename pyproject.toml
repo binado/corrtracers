@@ -73,6 +73,8 @@ lint.select = ["E", "F", "I"]
 
 # Ignore line length violations (E501) for comments and docstrings.
 lint.extend-ignore = ["E501"]
+# Jupytext py:percent notebooks use per-cell imports after # %% markers.
+lint.per-file-ignores."notebooks/**/*.py" = ["E402"]
 
 [tool.pixi.environments]
 dev = ["dev", "notebooks"]

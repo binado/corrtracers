@@ -13,7 +13,8 @@
 # ---
 
 # %% [markdown]
-# # Peculiar velocities x black holes
+# # Peculiar velocities, CMB lensing, and black holes
+#
 
 # %%
 from dataclasses import dataclass, field
@@ -33,14 +34,18 @@ from corrtracers.integrator import FFTLogSourceTermIntegrator
 from corrtracers.kernel import DensityKernel
 from corrtracers.observables import (
     BinaryBlackHoleClustering,
+    CMBLensing,
     PeculiarVelocity,
 )
 from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import (
+    CMBLensingNoiseData,
+    CMBLensingSurvey,
     NumberCountsSurvey,
 )
 
 # %config InlineBackend.figure_format = 'retina'
+
 
 # %% [markdown]
 # ## Notebook configuration
@@ -79,11 +84,13 @@ SurveyName: TypeAlias = Literal["DESI", "LSST", "4HS"]
 
 @dataclass(frozen=True)
 class NotebookSettings:
-    output_dir: Path = get_current_dir().parent / "outputs_pvbbh"
+    output_dir: Path = get_current_dir().parent / "outputs_pvcmbbbh"
     input_dir: Path = get_current_dir().parent / "inputs"
     zmin: float = 1.0e-3
     zmax: float = 8.0
+    zmax_camb: float = 1200.0
     n_z_gal: int = 1024
+    n_z_cmb: int = 1024
     n_z_gw: int = 1536
     lmin: int = 5
     lmax: int = 1100
@@ -105,7 +112,7 @@ class NotebookSettings:
         return self.euclid_sky_area_deg2 * (np.pi / 180.0) ** 2
 
 
-settings = NotebookSettings(surveys=["DESI", "LSST", "4HS"])
+settings = NotebookSettings(surveys=["DESI", "LSST", "4HS"], observation_time_years=5.0)
 settings.output_dir.mkdir(parents=True, exist_ok=True)
 
 
@@ -153,6 +160,8 @@ GW_BIN_EDGES = np.array(
 
 GW_BIAS_A = 1.20
 GW_BIAS_GAMMA = 0.59
+ALPHA_PER_SURVEY = {"DESI": 0.2, "LSST": 0.05, "4HS": 0.2}
+
 
 # %% [markdown]
 # ## Fiducial cosmology and grids
@@ -179,7 +188,7 @@ for param_name in ("h", "Omega_b", "Omega_c", "A_s", "n_s"):
 cosmology = CAMBCosmology.from_params(
     cosmology_params,
     zmin=settings.zmin,
-    zmax=settings.zmax,
+    zmax=max(settings.zmax, settings.zmax_camb),
     kmax=settings.kmax,
     lmax=settings.lmax,
     npoints=settings.n_k,
@@ -206,6 +215,40 @@ z_gal = np.linspace(settings.zmin, GALAXY_BIN_EDGES[-1], settings.n_z_gal)
 z_gw = np.linspace(settings.zmin, GW_BIN_EDGES[-1], settings.n_z_gw)
 ells = np.arange(settings.lmin, settings.lmax + 1, dtype=int)
 k = np.geomspace(settings.kmin, settings.kmax, settings.n_k)
+
+
+# %% [markdown]
+# ## CMB lensing tracer
+#
+# Planck noise file and `CMBLensing` setup as in `angular_power_spectra_camb.ipynb`.
+#
+
+# %%
+z_star = cosmology.z_star
+z_arr_cmb = np.geomspace(settings.zmin, z_star, settings.n_z_cmb)
+chi_arr_cmb = cosmology.comoving_radial_distance(z_arr_cmb)
+
+survey_k = CMBLensingSurvey.from_noise_file(
+    CMBLensingNoiseData.SO,
+    input_dir=settings.input_dir,
+)
+tracer_k = CMBLensing(
+    survey=survey_k,
+    z_star=z_star,
+    zmin=float(z_arr_cmb[0]),
+    npoints=len(z_arr_cmb),
+)
+
+_noise_spectrum_k = tracer_k.noise_spectrum(np.array([100.0]), cosmology)
+print(f"CMB lensing: z_star={z_star:.2f}, Noise(L=100)={_noise_spectrum_k[0]:.2e}")
+
+fig, ax = plt.subplots(1, 1, figsize=(6, 4))
+ax.semilogx(chi_arr_cmb, tracer_k.window_function(cosmology, chi_arr_cmb))
+ax.set_xlabel(r"$\chi$ (Mpc)")
+ax.set_ylabel(r"$W(\chi)$")
+ax.set_title("CMB lensing window")
+fig.tight_layout()
+
 
 # %%
 # Data for Table 1: Coefficients of the parametric fit to the observed distribution of GW sources
@@ -666,6 +709,7 @@ def create_peculiar_velocity_observable(
     survey_names: Sequence[SurveyName],
     cosmology: BaseCosmology,
     input_dir: Path,
+    alpha: float | dict[str, float] = 0.2,
 ) -> tuple[NumberCountsSurvey, PeculiarVelocity]:
     surveys = {
         survey_name: NumberCountsSurvey.from_file(
@@ -675,10 +719,12 @@ def create_peculiar_velocity_observable(
         )
         for survey_name in survey_names
     }
-    obs = {
-        survey_name: PeculiarVelocity(survey=surveys[survey_name], alpha=0.2)
-        for survey_name in survey_names
-    }
+    obs = {}
+    for survey_name in survey_names:
+        alpha_value = alpha[survey_name] if isinstance(alpha, dict) else alpha
+        obs[survey_name] = PeculiarVelocity(
+            survey=surveys[survey_name], alpha=alpha_value
+        )
     for survey_name in survey_names:
         obs[survey_name].add_peculiar_velocity_kernel()
     return surveys, obs
@@ -688,6 +734,7 @@ surveys_pv, observables_pv = create_peculiar_velocity_observable(
     survey_names=settings.surveys,
     cosmology=cosmology,
     input_dir=settings.input_dir,
+    alpha=ALPHA_PER_SURVEY,
 )
 
 
@@ -783,11 +830,12 @@ def compute_angular_power_spectra_and_covariance(
     k: np.ndarray,
     cosmology: BaseCosmology,
     integrator: FFTLogSourceTermIntegrator,
+    observable_cmb: CMBLensing,
 ) -> dict[str, AngularPowerSpectraResult]:
     results: dict[str, AngularPowerSpectraResult] = {}
     for survey_name, observable_pv in observables_pv.items():
         print(f"Computing angular power spectra for PV survey: {survey_name}")
-        observables = [observable_pv] + observables_bbh
+        observables = [observable_pv] + observables_bbh + [observable_cmb]
         angular_cl_integrator = AngularClIntegrator(
             observables, ells, k, cosmology, integrator=integrator
         )
@@ -818,24 +866,32 @@ results_per_survey = compute_angular_power_spectra_and_covariance(
     k=k,
     cosmology=cosmology,
     integrator=integrator,
+    observable_cmb=tracer_k,
 )
 
 
 # %%
-def plot_angular_cl(cl_matrix: np.ndarray, ells: np.ndarray):
+def plot_angular_cl(cl_matrix: np.ndarray, ells: np.ndarray, *, n_bbh: int) -> None:
     fig, ax = plt.subplots(1, 1, figsize=(8, 6))
-    n_gw = cl_matrix.shape[-1] - 1
-    for i in range(1, n_gw):
+    i_cmb = 1 + n_bbh
+    for i in range(1, 1 + n_bbh):
         ax.semilogx(ells, ells**2 * cl_matrix[:, 0, i], label=f"GW bin {i}")
+    ax.semilogx(
+        ells,
+        ells**2 * cl_matrix[:, 0, i_cmb],
+        color="k",
+        ls="--",
+        label=r"PV $\times$ CMB $\kappa$",
+    )
 
     ax.set_xlabel(r"$\ell$")
-    ax.set_ylabel(r"$\ell^2 C_\ell^{ub}$")
+    ax.set_ylabel(r"$\ell^2 C_\ell$")
     ax.legend()
-    ax.set_title("Angular power spectrum")
+    ax.set_title("Angular power spectrum (PV cross-correlations)")
     fig.tight_layout()
 
 
-plot_angular_cl(next(iter(results_per_survey.values())).cl_matrix, ells)
+plot_angular_cl(results_per_survey["LSST"].cl_matrix, ells, n_bbh=len(observables_bbh))
 
 
 # %% [markdown]
@@ -869,8 +925,8 @@ def sum_snr_multipoles(
     # mask = np.zeros_like(per_bin_snr_squared)
     ell_min_bbh = binning_df["ell_min"].to_numpy()
     ell_max_bbh = binning_df["ell_max_bbh"].to_numpy()
-    ell_min = np.concatenate([[-np.inf], ell_min_bbh])
-    ell_max = np.concatenate([[np.inf], ell_max_bbh])
+    ell_min = np.concatenate([[-np.inf], ell_min_bbh, [float(settings.lmin)]])
+    ell_max = np.concatenate([[np.inf], ell_max_bbh, [float(settings.lmax)]])
     mask = np.logical_and(
         ells[:, None] >= ell_min[None, :], ells[:, None] <= ell_max[None, :]
     )
@@ -879,46 +935,55 @@ def sum_snr_multipoles(
 
 
 # %%
+def build_snr_summary_table(
+    snr_squared_dict: dict[str, np.ndarray],
+    *,
+    n_bbh: int,
+) -> pd.DataFrame:
+    """One row per survey: total SNR for each block (same multipole masking as summed SNR²)."""
+    n_pv = 1
+    i_cmb = n_pv + n_bbh
+    rows: list[dict[str, object]] = []
+    for survey_name, snr_squared in snr_squared_dict.items():
+        snr_pv_pv = snr_squared[:n_pv, :n_pv]
+        snr_pv_bbh = snr_squared[n_pv - 1, n_pv : n_pv + n_bbh]
+        snr_pv_cmb = snr_squared[n_pv - 1, i_cmb]
+        snr_bbh_bbh = snr_squared[n_pv : n_pv + n_bbh, n_pv : n_pv + n_bbh]
+        snr_cmb_cmb = snr_squared[i_cmb, i_cmb]
+        snr_cmb_bbh = snr_squared[i_cmb, n_pv : n_pv + n_bbh]
+        rows.append(
+            {
+                "survey": survey_name,
+                "snr_pv_pv": float(np.sqrt(snr_pv_pv.sum())),
+                "snr_pv_bbh": float(np.sqrt(snr_pv_bbh.sum())),
+                "snr_pv_cmb": float(np.sqrt(snr_pv_cmb)),
+                "snr_bbh_bbh": float(np.sqrt(snr_bbh_bbh.sum())),
+                "snr_cmb_cmb": float(np.sqrt(snr_cmb_cmb)),
+                "snr_cmb_bbh": float(np.sqrt(snr_cmb_bbh.sum())),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def plot_per_bin_snr(
     snr_squared_dict: dict[str, np.ndarray],
     binning_df: pd.DataFrame,
     cosmology: BaseCosmology,
     *,
+    n_bbh: int,
     output_file: Path | None = None,
-):
+) -> None:
     fig, ax = plt.subplots(1, 1, figsize=(8, 6))
 
-    gal_mask = binning_df["Redshift bin"].notna()
     z_center = 0.5 * (binning_df["z_min"] + binning_df["z_max"])
-    z_bins = z_center[gal_mask].to_numpy()
     z_bins = z_center.to_numpy()
     dl_bins_mpc = cosmology.luminosity_distance(z_bins)
     dl_bins_gpc = dl_bins_mpc / 1.0e3
 
+    n_pv = 1
     for survey_name, snr_squared in snr_squared_dict.items():
-        print(f"Processing SNR for survey: {survey_name}")
-        n_pv = 1
-
-        snr_pv_pv = snr_squared[:n_pv, :n_pv]
-        snr_gw_gw = snr_squared[n_pv:, n_pv:]
-        snr_pv_gw = snr_squared[:n_pv, n_pv:]
-
-        snr_tot_pv_pv = snr_pv_pv.sum()
-        snr_tot_gw_gw = snr_gw_gw.sum()
-        snr_tot_pv_gw = snr_pv_gw.sum()
-
-        snr_tot_pv_pv = np.sqrt(snr_tot_pv_pv)
-        snr_tot_gw_gw = np.sqrt(snr_tot_gw_gw)
-        snr_tot_pv_gw = np.sqrt(snr_tot_pv_gw)
-
-        snr_pv_pv = np.sqrt(snr_pv_pv)
-        snr_gw_gw = np.sqrt(snr_gw_gw)
-        snr_pv_gw = np.sqrt(snr_pv_gw)
-
-        print("Total cross-correlation SNR: ", snr_tot_pv_gw)
-
-        # --- LEFT PANEL: Galaxy-Galaxy auto-correlation ---
-        ax.scatter(dl_bins_gpc, snr_pv_gw, label=survey_name)
+        snr_pv_bbh = snr_squared[n_pv - 1, n_pv : n_pv + n_bbh]
+        ax.scatter(dl_bins_gpc, np.sqrt(snr_pv_bbh), label=survey_name)
         ax.set_xscale("log")
 
     ax.legend()
@@ -930,15 +995,23 @@ def plot_per_bin_snr(
 # %%
 snr_squared_summed_dict: dict[str, np.ndarray] = {}
 for survey, result in results_per_survey.items():
-    print(f"Processing SNR for survey: {survey}")
     _snr_squared = compute_per_bin_snr_squared_for_result(result)
     _snr_squared_summed = sum_snr_multipoles(_snr_squared, binning_df, ells)
     snr_squared_summed_dict[survey] = _snr_squared_summed
+
+snr_summary_table = build_snr_summary_table(
+    snr_squared_summed_dict,
+    n_bbh=len(observables_bbh),
+)
 
 plot_per_bin_snr(
     snr_squared_dict=snr_squared_summed_dict,
     binning_df=binning_df,
     cosmology=cosmology,
+    n_bbh=len(observables_bbh),
 )
+
+# %%
+snr_summary_table.style.format(precision=2)
 
 # %%

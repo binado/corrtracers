@@ -152,6 +152,8 @@ z_arr_late = np.linspace(zmin, zmax_surveys, npoints)
 z_arr_bbh = np.linspace(zmin_bbh, zmax_bbh, npoints)
 ells = np.arange(2, lmax + 1)
 
+ALPHA_PER_SURVEY = {"DESI": 0.2, "LSST": 0.05, "4HS": 0.2}
+
 
 # %% [markdown]
 # ## Setting a cosmology
@@ -292,7 +294,7 @@ for survey_name in surveys:
     )
     tracer_g = GalaxyClustering(survey=survey, kernels=[density_kernel])
 
-    tracer_u = PeculiarVelocity(survey=survey, alpha=0.2)
+    tracer_u = PeculiarVelocity(survey=survey, alpha=ALPHA_PER_SURVEY[survey_name])
     tracer_u.add_peculiar_velocity_kernel(z=z_arr_late)
 
     tracers_per_survey[survey_name] = {"u": tracer_u, "g": tracer_g}
