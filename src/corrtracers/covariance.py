@@ -14,7 +14,7 @@ def _compute_cl_matrix_covariance_full_numba(
 ) -> None:
     n_ell, n_obs, _ = gamma_matrix.shape
     for ell_idx in prange(n_ell):  # type: ignore[misc]
-        ell_pref = 2.0 / (2.0 * ells[ell_idx] + 1.0)
+        ell_pref = 1.0 / (2.0 * ells[ell_idx] + 1.0)
         g = gamma_matrix[ell_idx]
         out_e = out[ell_idx]
         for i in range(n_obs):
