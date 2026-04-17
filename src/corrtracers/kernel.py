@@ -1072,6 +1072,180 @@ class WeakLensingKernel(NumberCountsKernel):
         return -np.sqrt((ells + 2) * (ells + 1) * ells * (ells - 1))
 
 
+class GalaxyLensingKernel(WeakLensingKernel):
+    """
+    Magnification-bias lensing contribution to galaxy number counts in redshift space.
+
+    Uses the same radial projection as :class:`WeakLensingKernel`, with an
+    amplitude set by the magnification bias :math:`s` and a spin-0
+    :math:`\\ell(\\ell+1)` multipole weighting (cf. weak lensing shear).
+
+    Source term (integrated form matches the lensing line-of-sight integral in
+    the number-counts appendix):
+
+    .. math::
+
+        W^{\\mathrm{gal\\ lens}}(\\chi) = \\frac{dn}{d\\chi}\\,
+        \\frac{g(\\chi)}{\\chi}
+
+    where :math:`g(\\chi)` is the same lensing efficiency as weak lensing.
+    The tracer amplitude implements :math:`\\tfrac{1}{2}(5s-2)` from
+    :math:`A_L^{\\mathrm{gal}}`.
+
+    Transfer function type: WEYL_POTENTIAL
+
+    Parameters
+    ----------
+    z : array_like
+        Redshift array
+    nz : array_like
+        Number density dn/dz (normalized internally)
+    s : Parameter
+        Magnification bias; must use ``parameter_type='bias'`` (scalar per bin).
+    """
+
+    def __init__(
+        self,
+        z: npt.ArrayLike,
+        nz: npt.ArrayLike,
+        s: Parameter,
+    ):
+        if not isinstance(s, Parameter):
+            raise TypeError(f"s must be a Parameter instance, got {type(s).__name__}")
+        if s.parameter_type != "bias":
+            raise ValueError(
+                f"s parameter must have parameter_type='bias', got '{s.parameter_type}'"
+            )
+        super().__init__(z, nz)
+        self.s: Parameter = s
+
+    @property
+    def parameters(self) -> tuple[Parameter, ...]:
+        return (self.s,)
+
+    @classmethod
+    def from_survey(
+        cls,
+        survey: NumberCountsSurvey,
+        s: Parameter,
+        z: npt.ArrayLike | None = None,
+    ) -> "GalaxyLensingKernel":
+        """
+        Create GalaxyLensingKernel from a Survey instance.
+
+        Parameters
+        ----------
+        survey : NumberCountsSurvey
+            Survey with redshift distribution
+        s : Parameter
+            Magnification bias (parameter_type must be ``'bias'``)
+        z : array_like, optional
+            Redshift array to interpolate to. If None, uses survey's z grid.
+
+        Returns
+        -------
+        GalaxyLensingKernel
+            Kernel instance constructed from survey data
+        """
+        if z is not None:
+            z_new = np.asarray(z)
+            nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
+            return cls(z_new, nz_new, s)
+        return cls(survey.z, survey.normalized_nz, s)
+
+    def amplitude(self) -> float:
+        return 0.5 * (5.0 * self.s.value - 2.0)
+
+    def amplitude_gradients(self) -> dict[str, float]:
+        return {self.s.name: 2.5}
+
+    def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
+        return -ells * (ells + 1)
+
+
+class RSDKernel(NumberCountsKernel):
+    """
+    Redshift-space distortion (RSD) contribution to galaxy number counts.
+
+    In redshift space, combining the RSD coefficient :math:`A_{\\rm RSD}=1/\\mathcal{H}`,
+    the velocity transfer :math:`k\\mathcal{T}_V = -\\mathcal{H} f \\mathcal{T}_m`,
+    and :math:`j''_\\ell(kr)` yields
+
+    .. math::
+
+        \\Delta_\\ell^{\\rm RSD}(k,z) = -f(z)\\, \\mathcal{T}_m(z,k)\\, j''_\\ell(kr(z))\\, .
+
+    The line-of-sight window is :math:`f(z)\\, dn/d\\chi`; the overall minus sign
+    is absorbed in :meth:`ell_prefactor`. Uses FFTLog with second-derivative
+    spherical Bessel functions (``derivative_order = 2``).
+
+    Transfer function type: DENSITY_CONTRAST
+
+    Parameters
+    ----------
+    z : array_like
+        Redshift array
+    nz : array_like
+        Number density dn/dz (will be normalized internally)
+    """
+
+    derivative_order = 2
+    transfer_function_type = TransferFunction.DENSITY_CONTRAST
+
+    @classmethod
+    def from_survey(
+        cls,
+        survey: NumberCountsSurvey,
+        z: npt.ArrayLike | None = None,
+    ) -> "RSDKernel":
+        """
+        Create RSDKernel from a Survey instance.
+
+        Parameters
+        ----------
+        survey : NumberCountsSurvey
+            Survey with redshift distribution
+        z : array_like, optional
+            Redshift array to interpolate to. If None, uses survey's z grid.
+
+        Returns
+        -------
+        RSDKernel
+            Kernel instance constructed from survey data
+        """
+        if z is not None:
+            z_new = np.asarray(z)
+            nz_new = safe_interpolate(survey.z, survey.normalized_nz, z_new)
+            return cls(z_new, nz_new)
+        return cls(survey.z, survey.normalized_nz)
+
+    def window_function(
+        self,
+        cosmology: BaseCosmology,
+        chi: npt.NDArray,
+    ) -> npt.NDArray:
+        """
+        Compute RSD window function :math:`f(z)\\, dn/d\\chi`.
+
+        Parameters
+        ----------
+        chi : npt.NDArray
+            Comoving distance array in Mpc.
+
+        Returns
+        -------
+        npt.NDArray
+            Window function values W(chi)
+        """
+        z = cosmology.redshift_at_comoving_radial_distance(chi)
+        growth_rate = cosmology.growth_rate(z)
+        dn_dchi = self._normalized_dn_dchi(cosmology, chi)
+        return np.nan_to_num(growth_rate * dn_dchi)
+
+    def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
+        return -np.ones_like(ells, dtype=np.float64)
+
+
 class PeculiarVelocityKernel(NumberCountsKernel):
     """
     Peculiar velocity kernel contribution.
