@@ -14,7 +14,9 @@ from corrtracers.kernel import (
     CMBLensingKernel,
     DensityKernel,
     DensityPNGKernel,
+    GalaxyLensingKernel,
     PeculiarVelocityKernel,
+    RSDKernel,
     WeakLensingKernel,
 )
 from corrtracers.observables import (
@@ -127,6 +129,55 @@ def test_png_galaxy_clustering(
     assert not np.allclose(
         cl_png, cl_no_png, atol=1e-10
     )  # Should be significantly different
+
+
+def test_angular_cl_kernel_matrix_reconstructs_observable_matrix(
+    cosmology: "CAMBCosmology",
+    survey: "NumberCountsSurvey",
+    k: npt.NDArray,
+) -> None:
+    ells = np.arange(5, 80)
+    z_arr = np.linspace(0.01, 2.0, 128)
+
+    obs_g = GalaxyClustering(
+        survey,
+        kernels=[
+            DensityKernel.from_survey(survey, bias=_bias(1.5), z=z_arr),
+            RSDKernel.from_survey(survey, z=z_arr),
+            GalaxyLensingKernel.from_survey(survey, s=_bias(0.8), z=z_arr),
+        ],
+    )
+    obs_w = WeakLensing(
+        survey,
+        kernels=[WeakLensingKernel.from_survey(survey)],
+        shape_noise=0.0,
+    )
+
+    integrator = AngularClIntegrator(
+        [obs_g, obs_w], ells, k, cosmology, integrator="limber"
+    )
+    cl_kernel = integrator.angular_cl_kernel_matrix()
+    cl_obs = integrator.angular_cl_matrix(include_noise=False)
+
+    assert cl_kernel.shape == (
+        len(ells),
+        len(integrator.kernels),
+        len(integrator.kernels),
+    )
+    assert_allclose(cl_kernel, np.swapaxes(cl_kernel, 1, 2), rtol=0.0, atol=0.0)
+
+    reconstructed = np.zeros_like(cl_obs)
+    kernel_to_obs = integrator.kernel_to_observable_mapping
+    for oi in range(len(integrator.observables)):
+        mask_i = kernel_to_obs == oi
+        for oj in range(len(integrator.observables)):
+            mask_j = kernel_to_obs == oj
+            reconstructed[:, oi, oj] = cl_kernel[:, mask_i][:, :, mask_j].sum(
+                axis=(1, 2)
+            )
+
+    assert np.max(np.abs(cl_kernel)) > 0.0
+    assert_allclose(reconstructed, cl_obs, rtol=1e-12, atol=0.0)
 
 
 def test_weak_lensing_limber_matches_direct_chi_integration(
