@@ -152,6 +152,8 @@ z_arr_late = np.linspace(zmin, zmax_surveys, npoints)
 z_arr_bbh = np.linspace(zmin_bbh, zmax_bbh, npoints)
 ells = np.arange(2, lmax + 1)
 
+ALPHA_PER_SURVEY = {"DESI": 0.2, "LSST": 0.05, "4HS": 0.2}
+
 
 # %% [markdown]
 # ## Setting a cosmology
@@ -267,7 +269,7 @@ print(f"Input directory: {input_dir}")
 #
 # For peculiar velocity tracers, we compute (Eq. 3.9)
 #
-# $$ W^u(\chi) = Hfa \frac{dn}{d\chi}$$
+# $$ W^u(\chi) = aH \frac{dn}{d\chi}$$
 #
 # For galaxy clustering number counts, we compute (Eq. 3.10)
 #
@@ -292,7 +294,7 @@ for survey_name in surveys:
     )
     tracer_g = GalaxyClustering(survey=survey, kernels=[density_kernel])
 
-    tracer_u = PeculiarVelocity(survey=survey, alpha=0.2)
+    tracer_u = PeculiarVelocity(survey=survey, alpha=ALPHA_PER_SURVEY[survey_name])
     tracer_u.add_peculiar_velocity_kernel(z=z_arr_late)
 
     tracers_per_survey[survey_name] = {"u": tracer_u, "g": tracer_g}
@@ -314,7 +316,7 @@ for survey_name in surveys:
 
 
 # %% [markdown]
-# We plot the window functions for the different surveys below. This is similar to Fig. 3 in the paper, except that the peculiar velocity kernels picks up a factor of $Hfa$ (which varies little at low redshifts) and both tracers pick up a jacobian $dz/d\chi = H(z)/c$.
+# We plot the window functions for the different surveys below. This is similar to Fig. 3 in the paper, except that the peculiar velocity kernels picks up a factor of $aH$ and both tracers pick up a jacobian $dz/d\chi = H(z)/c$.
 
 # %%
 f = cosmology.normalized_growth_factor(z_arr_late)
@@ -331,8 +333,7 @@ figsize = get_figure_size(width=colwidth)
 fig, ax = plt.subplots(figsize=figsize)
 
 hubble_0 = cosmology.hubble_parameter(np.array([0.01]), units="inverse_Mpc")[0]
-growth_rate_0 = cosmology.growth_rate(np.array([0.01]))[0]
-wu_rescaling_factor = hubble_0 * growth_rate_0
+wu_rescaling_factor = hubble_0 / (1 + 0.01)
 
 for survey, tracers in tracers_per_survey.items():
     wu = tracers["u"].window_function(cosmology, chi_arr_late)
@@ -349,7 +350,7 @@ for survey, tracers in tracers_per_survey.items():
 
 ax.set(
     xlabel=r"$z$",
-    ylabel=r"$W^g(z), \,  W^u(z) / (H_0 f_0)$",
+    ylabel=r"$W^g(z), \,  W^u(z) / (a_0 H_0)$",
     xscale="linear",
     yscale="linear",
 )

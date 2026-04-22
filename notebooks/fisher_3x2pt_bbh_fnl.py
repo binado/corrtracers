@@ -8,6 +8,8 @@
 # - Binary black hole (BBH) clustering for an XG detector configuration and its cross-correlations with other tracers ($bb$, $bg$, $b\gamma$)
 #
 # We also forecast constraints on local primordial non-Gaussianity ($f_{\rm{NL}}$).
+#
+# **Relativistic number counts:** With `include_relativistic_counts=True` (default), lens galaxy and BBH observables include RSD and magnification-bias lensing kernels in addition to the density (and PNG) kernels; angular $C_\ell$ use FFTLog integration. Set `include_relativistic_counts=False` for Limber integration and density-only counts.
 
 # %%
 import argparse
@@ -17,7 +19,7 @@ import tomllib
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator, Literal, Sequence
+from typing import Callable, Iterator, Literal, Sequence, cast
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -33,9 +35,16 @@ from corrtracers.cosmology.base import BaseCosmology
 from corrtracers.covariance import cl_matrix_covariance
 from corrtracers.derivatives import angular_cl_derivatives
 from corrtracers.fisher import FisherResult
+from corrtracers.integrator import (
+    FFTLogSourceTermIntegrator,
+    LimberSourceTermIntegrator,
+)
 from corrtracers.kernel import (
     DensityKernel,
     DensityPNGKernel,
+    GalaxyLensingKernel,
+    Kernel,
+    RSDKernel,
     WeakLensingKernel,
 )
 from corrtracers.observables import (
@@ -81,7 +90,7 @@ def compute_cl_matrix(
         cosmology=cosmology,
         ells=ells,
         k=k_arr,
-        integrator="limber",
+        integrator=angular_cl_source_integrator(),
     )
     return integrator.angular_cl_matrix(include_noise=include_noise)
 
@@ -138,6 +147,7 @@ class SurveySettings(BaseModel):
     survey_3x2pt: str = "LSST"
     cmb_survey: str = "SO"
     include_cmb_lensing: bool = False
+    include_relativistic_counts: bool = True
     survey_sky_fraction: float = 0.3466
     ell_min: int | None = Field(default=None, gt=0)
 
@@ -152,6 +162,7 @@ class BBHSettings(BaseModel):
     distance_uncertainty: float | None = Field(default=None, gt=0)
     sky_area_uncertainty_deg2: float = 200.0
     apply_damping: bool = False
+    network_includes_ce: bool = True
 
 
 class FisherSettings(BaseModel):
@@ -210,15 +221,32 @@ class NotebookSettings(BaseSettings):
 
 
 settings = NotebookSettings(
-    paths=PathsSettings(output_dir=get_current_dir().parent / "fnl/setup2-p16"),
+    paths=PathsSettings(output_dir=get_current_dir().parent / "fnl/test-spectroscopic"),
     survey=SurveySettings(ell_min=None),
     cosmology=CosmologySettings(
-        matter_power_spectrum="linear", universality_relation_p=1.6
+        matter_power_spectrum="linear", universality_relation_p=1.0
     ),
-    bbh=BBHSettings(data_setup=2, distance_uncertainty=None),
-    fisher=FisherSettings(omega_b_active=False, n_s_active=False),
+    bbh=BBHSettings(data_setup=3, distance_uncertainty=None, n_events=500_000),
+    fisher=FisherSettings(omega_b_active=True, n_s_active=True),
 )
 settings.paths.output_dir.mkdir(parents=True, exist_ok=True)
+
+
+def angular_cl_source_integrator() -> (
+    LimberSourceTermIntegrator | FFTLogSourceTermIntegrator
+):
+    """Match reproduce_main_density_only.ipynb: FFTLog with fixed kwargs when relativistic counts are on."""
+    if settings.survey.include_relativistic_counts:
+        return FFTLogSourceTermIntegrator(bias=0.1, lowring=True, padding_factor=3)
+    return LimberSourceTermIntegrator()
+
+
+logger.info(
+    "Angular C_ell integration: %s",
+    "fftlog (relativistic number counts)"
+    if settings.survey.include_relativistic_counts
+    else "limber",
+)
 
 # Shared tracer parameter across all relevant kernels.
 f_nl_param = Parameter(
@@ -361,6 +389,33 @@ lens_number_density = lsst_number_density(z_lens, z0=0.26, alpha=0.9)
 source_number_density = lsst_number_density(z_source, z0=0.11, alpha=0.68)
 
 
+class PolynomialMagnificationBias:
+    """Cubic s_g(z) from main.tex appendix (Euclid photometric); same as reproduce_main_density_only.ipynb."""
+
+    sg0 = 0.0842
+    sg1 = 0.0532
+    sg2 = 0.298
+    sg3 = -0.0113
+
+    def __call__(self, z: np.ndarray) -> np.ndarray:
+        return self.sg0 + self.sg1 * z + self.sg2 * z**2 + self.sg3 * z**3
+
+
+def gw_magnification_bias_s(includes_ce: bool) -> Callable[[np.ndarray], np.ndarray]:
+    """Fiducial s_GW(z) from main.tex Table bias_GW (coefficients are s_GW * 10^3)."""
+
+    if includes_ce:
+        c = np.array([-5.59e-3, 29.2e-3, 3.44e-3, 2.58e-3])
+    else:
+        c = np.array([-8.3e-3, 45.4e-3, 13.6e-3, -2.04e-3])
+
+    def eval_s(z: np.ndarray) -> np.ndarray:
+        z = np.asarray(z, dtype=float)
+        return c[0] + c[1] * z + c[2] * z**2 + c[3] * z**3
+
+    return eval_s
+
+
 # %% [markdown]
 # ### Window functions
 #
@@ -380,7 +435,7 @@ def lsst_gaussian_window(
     if galaxy_type == "source":
         sigma_z = 0.05 * (1 + zc)
     elif galaxy_type == "lens":
-        sigma_z = 0.03 * (1 + zc)
+        sigma_z = 0.003 * (1 + zc)
     else:
         raise ValueError("galaxy_type must be 'source' or 'lens'")
     return GaussianWindow(z_center=zc, sigma=sigma_z)
@@ -594,21 +649,68 @@ obs_wl_source = [
     )
     for wl_kernel, bin in zip(wl_kernels_source, lsst_source_samples_bins, strict=True)
 ]
-# Lens galaxies have only position information
-obs_g_lens = [
-    GalaxyClustering(
-        survey,
-        kernels=[density_kernel, density_kernel_png],
-        ell_min=bin.ell_min + 1,
-        ell_max=bin.ell_max - 1,
-    )
-    for density_kernel, density_kernel_png, bin in zip(
+# Lens galaxies: shared survey (density-only) or per-bin survey + RSD + lensing
+if settings.survey.include_relativistic_counts:
+    s_poly_gal = PolynomialMagnificationBias()
+    sky_area_lsst = settings.survey.survey_sky_fraction * 4 * np.pi
+    obs_g_lens = []
+    for bin, _bias_param, density_kernel, density_kernel_png in zip(
+        lsst_lens_samples_bins,
+        galaxy_bias_params_lens,
         density_kernels_lens,
         density_kernels_png_lens,
-        lsst_lens_samples_bins,
         strict=True,
-    )
-]
+    ):
+        dn_dz = (
+            lens_number_density(z_lens)
+            * bin.number_of_sources(settings.survey.survey_sky_fraction)
+            * bin.gaussian_window(z_lens)
+        )
+        survey_lens = NumberCountsSurvey(
+            f"LSST lens bin {bin.bin}",
+            z_lens,
+            dn_dz,
+            sky_area_lsst,
+        )
+        s_gal = Parameter(
+            name=f"s_gal_lens_{bin.bin}",
+            value=float(s_poly_gal(np.array([bin.zc]))[0]),
+            parameter_type="bias",
+            latex_label=rf"s^{{\mathrm{{gal}}}}_{{{bin.bin}}}",
+            is_active=False,
+        )
+        kernels_gc = cast(
+            list[Kernel],
+            [
+                density_kernel,
+                density_kernel_png,
+                RSDKernel.from_survey(survey_lens),
+                GalaxyLensingKernel.from_survey(survey_lens, s=s_gal),
+            ],
+        )
+        obs_g_lens.append(
+            GalaxyClustering(
+                survey_lens,
+                kernels=kernels_gc,
+                ell_min=bin.ell_min + 1,
+                ell_max=bin.ell_max - 1,
+            )
+        )
+else:
+    obs_g_lens = [
+        GalaxyClustering(
+            survey,
+            kernels=[density_kernel, density_kernel_png],
+            ell_min=bin.ell_min + 1,
+            ell_max=bin.ell_max - 1,
+        )
+        for density_kernel, density_kernel_png, bin in zip(
+            density_kernels_lens,
+            density_kernels_png_lens,
+            lsst_lens_samples_bins,
+            strict=True,
+        )
+    ]
 
 logger.info(
     "Created %d LSST observables (%d WL, %d GC lens)",
@@ -645,7 +747,7 @@ def plot_3x2pt_cls_for_observable_pair(
         cosmology=cosmology,
         ells=ells,
         k=k,
-        integrator="limber",
+        integrator=angular_cl_source_integrator(),
     )
     cls_matrix = integrator.angular_cl_matrix(include_noise=False)
     f_sky = [galaxy_clustering_observable.f_sky, weak_lensing_observable.f_sky]
@@ -759,6 +861,13 @@ class BBHBin:
     def dlc(self, cosmology: BaseCosmology) -> float:
         "Luminosity distance at the bin center"
         return cosmology.luminosity_distance(self.zc).item()
+
+    def dn_dz_unnorm_convolved(
+        self, z: np.ndarray, cosmology: BaseCosmology, sigma: float
+    ) -> np.ndarray:
+        """Unnormalized dn/dz for per-bin NumberCountsSurvey (same construction as to_kernel)."""
+        nz = normalized_bbh_number_density(z, cosmology) * self.number_density_sr
+        return self.convolve_with_gaussian_window(z, nz, cosmology, sigma)
 
     def convolve_with_gaussian_window(
         self, z: np.ndarray, nz: np.ndarray, cosmology: BaseCosmology, sigma: float
@@ -962,22 +1071,60 @@ plot_bbh_window_functions(bbh_kernels_setup)
 # %%
 nz_bbh = normalized_bbh_number_density(z_bbh, cosmology) * effective_bbh_n_events
 bbh_survey = NumberCountsSurvey("BBH", z_bbh, nz_bbh, 4 * np.pi)
-obs_bbh = [
-    BinaryBlackHoleClustering(
-        bbh_survey,
-        [kernel, kernel_png],
-        sky_area_uncertainty=(
-            settings.bbh.sky_area_uncertainty_deg2
-            if settings.bbh.apply_damping
-            else None
-        ),
-        ell_min=bin.ell_min + 1,
-        ell_max=bin.ell_max - 1,
-    )
+if settings.survey.include_relativistic_counts:
+    s_gw = gw_magnification_bias_s(settings.bbh.network_includes_ce)
+    obs_bbh = []
     for kernel, kernel_png, bin in zip(
         bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
-    )
-]
+    ):
+        dn_dz = bin.dn_dz_unnorm_convolved(z_bbh, cosmology, bbh_distance_uncertainty)
+        survey_bbh = NumberCountsSurvey("BBH", z_bbh, dn_dz, 4 * np.pi)
+        s_bbh = Parameter(
+            name=f"s_bbh_{bin.bin}",
+            value=float(s_gw(np.array([bin.zc]))[0]),
+            parameter_type="bias",
+            latex_label=rf"s^{{\mathrm{{GW}}}}_{{{bin.bin}}}",
+            is_active=False,
+        )
+        kernels_bbh = cast(
+            list[Kernel],
+            [
+                kernel,
+                kernel_png,
+                RSDKernel.from_survey(survey_bbh),
+                GalaxyLensingKernel.from_survey(survey_bbh, s=s_bbh),
+            ],
+        )
+        obs_bbh.append(
+            BinaryBlackHoleClustering(
+                survey_bbh,
+                kernels_bbh,
+                sky_area_uncertainty=(
+                    settings.bbh.sky_area_uncertainty_deg2
+                    if settings.bbh.apply_damping
+                    else None
+                ),
+                ell_min=bin.ell_min + 1,
+                ell_max=bin.ell_max - 1,
+            )
+        )
+else:
+    obs_bbh = [
+        BinaryBlackHoleClustering(
+            bbh_survey,
+            [kernel, kernel_png],
+            sky_area_uncertainty=(
+                settings.bbh.sky_area_uncertainty_deg2
+                if settings.bbh.apply_damping
+                else None
+            ),
+            ell_min=bin.ell_min + 1,
+            ell_max=bin.ell_max - 1,
+        )
+        for kernel, kernel_png, bin in zip(
+            bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
+        )
+    ]
 
 # %% [markdown]
 # ## CMB Lensing
@@ -1135,14 +1282,14 @@ integrator_3x2pt = AngularClIntegrator(
     cosmology=cosmology,
     ells=ells,
     k=k_arr,
-    integrator="limber",
+    integrator=angular_cl_source_integrator(),
 )
 integrator_full = AngularClIntegrator(
     observables=observables_full,
     cosmology=cosmology,
     ells=ells,
     k=k_arr,
-    integrator="limber",
+    integrator=angular_cl_source_integrator(),
 )
 
 # %%
