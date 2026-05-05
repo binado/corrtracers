@@ -451,19 +451,6 @@ class FisherResult:
             for i, parameter in enumerate(self.parameters)
         }
 
-    @staticmethod
-    def _parameter_to_dict(parameter: Parameter) -> dict[str, object]:
-        return {
-            "name": parameter.name,
-            "value": parameter.value,
-            "parameter_type": parameter.parameter_type,
-            "latex_label": parameter.latex_label,
-            "bounds": parameter.bounds,
-            "is_active": parameter.is_active,
-            "finite_differencing_step": parameter.finite_differencing_step,
-            "finite_differencing_is_relative": parameter.finite_differencing_is_relative,
-        }
-
     def to_file(self, path: Path) -> None:
         """
         Save Fisher result to HDF5.
@@ -474,12 +461,39 @@ class FisherResult:
             Output file path (typically .h5)
         """
         parameters_json = json.dumps(
-            [self._parameter_to_dict(parameter) for parameter in self.parameters]
+            [parameter.to_dict() for parameter in self.parameters]
         )
         with h5py.File(path, "w") as f:
             f.create_dataset("matrix", data=self.matrix)
             f.create_dataset("ells", data=self.ells)
             f.attrs["parameters_json"] = parameters_json
+
+    @classmethod
+    def from_file(cls, path: Path) -> "FisherResult":
+        """
+        Load Fisher result from HDF5 written by :meth:`to_file`.
+
+        Parameters
+        ----------
+        path : Path
+            Input file path (typically .h5)
+
+        Returns
+        -------
+        FisherResult
+            Restored result; parameters are rebuilt via
+            :meth:`Parameter.from_dict` for each entry in ``parameters_json``.
+        """
+        path = Path(path)
+        with h5py.File(path, "r") as f:
+            matrix = np.asarray(f["matrix"][()])
+            ells = np.asarray(f["ells"][()])
+            raw_parameters = f.attrs["parameters_json"]
+        if isinstance(raw_parameters, bytes | np.bytes_):
+            raw_parameters = raw_parameters.decode("utf-8")
+        parameter_dicts = json.loads(raw_parameters)
+        parameters = tuple(Parameter.from_dict(d) for d in parameter_dicts)
+        return cls(matrix=matrix, parameters=parameters, ells=ells)
 
     def _fix_indices(self, fixed_indices: Sequence[int]) -> "FisherResult":
         """

@@ -342,6 +342,25 @@ class TestFisherResult:
             "cosmology",
         ]
 
+    def test_from_file_roundtrip(self, sample_result: FisherResult, tmp_path):
+        filepath = tmp_path / "fisher_roundtrip.h5"
+        sample_result.to_file(filepath)
+        loaded = FisherResult.from_file(filepath)
+        np.testing.assert_array_equal(loaded.matrix, sample_result.matrix)
+        np.testing.assert_array_equal(loaded.ells, sample_result.ells)
+        assert len(loaded.parameters) == len(sample_result.parameters)
+        for a, b in zip(loaded.parameters, sample_result.parameters, strict=True):
+            assert a.name == b.name
+            assert a.value == b.value
+            assert a.parameter_type == b.parameter_type
+            assert a.latex_label == b.latex_label
+            assert a.bounds == b.bounds
+            assert a.is_active == b.is_active
+            assert a.finite_differencing_step == b.finite_differencing_step
+            assert (
+                a.finite_differencing_is_relative == b.finite_differencing_is_relative
+            )
+
     def test_from_derivatives(self, survey):
         """Test from_derivatives factory method."""
         n_ell = 20
