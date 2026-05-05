@@ -72,8 +72,8 @@ Z_CMB = np.geomspace(1e-3, 1100.0, NPOINTS)
 Z0 = 0.9
 SIGMA_Z = 0.15
 
-INCLUDE_GC_RSD = False
-INCLUDE_GC_LENSING_MAGNIFICATION = True
+INCLUDE_GC_RSD = True
+INCLUDE_GC_LENSING_MAGNIFICATION = False
 GC_MAG_BIAS_S = 1.0
 gc_mag_bias_parameter = Parameter(
     name="s",

@@ -178,7 +178,7 @@ class NotebookSettings:
 
 
 settings = NotebookSettings(
-    include_fnl_png=False,
+    include_fnl_png=True,
     include_relativistic_counts=True,
     ell_min_gal=None,
     observation_time_years=5.0,
@@ -1711,6 +1711,7 @@ def make_cosmology_context(
 
 # %%
 def compute_fisher_matrix(
+    label: str,
     parameters: list[Parameter],
     observables: Sequence[Observable],
     cosmology: CAMBCosmology,
@@ -1720,13 +1721,159 @@ def compute_fisher_matrix(
     *,
     integrator: Literal["fftlog", "limber"] = "limber",
 ) -> FisherResult:
+    # #region agent log
+    import json
+    from pathlib import Path
+
+    def _agent_log(
+        message: str, data: dict, hypothesis_id: str, run_id: str = "pre-fix"
+    ) -> None:
+        try:
+            payload = {
+                "sessionId": "e745b6",
+                "runId": run_id,
+                "hypothesisId": hypothesis_id,
+                "location": "notebooks/reproduce_main_density_only.ipynb:compute_fisher_matrix",
+                "message": message,
+                "data": data,
+                "timestamp": int(__import__("time").time() * 1000),
+            }
+            log_path = Path(
+                "/Users/binado/work/research/phd/corrtracers/.cursor/debug-e745b6.log"
+            )
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, sort_keys=True) + "\n")
+        except Exception:
+            pass
+
+    # #endregion
     angular_cl_integrator = AngularClIntegrator(
         observables, ells, k, cosmology, integrator=integrator
     )
     cl_matrix_full = angular_cl_integrator.angular_cl_matrix(include_noise=True)
+
+    # #region agent log
+    try:
+        ell_mins = np.array(
+            [
+                float(ells[0]) if obs.ell_min is None else float(obs.ell_min)
+                for obs in observables
+            ]
+        )
+        ell_maxs = np.array(
+            [
+                float(ells[-1]) if obs.ell_max is None else float(obs.ell_max)
+                for obs in observables
+            ]
+        )
+        n_ells_per_obs = np.array(
+            [
+                int(np.sum((ells >= mn) & (ells <= mx)))
+                for mn, mx in zip(ell_mins, ell_maxs, strict=True)
+            ]
+        )
+        diag0 = np.diag(cl_matrix_full[0])
+        sample_idx = [0, int(len(ells) // 2), int(len(ells) - 1)]
+        min_eigs = []
+        for ii in sample_idx:
+            m = cl_matrix_full[ii]
+            min_eigs.append(float(np.min(np.linalg.eigvalsh(m))))
+        _agent_log(
+            message="assembled Cl matrix",
+            hypothesis_id="A",
+            data={
+                "label": label,
+                "integrator": str(integrator),
+                "n_obs": int(cl_matrix_full.shape[-1]),
+                "ell_min_min": float(np.min(ell_mins)),
+                "ell_max_min": float(np.min(ell_maxs)),
+                "ell_max_max": float(np.max(ell_maxs)),
+                "n_ells_total": int(len(ells)),
+                "n_ells_per_obs_min": int(np.min(n_ells_per_obs)),
+                "n_ells_per_obs_max": int(np.max(n_ells_per_obs)),
+                "kernel_types_by_obs": [
+                    [k.__class__.__name__ for k in getattr(obs, "kernels", [])]
+                    for obs in observables
+                ],
+                "diag0_min": float(np.min(diag0)),
+                "diag0_max": float(np.max(diag0)),
+                "min_eigs_sample": min_eigs,
+                "has_nan": bool(np.any(~np.isfinite(cl_matrix_full))),
+            },
+        )
+    except Exception:
+        pass
+
+    try:
+        if label == "full":
+            from corrtracers.observables import TracerType
+
+            gal_idx = [
+                i
+                for i, obs in enumerate(observables)
+                if getattr(obs, "tracer_type", None) == TracerType.GALAXY_CLUSTERING
+            ]
+            bbh_idx = [
+                i
+                for i, obs in enumerate(observables)
+                if getattr(obs, "tracer_type", None) == TracerType.BBH_CLUSTERING
+            ]
+            sample_ell_indices = [0, int(len(ells) // 2), int(len(ells) - 1)]
+            cross_stats = []
+            for ii in sample_ell_indices:
+                C = cl_matrix_full[ii]
+                if len(gal_idx) == 0 or len(bbh_idx) == 0:
+                    continue
+                Cgg = C[np.ix_(gal_idx, gal_idx)]
+                Cbb = C[np.ix_(bbh_idx, bbh_idx)]
+                Cgb = C[np.ix_(gal_idx, bbh_idx)]
+                # A rough dimensionless cross-correlation scale
+                denom = np.sqrt(
+                    np.maximum(np.diag(Cgg), np.finfo(float).tiny)[:, None]
+                    * np.maximum(np.diag(Cbb), np.finfo(float).tiny)[None, :]
+                )
+                r = Cgb / denom
+                cross_stats.append(
+                    {
+                        "ell": float(ells[ii]),
+                        "mean_abs_r": float(np.mean(np.abs(r))),
+                        "max_abs_r": float(np.max(np.abs(r))),
+                        "mean_Cgb": float(np.mean(Cgb)),
+                        "mean_abs_Cgb": float(np.mean(np.abs(Cgb))),
+                    }
+                )
+            _agent_log(
+                message="cross-block diagnostics",
+                hypothesis_id="B",
+                data={
+                    "label": label,
+                    "n_gal": int(len(gal_idx)),
+                    "n_bbh": int(len(bbh_idx)),
+                    "cross_stats": cross_stats,
+                },
+            )
+    except Exception:
+        pass
+    # #endregion
     _, cl_derivatives = angular_cl_derivatives(
         parameters, integrator=angular_cl_integrator, cosmology_context=context
     )
+
+    # #region agent log
+    try:
+        _agent_log(
+            message="assembled Cl derivatives",
+            hypothesis_id="D",
+            data={
+                "label": label,
+                "n_params": int(cl_derivatives.shape[0]),
+                "deriv_has_nan": bool(np.any(~np.isfinite(cl_derivatives))),
+                "deriv_abs_max": float(np.max(np.abs(cl_derivatives))),
+            },
+        )
+    except Exception:
+        pass
+    # #endregion
     return FisherResult.from_derivatives(
         cl_derivatives=cl_derivatives,
         cl_matrix=cl_matrix_full,
@@ -1742,6 +1889,7 @@ cosmology_context = make_cosmology_context(cosmology_params)
 fnl_parameters = [f_nl_param] if settings.include_fnl_png else []
 
 gg_analysis = compute_fisher_matrix(
+    label="gg",
     parameters=bias_parameters_galaxy + active_cosmology_params + fnl_parameters,
     observables=observables_galaxy,
     cosmology=cosmology,
@@ -1751,6 +1899,7 @@ gg_analysis = compute_fisher_matrix(
     integrator=angular_cl_integration_method,
 )
 bb_analysis = compute_fisher_matrix(
+    label="bb",
     parameters=bias_parameters_bbh + active_cosmology_params + fnl_parameters,
     observables=observables_bbh,
     cosmology=cosmology,
@@ -1761,6 +1910,7 @@ bb_analysis = compute_fisher_matrix(
 )
 
 full_analysis = compute_fisher_matrix(
+    label="full",
     parameters=bias_parameters_galaxy
     + bias_parameters_bbh
     + active_cosmology_params
@@ -1819,6 +1969,9 @@ _df.style.format({"Fisher Diagonal": "{:.3e}"})
 
 
 # %%
+
+
+# %%
 def plot_correlation_matrix(
     covariance: np.ndarray,
     parameters: Sequence[Parameter],
@@ -1842,6 +1995,10 @@ def plot_correlation_matrix(
 
 _gg_covariance = gg_analysis.covariance()
 plot_correlation_matrix(_gg_covariance, gg_analysis.parameters)
+
+# %%
+eigs, _ = np.linalg.eig(_gg_covariance)
+pd.DataFrame(eigs)
 
 # %% [markdown]
 # bb analysis:
