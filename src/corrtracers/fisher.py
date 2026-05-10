@@ -618,30 +618,63 @@ class FisherResult:
         FisherResult
             Fisher result for non-bias parameters only.
         """
+        bias_parameters = [
+            parameter for parameter in self.parameters if parameter.is_bias_parameter
+        ]
+        return self.marginalize_parameters(bias_parameters, method=method)
+
+    def marginalize_parameters(
+        self,
+        parameters: Sequence[Parameter],
+        method: Literal["schur", "covariance"] = "covariance",
+    ) -> "FisherResult":
+        """
+        Marginalize over specified parameters.
+
+        Parameters
+        ----------
+        parameters : Sequence[Parameter]
+            Parameters to marginalize over (matched by name).
+        method : {"schur", "covariance"}, default="covariance"
+            Numerical strategy used to eliminate parameters. ``"schur"``
+            applies the explicit Schur complement to the Fisher matrix;
+            ``"covariance"`` marginalizes in covariance space and maps back to a
+            reduced Fisher matrix.
+
+        Returns
+        -------
+        FisherResult
+            Fisher result for non-marginalized parameters only.
+        """
         if method not in {"schur", "covariance"}:
             raise ValueError(
                 f"Unknown marginalization method '{method}'. "
                 "Expected one of: 'schur', 'covariance'."
             )
 
-        bias_indices = [
+        parameter_names_to_marginalize = {p.name for p in parameters}
+        marginalized_indices = [
             i
             for i, parameter in enumerate(self.parameters)
-            if parameter.is_bias_parameter
+            if parameter.name in parameter_names_to_marginalize
         ]
-        if not bias_indices:
+        if not marginalized_indices:
             return FisherResult(
                 matrix=np.array(self.matrix, copy=True),
                 parameters=self.parameters,
                 ells=np.array(self.ells, copy=True),
             )
 
-        keep_indices = tuple(i for i in range(self.n_params) if i not in bias_indices)
+        keep_indices = tuple(
+            i for i in range(self.n_params) if i not in marginalized_indices
+        )
         if not keep_indices:
             raise ValueError("Cannot marginalize over all parameters.")
 
         if method == "schur":
-            reduced_matrix, keep_indices = self._marginalize_over_indices(bias_indices)
+            reduced_matrix, keep_indices = self._marginalize_over_indices(
+                marginalized_indices
+            )
         else:
             cov = self.covariance()
             reduced_covariance = cov[np.ix_(keep_indices, keep_indices)]
