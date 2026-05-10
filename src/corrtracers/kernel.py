@@ -1160,7 +1160,7 @@ class GalaxyLensingKernel(WeakLensingKernel):
         return {self.s.name: 2.5}
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
-        return -ells * (ells + 1)
+        return ells * (ells + 1)
 
 
 class RSDKernel(NumberCountsKernel):
@@ -1190,7 +1190,7 @@ class RSDKernel(NumberCountsKernel):
     """
 
     derivative_order = 2
-    transfer_function_type = TransferFunction.DENSITY_CONTRAST
+    transfer_function_type = TransferFunction.NEWTONIAN_CDM_VELOCITY
 
     @classmethod
     def from_survey(
@@ -1237,10 +1237,10 @@ class RSDKernel(NumberCountsKernel):
         npt.NDArray
             Window function values W(chi)
         """
-        z = cosmology.redshift_at_comoving_radial_distance(chi)
-        growth_rate = cosmology.growth_rate(z)
+        # z = cosmology.redshift_at_comoving_radial_distance(chi)
+        # growth_rate = cosmology.growth_rate(z)
         dn_dchi = self._normalized_dn_dchi(cosmology, chi)
-        return np.nan_to_num(growth_rate * dn_dchi)
+        return np.nan_to_num(dn_dchi)  # growth_rate * dn_dchi)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         return -np.ones_like(ells, dtype=np.float64)
