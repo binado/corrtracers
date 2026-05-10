@@ -23,7 +23,7 @@ uv sync
 # Run full test suite
 uv run pytest
 
-# Lint and format (same checks as CI / local quality bar)
+# Lint, format, and type-check locally
 uv run ruff format
 uv run ruff check --fix
 uv run ty check
