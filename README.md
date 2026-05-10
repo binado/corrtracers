@@ -4,14 +4,17 @@ This repository hosts a code to calculate the theoretical cross-correlation of d
 
 ## Installation
 
-### With pixi (recommended)
+### With uv (recommended)
 
-Clone the repository locally and install with pixi:
+Install [uv](https://docs.astral.sh/uv/), then from the repository root:
 
 ```shell
-pixi install
+uv sync
 ```
 
+This creates a local `.venv`, installs the package in editable mode, and installs the default **dev** dependency group (pytest, ruff, ty, pre-commit). Optional groups:
+
+- `uv sync --group notebooks` — notebook tooling (ipython, jupytext, pyccl, …)
 
 ### With conda
 
@@ -62,7 +65,7 @@ This script:
 
 Run as:
 ```shell
-pixi run python src/corrtracers/scripts/angular_power_spectra.py config.toml
+uv run python src/corrtracers/scripts/angular_power_spectra.py config.toml
 ```
 
 ## Configuration
@@ -212,7 +215,7 @@ bias_value = 1.0
 ```
 </details>
 
-Run with: `pixi run python src/corrtracers/scripts/angular_power_spectra.py config.toml`
+Run with: `uv run python src/corrtracers/scripts/angular_power_spectra.py config.toml`
 
 ## Notebooks
 
@@ -228,13 +231,13 @@ The repository includes multiple Jupyter notebooks for analysis and exploration:
 The package includes a pytest test suite. Run tests using:
 
 ```shell
-pixi run test
+uv run pytest
 ```
 
 Or run specific test files:
 
 ```shell
-pixi run pytest tests/test_surveys.py
+uv run pytest tests/test_surveys.py
 ```
 
 ## Future Work

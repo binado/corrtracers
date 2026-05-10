@@ -12,7 +12,7 @@ from corrtracers.surveys import NumberCountsSurvey
 
 
 def main() -> None:
-    # Compact setup so this runs quickly in pixi.
+    # Compact setup so this runs quickly in a synced uv environment.
     zmin, zmax = 1e-3, 2.0
     npoints = 1024
     lmax = 1000
