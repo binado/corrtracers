@@ -24,7 +24,7 @@ jobs:
 
       - name: Sync environment and run pytest
         run: |
-          uv sync
+          uv sync --frozen
           uv run pytest
 
   test-with-micromamba:
