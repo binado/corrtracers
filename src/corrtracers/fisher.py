@@ -4,7 +4,7 @@ import json
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, Literal, Sequence
 
 import h5py
 import numpy as np
@@ -15,6 +15,92 @@ from corrtracers.params import Parameter, ParameterList
 
 if TYPE_CHECKING:
     from corrtracers.observables import Observable
+
+
+def _symmetrize_matrix(matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.float64]:
+    """Return the symmetric part of a square matrix."""
+    matrix = np.asarray(matrix, dtype=np.float64)
+    return 0.5 * (matrix + matrix.T)
+
+
+def _diagonal_equilibrate_symmetric(
+    matrix: npt.NDArray[np.floating],
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Symmetrize and diagonally equilibrate a Fisher-like matrix."""
+    symmetric = _symmetrize_matrix(matrix)
+    diag_abs = np.abs(np.diag(symmetric))
+    diag_scale_floor = np.finfo(np.float64).eps * max(
+        float(np.max(diag_abs, initial=0.0)),
+        1.0,
+    )
+    scales = np.sqrt(np.maximum(diag_abs, diag_scale_floor))
+    inv_scales = 1.0 / scales
+    scaled = symmetric * inv_scales[:, None] * inv_scales[None, :]
+    return symmetric, _symmetrize_matrix(scaled), scales
+
+
+def _map_scaled_covariance_to_original(
+    covariance_scaled: npt.NDArray[np.floating],
+    scales: npt.NDArray[np.floating],
+) -> npt.NDArray[np.float64]:
+    """Map covariance from diagonally scaled space back to original coordinates."""
+    inv_scales = 1.0 / np.asarray(scales, dtype=np.float64)
+    covariance = np.asarray(covariance_scaled, dtype=np.float64)
+    return _symmetrize_matrix(covariance * inv_scales[:, None] * inv_scales[None, :])
+
+
+def _invert_symmetric_matrix_stabilized(
+    matrix: npt.NDArray[np.floating],
+    *,
+    condition_threshold: float,
+    rcond: float,
+    inverse_residual_threshold: float,
+    ill_conditioned_warning: str,
+    unstable_warning: str,
+    failed_warning: str,
+) -> npt.NDArray[np.float64]:
+    """Invert a symmetric matrix using equilibration, solve, and scaled pinv fallback."""
+    symmetric, scaled, scales = _diagonal_equilibrate_symmetric(matrix)
+    cond = float(np.linalg.cond(symmetric))
+    scaled_cond = float(np.linalg.cond(scaled))
+    identity = np.eye(symmetric.shape[0], dtype=np.float64)
+
+    try:
+        inverse_scaled = np.linalg.solve(scaled, identity)
+        inverse = _map_scaled_covariance_to_original(inverse_scaled, scales)
+        residual = float(np.linalg.norm(symmetric @ inverse - identity, ord=np.inf))
+
+        if np.isfinite(residual) and residual <= inverse_residual_threshold:
+            if (
+                not np.isfinite(cond)
+                or cond > condition_threshold
+                or not np.isfinite(scaled_cond)
+                or scaled_cond > condition_threshold
+            ):
+                warnings.warn(
+                    ill_conditioned_warning.format(
+                        cond=cond,
+                        scaled_cond=scaled_cond,
+                        residual=residual,
+                        condition_threshold=condition_threshold,
+                    ),
+                    RuntimeWarning,
+                )
+            return inverse
+
+        warnings.warn(
+            unstable_warning.format(
+                residual=residual,
+                inverse_residual_threshold=inverse_residual_threshold,
+                rcond=rcond,
+            ),
+            RuntimeWarning,
+        )
+    except np.linalg.LinAlgError as e:
+        warnings.warn(failed_warning.format(error=e, rcond=rcond), RuntimeWarning)
+
+    inverse_scaled = np.linalg.pinv(scaled, rcond=rcond, hermitian=True)
+    return _map_scaled_covariance_to_original(inverse_scaled, scales)
 
 
 def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
@@ -304,38 +390,31 @@ class FisherResult:
             # Align with numpy's machine-precision scale by default.
             rcond = np.finfo(np.float64).eps * max(self.matrix.shape)
 
-        cond = float(np.linalg.cond(self.matrix))
-        try:
-            cov = np.linalg.inv(self.matrix)
-            identity = np.eye(self.n_params, dtype=np.float64)
-            residual = float(np.linalg.norm(self.matrix @ cov - identity, ord=np.inf))
-
-            if np.isfinite(residual) and residual <= inverse_residual_threshold:
-                if not np.isfinite(cond) or cond > condition_threshold:
-                    warnings.warn(
-                        "Fisher matrix is ill-conditioned "
-                        f"(cond={cond:.3e} > {condition_threshold:.3e}), "
-                        "but direct inverse residual is acceptable "
-                        f"(||F F^-1 - I||_inf={residual:.3e}).",
-                        RuntimeWarning,
-                    )
-                return cov
-
-            warnings.warn(
-                "Direct Fisher inverse appears numerically unstable "
-                f"(||F F^-1 - I||_inf={residual:.3e} > "
-                f"{inverse_residual_threshold:.3e}); "
-                f"using pseudo-inverse with rcond={rcond:.3e}.",
-                RuntimeWarning,
-            )
-        except np.linalg.LinAlgError as e:
-            warnings.warn(
-                "Fisher matrix inversion failed "
-                f"({e}); using pseudo-inverse with rcond={rcond:.3e}.",
-                RuntimeWarning,
-            )
-
-        return np.linalg.pinv(self.matrix, rcond=rcond, hermitian=True)
+        return _invert_symmetric_matrix_stabilized(
+            self.matrix,
+            condition_threshold=condition_threshold,
+            rcond=rcond,
+            inverse_residual_threshold=inverse_residual_threshold,
+            ill_conditioned_warning=(
+                "Fisher matrix is ill-conditioned "
+                "(cond={cond:.3e}, scaled_cond={scaled_cond:.3e}), "
+                "but stabilized solve after symmetrization and diagonal "
+                "scaling is acceptable "
+                "(||F F^-1 - I||_inf={residual:.3e})."
+            ),
+            unstable_warning=(
+                "Stabilized Fisher solve appears numerically unstable "
+                "(||F F^-1 - I||_inf={residual:.3e} > "
+                "{inverse_residual_threshold:.3e}); using pseudo-inverse on "
+                "the symmetrized diagonally scaled Fisher matrix with "
+                "rcond={rcond:.3e}."
+            ),
+            failed_warning=(
+                "Stabilized Fisher solve failed "
+                "({error}); using pseudo-inverse on the symmetrized diagonally "
+                "scaled Fisher matrix with rcond={rcond:.3e}."
+            ),
+        )
 
     def marginalized_errors(self) -> dict[str, float]:
         """
@@ -372,19 +451,6 @@ class FisherResult:
             for i, parameter in enumerate(self.parameters)
         }
 
-    @staticmethod
-    def _parameter_to_dict(parameter: Parameter) -> dict[str, object]:
-        return {
-            "name": parameter.name,
-            "value": parameter.value,
-            "parameter_type": parameter.parameter_type,
-            "latex_label": parameter.latex_label,
-            "bounds": parameter.bounds,
-            "is_active": parameter.is_active,
-            "finite_differencing_step": parameter.finite_differencing_step,
-            "finite_differencing_is_relative": parameter.finite_differencing_is_relative,
-        }
-
     def to_file(self, path: Path) -> None:
         """
         Save Fisher result to HDF5.
@@ -395,12 +461,39 @@ class FisherResult:
             Output file path (typically .h5)
         """
         parameters_json = json.dumps(
-            [self._parameter_to_dict(parameter) for parameter in self.parameters]
+            [parameter.to_dict() for parameter in self.parameters]
         )
         with h5py.File(path, "w") as f:
             f.create_dataset("matrix", data=self.matrix)
             f.create_dataset("ells", data=self.ells)
             f.attrs["parameters_json"] = parameters_json
+
+    @classmethod
+    def from_file(cls, path: Path) -> "FisherResult":
+        """
+        Load Fisher result from HDF5 written by :meth:`to_file`.
+
+        Parameters
+        ----------
+        path : Path
+            Input file path (typically .h5)
+
+        Returns
+        -------
+        FisherResult
+            Restored result; parameters are rebuilt via
+            :meth:`Parameter.from_dict` for each entry in ``parameters_json``.
+        """
+        path = Path(path)
+        with h5py.File(path, "r") as f:
+            matrix = np.asarray(f["matrix"][()])
+            ells = np.asarray(f["ells"][()])
+            raw_parameters = f.attrs["parameters_json"]
+        if isinstance(raw_parameters, bytes | np.bytes_):
+            raw_parameters = raw_parameters.decode("utf-8")
+        parameter_dicts = json.loads(raw_parameters)
+        parameters = tuple(Parameter.from_dict(d) for d in parameter_dicts)
+        return cls(matrix=matrix, parameters=parameters, ells=ells)
 
     def _fix_indices(self, fixed_indices: Sequence[int]) -> "FisherResult":
         """
@@ -481,35 +574,135 @@ class FisherResult:
         if not keep:
             raise ValueError("Cannot marginalize over all parameters.")
 
-        fisher_kk = self.matrix[np.ix_(keep, keep)]
-        fisher_km = self.matrix[np.ix_(keep, marginalized)]
-        fisher_mk = self.matrix[np.ix_(marginalized, keep)]
-        fisher_mm = self.matrix[np.ix_(marginalized, marginalized)]
-        reduced = fisher_kk - fisher_km @ np.linalg.inv(fisher_mm) @ fisher_mk
+        _, scaled, scales = _diagonal_equilibrate_symmetric(self.matrix)
+        fisher_kk = scaled[np.ix_(keep, keep)]
+        fisher_km = scaled[np.ix_(keep, marginalized)]
+        fisher_mk = scaled[np.ix_(marginalized, keep)]
+        fisher_mm = scaled[np.ix_(marginalized, marginalized)]
+
+        try:
+            solved = np.linalg.solve(fisher_mm, fisher_mk)
+        except np.linalg.LinAlgError as e:
+            warnings.warn(
+                "Marginalization nuisance block solve failed "
+                f"({e}); using pseudo-inverse on the symmetrized diagonally "
+                "scaled nuisance block.",
+                RuntimeWarning,
+            )
+            solved = np.linalg.pinv(fisher_mm, hermitian=True) @ fisher_mk
+
+        reduced_scaled = _symmetrize_matrix(fisher_kk - fisher_km @ solved)
+        keep_scales = scales[np.asarray(keep, dtype=np.int64)]
+        reduced = _symmetrize_matrix(
+            reduced_scaled * keep_scales[:, None] * keep_scales[None, :]
+        )
         return reduced, keep
 
-    def marginalize_bias_parameters(self) -> "FisherResult":
+    def marginalize_bias_parameters(
+        self,
+        method: Literal["schur", "covariance"] = "covariance",
+    ) -> "FisherResult":
         """
         Marginalize over parameters with ``parameter_type='bias'``.
+
+        Parameters
+        ----------
+        method : {"schur", "covariance"}, default="covariance"
+            Numerical strategy used to eliminate bias parameters. ``"schur"``
+            applies the explicit Schur complement to the Fisher matrix;
+            ``"covariance"`` marginalizes in covariance space and maps back to a
+            reduced Fisher matrix.
 
         Returns
         -------
         FisherResult
             Fisher result for non-bias parameters only.
         """
-        bias_indices = [
+        bias_parameters = [
+            parameter for parameter in self.parameters if parameter.is_bias_parameter
+        ]
+        return self.marginalize_parameters(bias_parameters, method=method)
+
+    def marginalize_parameters(
+        self,
+        parameters: Sequence[Parameter],
+        method: Literal["schur", "covariance"] = "covariance",
+    ) -> "FisherResult":
+        """
+        Marginalize over specified parameters.
+
+        Parameters
+        ----------
+        parameters : Sequence[Parameter]
+            Parameters to marginalize over (matched by name).
+        method : {"schur", "covariance"}, default="covariance"
+            Numerical strategy used to eliminate parameters. ``"schur"``
+            applies the explicit Schur complement to the Fisher matrix;
+            ``"covariance"`` marginalizes in covariance space and maps back to a
+            reduced Fisher matrix.
+
+        Returns
+        -------
+        FisherResult
+            Fisher result for non-marginalized parameters only.
+        """
+        if method not in {"schur", "covariance"}:
+            raise ValueError(
+                f"Unknown marginalization method '{method}'. "
+                "Expected one of: 'schur', 'covariance'."
+            )
+
+        parameter_names_to_marginalize = {p.name for p in parameters}
+        marginalized_indices = [
             i
             for i, parameter in enumerate(self.parameters)
-            if parameter.is_bias_parameter
+            if parameter.name in parameter_names_to_marginalize
         ]
-        if not bias_indices:
+        if not marginalized_indices:
             return FisherResult(
                 matrix=np.array(self.matrix, copy=True),
                 parameters=self.parameters,
                 ells=np.array(self.ells, copy=True),
             )
 
-        reduced_matrix, keep_indices = self._marginalize_over_indices(bias_indices)
+        keep_indices = tuple(
+            i for i in range(self.n_params) if i not in marginalized_indices
+        )
+        if not keep_indices:
+            raise ValueError("Cannot marginalize over all parameters.")
+
+        if method == "schur":
+            reduced_matrix, keep_indices = self._marginalize_over_indices(
+                marginalized_indices
+            )
+        else:
+            cov = self.covariance()
+            reduced_covariance = cov[np.ix_(keep_indices, keep_indices)]
+            reduced_matrix = _invert_symmetric_matrix_stabilized(
+                reduced_covariance,
+                condition_threshold=1e10,
+                rcond=np.finfo(np.float64).eps * max(reduced_covariance.shape),
+                inverse_residual_threshold=1e-6,
+                ill_conditioned_warning=(
+                    "Reduced covariance block is ill-conditioned "
+                    "(cond={cond:.3e}, scaled_cond={scaled_cond:.3e}), "
+                    "but stabilized solve after symmetrization and diagonal "
+                    "scaling is acceptable "
+                    "(||C F - I||_inf={residual:.3e})."
+                ),
+                unstable_warning=(
+                    "Stabilized reduced-covariance solve appears numerically unstable "
+                    "(||C F - I||_inf={residual:.3e} > "
+                    "{inverse_residual_threshold:.3e}); using pseudo-inverse on "
+                    "the symmetrized diagonally scaled covariance block with "
+                    "rcond={rcond:.3e}."
+                ),
+                failed_warning=(
+                    "Stabilized reduced-covariance solve failed "
+                    "({error}); using pseudo-inverse on the symmetrized diagonally "
+                    "scaled covariance block with rcond={rcond:.3e}."
+                ),
+            )
         return FisherResult(
             matrix=reduced_matrix,
             parameters=tuple(self.parameters[i] for i in keep_indices),

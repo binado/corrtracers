@@ -48,7 +48,7 @@ def cl_matrix_covariance(
 
     .. math::
         \mathrm{Cov}[C_\ell^{ij}, C_\ell^{i'j'}]
-        = \frac{2}{(2\ell+1)\min(f_{\mathrm{sky}}^i, f_{\mathrm{sky}}^j,
+        = \frac{1}{(2\ell+1)\min(f_{\mathrm{sky}}^i, f_{\mathrm{sky}}^j,
           f_{\mathrm{sky}}^{i'}, f_{\mathrm{sky}}^{j'})}
           \left(\Gamma_\ell^{ii'}\Gamma_\ell^{jj'}
           + \Gamma_\ell^{ij'}\Gamma_\ell^{i'j}\right)
@@ -122,7 +122,7 @@ def cl_matrix_covariance(
         np.minimum(f_sky_arr[:, None, None, None], f_sky_arr[None, :, None, None]),
         np.minimum(f_sky_arr[None, None, :, None], f_sky_arr[None, None, None, :]),
     )
-    pref = (2.0 / (2.0 * ells + 1.0))[:, None, None, None, None] / f_sky_min[
+    pref = (1.0 / (2.0 * ells + 1.0))[:, None, None, None, None] / f_sky_min[
         None, :, :, :, :
     ]
     return pref * (term_1 + term_2)

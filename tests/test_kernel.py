@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from corrtracers.cosmology import CAMBCosmology
+from corrtracers.cosmology import CAMBCosmology, TransferFunction
 from corrtracers.kernel import (
     SPHERICAL_COLLAPSE_THRESHOLD,
     DensityKernel,
@@ -183,6 +183,12 @@ class TestTransferKPrefactor:
 
         np.testing.assert_allclose(kernel.transfer_k_prefactor(k), 1.0 / k)
 
+    def test_peculiar_velocity_transfer_function_type_is_newtonian_cdm_velocity(
+        self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
+    ):
+        kernel = PeculiarVelocityKernel.from_survey(survey)
+        assert kernel.transfer_function_type is TransferFunction.NEWTONIAN_CDM_VELOCITY
+
     def test_peculiar_velocity_transfer_function_includes_inverse_k(
         self, cosmology: CAMBCosmology, survey: NumberCountsSurvey
     ):
@@ -190,8 +196,31 @@ class TestTransferKPrefactor:
         k = np.array([1e-3, 1e-2, 1e-1])
         z = np.array([0.2, 0.5, 1.0])
 
-        expected = cosmology.transfer_function(k, z, kernel.transfer_function_type) / k
+        expected = (
+            cosmology.transfer_function(k, z, TransferFunction.NEWTONIAN_CDM_VELOCITY)
+            / k
+        )
         np.testing.assert_allclose(kernel.transfer_function(cosmology, k, z), expected)
+
+    def test_peculiar_velocity_window_does_not_call_growth_rate(
+        self,
+        cosmology: CAMBCosmology,
+        survey: NumberCountsSurvey,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        kernel = PeculiarVelocityKernel.from_survey(survey)
+        chi = cosmology.comoving_radial_distance(survey.z[:8])
+
+        def _raise_if_called(z: npt.ArrayLike) -> npt.NDArray:
+            raise AssertionError(
+                "growth_rate should not be used by PeculiarVelocityKernel"
+            )
+
+        monkeypatch.setattr(cosmology, "growth_rate", _raise_if_called)
+
+        window = kernel.window_function(cosmology, chi)
+        assert window.shape == chi.shape
+        assert np.all(np.isfinite(window))
 
 
 def _bias(value: float = 1.5) -> Parameter:

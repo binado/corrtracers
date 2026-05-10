@@ -38,6 +38,23 @@ def test_transfer_function_broadcasting_error(cosmology: "CAMBCosmology") -> Non
         cosmology.transfer_function(k, z, TransferFunction.DENSITY_CONTRAST)
 
 
+def test_newtonian_cdm_velocity_transfer_function_is_finite(
+    cosmology: "CAMBCosmology",
+) -> None:
+    k = np.geomspace(1e-4, 1.0, 12)
+    z = np.linspace(0.01, 1.5, 6)
+
+    tf = cosmology.transfer_function(
+        k[:, None],
+        z[None, :],
+        TransferFunction.NEWTONIAN_CDM_VELOCITY,
+    )
+
+    assert tf.shape == (len(k), len(z))
+    assert np.all(np.isfinite(tf))
+    assert np.max(np.abs(tf)) > 0.0
+
+
 def test_growth_functions(cosmology: "CAMBCosmology") -> None:
     # Use z within the valid range of the fixture (zmin=0.01)
     z = np.linspace(0.01, 2.0, 10)

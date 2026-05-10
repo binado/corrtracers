@@ -1,5 +1,6 @@
 """Tests for the CosmologyParams dataclass."""
 
+from dataclasses import asdict
 from typing import Any
 
 import pytest
@@ -256,6 +257,35 @@ class TestCosmologyParamsSerialization:
         assert params.Omega_k.value == params2.Omega_k.value
         assert params.w0.value == params2.w0.value
         assert params.wa.value == params2.wa.value
+
+
+class TestParameterDictRoundtrip:
+    """``Parameter.to_dict`` / ``from_dict`` symmetry."""
+
+    def test_to_dict_matches_asdict_and_roundtrips(self) -> None:
+        param = Parameter(
+            name="b1",
+            value=1.5,
+            parameter_type="bias",
+            latex_label="$b_1$",
+            bounds=(0.0, 10.0),
+            is_active=True,
+            finite_differencing_step=0.02,
+            finite_differencing_is_relative=False,
+        )
+        assert param.to_dict() == asdict(param)
+        restored = Parameter.from_dict(param.to_dict())
+        assert restored.name == param.name
+        assert restored.value == param.value
+        assert restored.parameter_type == param.parameter_type
+        assert restored.latex_label == param.latex_label
+        assert restored.bounds == param.bounds
+        assert restored.is_active == param.is_active
+        assert restored.finite_differencing_step == param.finite_differencing_step
+        assert (
+            restored.finite_differencing_is_relative
+            == param.finite_differencing_is_relative
+        )
 
 
 class TestParameterContextManagers:

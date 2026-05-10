@@ -93,6 +93,17 @@ def _masked_fisher_reference(
     return out
 
 
+def _cosmology_covariance_subblock(result: FisherResult) -> np.ndarray:
+    """Extract the covariance sub-block for cosmological parameters."""
+    keep = [
+        i
+        for i, parameter in enumerate(result.parameters)
+        if parameter.is_cosmological_parameter
+    ]
+    cov = result.covariance()
+    return cov[np.ix_(keep, keep)]
+
+
 def _real_observables(base_survey):
     survey_a = make_number_counts_survey(
         base_survey, name="GAL", sky_area=0.8 * 4 * np.pi
@@ -308,7 +319,7 @@ class TestFisherResult:
             ells=np.arange(2, 10),
         )
 
-        with pytest.warns(RuntimeWarning, match="inversion failed"):
+        with pytest.warns(RuntimeWarning, match="pseudo-inverse"):
             cov = result.covariance()
         expected = np.linalg.pinv(fisher_matrix, rcond=np.finfo(np.float64).eps * 2)
         np.testing.assert_allclose(cov, expected, rtol=1e-12, atol=0.0)
@@ -330,6 +341,25 @@ class TestFisherResult:
             "cosmology",
             "cosmology",
         ]
+
+    def test_from_file_roundtrip(self, sample_result: FisherResult, tmp_path):
+        filepath = tmp_path / "fisher_roundtrip.h5"
+        sample_result.to_file(filepath)
+        loaded = FisherResult.from_file(filepath)
+        np.testing.assert_array_equal(loaded.matrix, sample_result.matrix)
+        np.testing.assert_array_equal(loaded.ells, sample_result.ells)
+        assert len(loaded.parameters) == len(sample_result.parameters)
+        for a, b in zip(loaded.parameters, sample_result.parameters, strict=True):
+            assert a.name == b.name
+            assert a.value == b.value
+            assert a.parameter_type == b.parameter_type
+            assert a.latex_label == b.latex_label
+            assert a.bounds == b.bounds
+            assert a.is_active == b.is_active
+            assert a.finite_differencing_step == b.finite_differencing_step
+            assert (
+                a.finite_differencing_is_relative == b.finite_differencing_is_relative
+            )
 
     def test_from_derivatives(self, survey):
         """Test from_derivatives factory method."""
@@ -445,7 +475,7 @@ class TestFisherResult:
             )
 
     def test_marginalize_bias_parameters(self):
-        """Marginalizing over bias should remove only bias parameters."""
+        """Covariance-based marginalization should remove only bias parameters."""
         fisher = np.array(
             [
                 [10.0, 2.0, 1.0],
@@ -465,15 +495,258 @@ class TestFisherResult:
         )
 
         marginalized = result.marginalize_bias_parameters()
+        expected_cov = np.linalg.inv(fisher)[np.ix_([0, 2], [0, 2])]
+        expected = np.linalg.inv(expected_cov)
+
+        np.testing.assert_allclose(marginalized.matrix, expected)
+        assert [parameter.name for parameter in marginalized.parameters] == ["h", "n_s"]
+
+    def test_marginalize_parameters_over_bias_matches_bias_helper(self):
+        """Generic parameter marginalization should match the bias-specific helper."""
+        fisher = np.array(
+            [
+                [10.0, 2.0, 1.0],
+                [2.0, 8.0, 0.5],
+                [1.0, 0.5, 5.0],
+            ],
+            dtype=np.float64,
+        )
+        parameters = (
+            _parameter("h", 0.67, "cosmology"),
+            _parameter("b_g", 1.5, "bias"),
+            _parameter("n_s", 0.96, "cosmology"),
+        )
+        result = FisherResult(
+            matrix=fisher,
+            parameters=parameters,
+            ells=np.arange(2, 10),
+        )
+
+        generic = result.marginalize_parameters([parameters[1]])
+        bias_specific = result.marginalize_bias_parameters()
+
+        np.testing.assert_allclose(generic.matrix, bias_specific.matrix)
+        assert generic.parameters == bias_specific.parameters
+
+    def test_marginalize_parameters_covariance_matches_covariance_subblock(self):
+        """Default generic marginalization should match the retained covariance block."""
+        fisher = np.array(
+            [
+                [5.0, 4.8, 0.3, 0.2],
+                [4.8, 5.0, 0.25, 0.1],
+                [0.3, 0.25, 2.0, 1.7],
+                [0.2, 0.1, 1.7, 2.0],
+            ],
+            dtype=np.float64,
+        )
+        result = FisherResult(
+            matrix=fisher,
+            parameters=(
+                _parameter("A_s", 2.1, "cosmology"),
+                _parameter("b_g", 1.5, "bias"),
+                _parameter("n_s", 0.96, "cosmology"),
+                _parameter("b_bbh", 2.0, "bias"),
+            ),
+            ells=np.arange(2, 10),
+        )
+        nuisance_parameters = [
+            parameter
+            for parameter in result.parameters
+            if not parameter.is_cosmological_parameter
+        ]
+
+        marginalized = result.marginalize_parameters(nuisance_parameters)
+        expected_cov = _cosmology_covariance_subblock(result)
+        got_cov = marginalized.covariance()
+
+        np.testing.assert_allclose(got_cov, expected_cov, rtol=1e-10, atol=1e-12)
+        assert [parameter.name for parameter in marginalized.parameters] == [
+            "A_s",
+            "n_s",
+        ]
+
+    def test_marginalize_parameters_empty_returns_equivalent_result(self):
+        """Empty generic marginalization should return an equivalent Fisher result."""
+        result = FisherResult(
+            matrix=np.array([[4.0, 1.0], [1.0, 3.0]]),
+            parameters=(
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("n_s", 0.96, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        marginalized = result.marginalize_parameters([])
+
+        np.testing.assert_allclose(marginalized.matrix, result.matrix)
+        assert marginalized.parameters == result.parameters
+        np.testing.assert_array_equal(marginalized.ells, result.ells)
+
+    def test_marginalize_parameters_all_parameters_raises(self):
+        """Marginalizing all parameters should raise ValueError."""
+        result = FisherResult(
+            matrix=np.array([[2.0]]),
+            parameters=(_parameter("h", 0.67, "cosmology"),),
+            ells=np.arange(2, 6),
+        )
+
+        with pytest.raises(ValueError, match="Cannot marginalize over all parameters"):
+            result.marginalize_parameters(result.parameters)
+
+    def test_marginalize_bias_parameters_matches_covariance_subblock(self):
+        """Schur marginalization should match the covariance sub-block route."""
+        fisher = np.array(
+            [
+                [1.0, 0.99995, 0.18, 0.12],
+                [0.99995, 1.0, 0.16, 0.11],
+                [0.18, 0.16, 1.0, 0.9999],
+                [0.12, 0.11, 0.9999, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        fisher += 1.0e-8 * np.eye(4)
+        result = FisherResult(
+            matrix=fisher,
+            parameters=(
+                _parameter("A_s", 2.1, "cosmology"),
+                _parameter("b_g", 1.5, "bias"),
+                _parameter("n_s", 0.96, "cosmology"),
+                _parameter("b_bbh", 2.0, "bias"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        marginalized = result.marginalize_bias_parameters(method="schur")
+        cov_subblock = _cosmology_covariance_subblock(result)
+        cov_schur = marginalized.covariance()
+
+        np.testing.assert_allclose(
+            cov_schur,
+            cov_subblock,
+            rtol=1e-8,
+            atol=1e-10,
+        )
+
+    def test_marginalize_bias_parameters_reduced_matrix_is_symmetric(self):
+        """Reduced Fisher matrix should remain symmetric after stabilization."""
+        fisher = np.array(
+            [
+                [7.0, 6.9995, 0.2],
+                [6.9995, 7.0, 0.19],
+                [0.2, 0.19, 0.8],
+            ],
+            dtype=np.float64,
+        )
+        result = FisherResult(
+            matrix=fisher,
+            parameters=(
+                _parameter("A_s", 2.1, "cosmology"),
+                _parameter("b_g", 1.5, "bias"),
+                _parameter("n_s", 0.96, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        marginalized = result.marginalize_bias_parameters(method="schur")
+        np.testing.assert_allclose(
+            marginalized.matrix,
+            marginalized.matrix.T,
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_marginalize_bias_parameters_matches_well_conditioned_reference(self):
+        """Explicit Schur marginalization should agree with the direct formula when well-conditioned."""
+        fisher = np.array(
+            [
+                [10.0, 2.0, 1.0],
+                [2.0, 8.0, 0.5],
+                [1.0, 0.5, 5.0],
+            ],
+            dtype=np.float64,
+        )
+        result = FisherResult(
+            matrix=fisher,
+            parameters=(
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("b_g", 1.5, "bias"),
+                _parameter("n_s", 0.96, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        marginalized = result.marginalize_bias_parameters(method="schur")
         expected = (
             fisher[np.ix_([0, 2], [0, 2])]
             - fisher[np.ix_([0, 2], [1])]
             @ np.linalg.inv(fisher[np.ix_([1], [1])])
             @ fisher[np.ix_([1], [0, 2])]
         )
+        np.testing.assert_allclose(marginalized.matrix, expected, rtol=1e-12, atol=0.0)
 
-        np.testing.assert_allclose(marginalized.matrix, expected)
-        assert [parameter.name for parameter in marginalized.parameters] == ["h", "n_s"]
+    def test_marginalize_bias_parameters_singular_block_uses_pinv(self):
+        """Singular nuisance block should fall back to pseudo-inverse without crashing."""
+        fisher = np.diag([5.0, 0.0, 4.0]).astype(np.float64)
+        result = FisherResult(
+            matrix=fisher,
+            parameters=(
+                _parameter("A_s", 2.1, "cosmology"),
+                _parameter("b_g", 1.5, "bias"),
+                _parameter("n_s", 0.96, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        with pytest.warns(RuntimeWarning, match="nuisance block solve failed"):
+            marginalized = result.marginalize_bias_parameters(method="schur")
+
+        np.testing.assert_allclose(marginalized.matrix, np.diag([5.0, 4.0]))
+        assert [parameter.name for parameter in marginalized.parameters] == [
+            "A_s",
+            "n_s",
+        ]
+
+    def test_marginalize_bias_parameters_covariance_matches_covariance_subblock(self):
+        """Default covariance marginalization should match the covariance sub-block exactly."""
+        fisher = np.array(
+            [
+                [5.0, 4.8, 0.3, 0.2],
+                [4.8, 5.0, 0.25, 0.1],
+                [0.3, 0.25, 2.0, 1.7],
+                [0.2, 0.1, 1.7, 2.0],
+            ],
+            dtype=np.float64,
+        )
+        result = FisherResult(
+            matrix=fisher,
+            parameters=(
+                _parameter("A_s", 2.1, "cosmology"),
+                _parameter("b_g", 1.5, "bias"),
+                _parameter("n_s", 0.96, "cosmology"),
+                _parameter("b_bbh", 2.0, "bias"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        marginalized = result.marginalize_bias_parameters()
+        expected_cov = _cosmology_covariance_subblock(result)
+        got_cov = marginalized.covariance()
+
+        np.testing.assert_allclose(got_cov, expected_cov, rtol=1e-10, atol=1e-12)
+
+    def test_marginalize_bias_parameters_invalid_method_raises(self):
+        """Unknown marginalization methods should raise ValueError."""
+        result = FisherResult(
+            matrix=np.array([[4.0, 1.0], [1.0, 3.0]]),
+            parameters=(
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("b_g", 1.5, "bias"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        with pytest.raises(ValueError, match="Unknown marginalization method"):
+            result.marginalize_bias_parameters(method="invalid")  # type: ignore[arg-type]
 
     def test_marginalize_bias_parameters_no_bias(self):
         """No bias parameters should return an equivalent Fisher result."""

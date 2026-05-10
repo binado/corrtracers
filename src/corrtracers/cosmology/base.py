@@ -19,10 +19,12 @@ try:
 
     _CAMB_TRANSFER_TOT: Final[int] = camb.model.Transfer_tot
     _CAMB_TRANSFER_WEYL: Final[int] = camb.model.Transfer_Weyl
+    _CAMB_TRANSFER_NEWT_VEL_CDM: Final[int] = camb.model.Transfer_Newt_vel_cdm
 except ImportError:
     # Fallback values if CAMB is not installed (for non-CAMB backends)
     _CAMB_TRANSFER_TOT: Final[int] = 7
     _CAMB_TRANSFER_WEYL: Final[int] = 10
+    _CAMB_TRANSFER_NEWT_VEL_CDM: Final[int] = 11
 
 
 class TransferFunction(Enum):
@@ -43,10 +45,16 @@ class TransferFunction(Enum):
         Standard density perturbation (total matter density)
     WEYL_POTENTIAL : tuple
         Weyl gravitational potential contribution
+    NEWTONIAN_CDM_VELOCITY : tuple
+        Newtonian-gauge CDM velocity transfer from CAMB
     """
 
     DENSITY_CONTRAST = ("density_contrast", _CAMB_TRANSFER_TOT)
     WEYL_POTENTIAL = ("Weyl_potential", _CAMB_TRANSFER_WEYL)
+    NEWTONIAN_CDM_VELOCITY = (
+        "newtonian_cdm_velocity",
+        _CAMB_TRANSFER_NEWT_VEL_CDM,
+    )
 
     @property
     def label(self) -> str:

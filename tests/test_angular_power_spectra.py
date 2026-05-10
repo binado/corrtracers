@@ -6,6 +6,7 @@ import pytest
 from numpy.testing import assert_allclose
 
 from corrtracers.correlations import AngularClIntegrator, angular_cl_matrix
+from corrtracers.cosmology import TransferFunction
 from corrtracers.integrator import (
     FFTLogSourceTermIntegrator,
     LimberSourceTermIntegrator,
@@ -14,7 +15,9 @@ from corrtracers.kernel import (
     CMBLensingKernel,
     DensityKernel,
     DensityPNGKernel,
+    GalaxyLensingKernel,
     PeculiarVelocityKernel,
+    RSDKernel,
     WeakLensingKernel,
 )
 from corrtracers.observables import (
@@ -129,6 +132,55 @@ def test_png_galaxy_clustering(
     )  # Should be significantly different
 
 
+def test_angular_cl_kernel_matrix_reconstructs_observable_matrix(
+    cosmology: "CAMBCosmology",
+    survey: "NumberCountsSurvey",
+    k: npt.NDArray,
+) -> None:
+    ells = np.arange(5, 80)
+    z_arr = np.linspace(0.01, 2.0, 128)
+
+    obs_g = GalaxyClustering(
+        survey,
+        kernels=[
+            DensityKernel.from_survey(survey, bias=_bias(1.5), z=z_arr),
+            RSDKernel.from_survey(survey, z=z_arr),
+            GalaxyLensingKernel.from_survey(survey, s=_bias(0.8), z=z_arr),
+        ],
+    )
+    obs_w = WeakLensing(
+        survey,
+        kernels=[WeakLensingKernel.from_survey(survey)],
+        shape_noise=0.0,
+    )
+
+    integrator = AngularClIntegrator(
+        [obs_g, obs_w], ells, k, cosmology, integrator="limber"
+    )
+    cl_kernel = integrator.angular_cl_kernel_matrix()
+    cl_obs = integrator.angular_cl_matrix(include_noise=False)
+
+    assert cl_kernel.shape == (
+        len(ells),
+        len(integrator.kernels),
+        len(integrator.kernels),
+    )
+    assert_allclose(cl_kernel, np.swapaxes(cl_kernel, 1, 2), rtol=0.0, atol=0.0)
+
+    reconstructed = np.zeros_like(cl_obs)
+    kernel_to_obs = integrator.kernel_to_observable_mapping
+    for oi in range(len(integrator.observables)):
+        mask_i = kernel_to_obs == oi
+        for oj in range(len(integrator.observables)):
+            mask_j = kernel_to_obs == oj
+            reconstructed[:, oi, oj] = cl_kernel[:, mask_i][:, :, mask_j].sum(
+                axis=(1, 2)
+            )
+
+    assert np.max(np.abs(cl_kernel)) > 0.0
+    assert_allclose(reconstructed, cl_obs, rtol=1e-12, atol=0.0)
+
+
 def test_weak_lensing_limber_matches_direct_chi_integration(
     cosmology: "CAMBCosmology",
     survey: "NumberCountsSurvey",
@@ -226,6 +278,52 @@ def test_limber_source_term_for_peculiar_velocity_includes_inverse_k(
     expected = np.nan_to_num(expected)
 
     assert_allclose(source_terms, expected, rtol=1e-10, atol=0.0)
+
+
+def test_peculiar_velocity_newtonian_transfer_matches_legacy_source_terms(
+    cosmology: "CAMBCosmology",
+    survey: "NumberCountsSurvey",
+) -> None:
+    class LegacyPeculiarVelocityKernel(PeculiarVelocityKernel):
+        transfer_function_type = TransferFunction.DENSITY_CONTRAST
+
+        def window_function(
+            self,
+            cosmology: "CAMBCosmology",
+            chi: npt.NDArray,
+        ) -> npt.NDArray:
+            z = cosmology.redshift_at_comoving_radial_distance(chi)
+            hubble_parameter = cosmology.hubble_parameter(z, units="inverse_Mpc")
+            growth_rate = cosmology.growth_rate(z)
+            dn_dchi = self._normalized_dn_dchi(cosmology, chi)
+            return np.nan_to_num(hubble_parameter * growth_rate * dn_dchi / (1 + z))
+
+    ells = np.array([5.0, 15.0, 30.0, 60.0])
+    k = np.geomspace(1e-3, 1.0, 40)
+    z = np.linspace(0.01, 1.5, 128)
+
+    kernel_new = PeculiarVelocityKernel.from_survey(survey, z=z)
+    kernel_old = LegacyPeculiarVelocityKernel(kernel_new.z, kernel_new.nz)
+
+    chi = (ells[:, None] + 0.5) / k[None, :]
+    z_eval = cosmology.redshift_at_comoving_radial_distance(chi)
+
+    source_new = np.nan_to_num(
+        kernel_new.ell_prefactor(ells)[:, None]
+        * kernel_new.window_function(cosmology, chi)
+        * kernel_new.transfer_function(cosmology, k[None, :], z_eval)
+    )
+    source_old = np.nan_to_num(
+        kernel_old.ell_prefactor(ells)[:, None]
+        * kernel_old.window_function(cosmology, chi)
+        * kernel_old.transfer_function(cosmology, k[None, :], z_eval)
+    )
+    mask = (np.abs(source_old) > 0.0) & (np.abs(source_new) > 0.0)
+    ratio = source_new[mask] / source_old[mask]
+    normalization = np.median(ratio)
+
+    assert np.median(np.abs(ratio / normalization - 1.0)) < 1e-3
+    assert_allclose(source_new / normalization, source_old, rtol=1e-3, atol=0.0)
 
 
 def test_fftlog_source_term_honors_transfer_k_prefactor(

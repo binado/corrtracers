@@ -43,7 +43,12 @@ from corrtracers.integrator import (
     FFTLogSourceTermIntegrator,
     LimberSourceTermIntegrator,
 )
-from corrtracers.kernel import CMBLensingKernel, DensityKernel
+from corrtracers.kernel import (
+    CMBLensingKernel,
+    DensityKernel,
+    GalaxyLensingKernel,
+    RSDKernel,
+)
 from corrtracers.observables import CMBLensing, GalaxyClustering, WeakLensing
 from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
@@ -67,6 +72,16 @@ Z_CMB = np.geomspace(1e-3, 1100.0, NPOINTS)
 Z0 = 0.9
 SIGMA_Z = 0.15
 
+INCLUDE_GC_RSD = False
+INCLUDE_GC_LENSING_MAGNIFICATION = True
+GC_MAG_BIAS_S = 1.0
+gc_mag_bias_parameter = Parameter(
+    name="s",
+    value=GC_MAG_BIAS_S,
+    parameter_type="bias",
+    latex_label="s",
+)
+
 CORRTRACERS_STYLE = {"lw": 2.0}
 PYCCL_STYLE = {"lw": 1.8, "ls": "--"}
 
@@ -74,6 +89,11 @@ LIMBER_COLOR = "C0"
 FFTLOG_COLOR = "C1"
 CORRTRACERS_RESIDUAL_COLOR = "black"
 PYCCL_RESIDUAL_COLOR = "C3"
+
+FFTLOG_BIAS = -0.3
+FFTLOG_LOWRING = True
+
+fftlog_integrator = FFTLogSourceTermIntegrator(bias=FFTLOG_BIAS, lowring=FFTLOG_LOWRING)
 
 
 def gaussian_dndz(z: np.ndarray, z0: float, sigma_z: float) -> np.ndarray:
@@ -583,7 +603,9 @@ class WeakLensingComparison(BaseTracerComparison):
 #         transfer_n_modes=5,
 #     ),
 # )
-weak_lensing_comparison = WeakLensingComparison(gaussian_survey)
+weak_lensing_comparison = WeakLensingComparison(
+    gaussian_survey, fftlog_integrator=fftlog_integrator
+)
 weak_lensing_comparison.plot_window_functions()
 weak_lensing_comparison.plot_angular_cls()
 weak_lensing_comparison.plot_angular_cls_method_comparison()
@@ -591,9 +613,20 @@ weak_lensing_comparison.plot_angular_cls_method_comparison()
 # %% [markdown]
 # ## Galaxy clustering
 #
-# For pure number counts with constant unit bias and no RSD or magnification,
-# the radial kernel in `pyccl.NumberCountsTracer` matches the
-# `corrtracers` density window directly.
+# By default we compare pure number counts with constant bias and no RSD or
+# magnification: the density radial kernel in `pyccl.NumberCountsTracer` matches
+# the `corrtracers` density window directly.
+#
+# Set `INCLUDE_GC_RSD` and/or `INCLUDE_GC_LENSING_MAGNIFICATION` in the
+# configuration cell to add `RSDKernel` and `GalaxyLensingKernel` on the
+# `corrtracers` side, with matching `has_rsd` and `mag_bias=(z, s(z))` on the
+# `pyccl` side (`GC_MAG_BIAS_S`, default 1, controls `s(z)` for magnification).
+# When either flag is true, the window figure uses one column per contribution
+# (density, optional RSD, optional magnification) because `pyccl` exposes one
+# radial kernel per internal tracer (density and RSD share the same \(W(\chi)\)
+# with different transfer functions).
+# With magnification and/or RSD enabled, **even the FFTLog / non-Limber panel** can show a residual: corrtracers uses CAMB linear $P(k,z)$ and its FFTLog spherical-Bessel integration, while pyccl uses CCL's matter spectrum and a different non-Limber implementation; the printed $C_\ell$ summaries quantify typical fractional differences.
+#
 
 
 # %%
@@ -603,38 +636,149 @@ class GalaxyClusteringComparison(BaseTracerComparison):
         survey: NumberCountsSurvey,
         bias: Parameter,
         *,
+        include_rsd: bool = False,
+        include_lensing_magnification: bool = False,
         limber_integrator: object | None = None,
         fftlog_integrator: object | None = None,
     ) -> None:
         chi = corrtracers_cosmology.comoving_radial_distance(survey.z)
+        kernels: list = [DensityKernel.from_survey(survey, bias)]
+        if include_rsd:
+            kernels.append(RSDKernel.from_survey(survey))
+        if include_lensing_magnification:
+            kernels.append(
+                GalaxyLensingKernel.from_survey(survey, gc_mag_bias_parameter)
+            )
+
+        mag_bias_arg = None
+        if include_lensing_magnification:
+            mag_bias_arg = (
+                survey.z,
+                np.full_like(survey.z, GC_MAG_BIAS_S, dtype=float),
+            )
+
+        tracer_label = "Galaxy Clustering"
+        if include_rsd:
+            tracer_label += " (+RSD)"
+        if include_lensing_magnification:
+            tracer_label += " (+mag)"
+
+        window_title = "Galaxy-Clustering Window Function"
+        if include_rsd or include_lensing_magnification:
+            window_title += " (per contribution)"
+
         super().__init__(
-            observable=GalaxyClustering(
-                survey,
-                kernels=[DensityKernel.from_survey(survey, bias)],
-            ),
+            observable=GalaxyClustering(survey, kernels=kernels),
             tracer_pyccl=ccl.NumberCountsTracer(
                 pyccl_cosmology,
                 dndz=(survey.z, survey.nz),
                 bias=(survey.z, np.full_like(survey.z, bias.value, dtype=float)),
-                has_rsd=False,
+                mag_bias=mag_bias_arg,
+                has_rsd=include_rsd,
                 n_samples=NPOINTS,
             ),
             chi=chi,
             z=survey.z,
             chi_min=float(chi[1]),
-            tracer_label="Galaxy Clustering",
+            tracer_label=tracer_label,
             window_ylabel=r"$W^\mathrm{g}(\chi)$",
-            window_title="Galaxy-Clustering Window Function",
+            window_title=window_title,
             spectrum_ylabel=r"$C_\ell^{gg}$",
             limber_integrator=limber_integrator,
             fftlog_integrator=fftlog_integrator,
         )
+        self.include_rsd = include_rsd
+        self.include_lensing_magnification = include_lensing_magnification
+
+    def plot_window_functions(self) -> None:
+        if not (self.include_rsd or self.include_lensing_magnification):
+            super().plot_window_functions()
+            return
+
+        kernels_list = list(self.observable.kernels)
+        w_pyccl = np.atleast_2d(self.tracer_pyccl.get_kernel(self.chi))
+        id_density = 0
+        id_rsd = 1 if self.include_rsd else None
+        id_mag = w_pyccl.shape[0] - 1 if self.include_lensing_magnification else None
+
+        n_panels = len(kernels_list)
+        fig_window, axes_grid = plt.subplots(
+            2,
+            n_panels,
+            figsize=(max(8.0, 4.0 * n_panels), 7.0),
+            sharex="col",
+            gridspec_kw={"height_ratios": [2, 1]},
+        )
+
+        z_chi = corrtracers_cosmology.redshift_at_comoving_radial_distance(self.chi)
+        a_chi = 1.0 / (1.0 + z_chi)
+        f_pyccl = np.asarray(pyccl_cosmology.growth_rate(a_chi))
+
+        for col, kernel in enumerate(kernels_list):
+            ax_main = axes_grid[0, col]
+            ax_resid = axes_grid[1, col]
+            if isinstance(kernel, DensityKernel):
+                w_corr = kernel.amplitude() * kernel.window_function(
+                    corrtracers_cosmology, self.chi
+                )
+                w_ref = w_pyccl[id_density]
+                panel_title = f"{self.tracer_label}: density"
+            elif isinstance(kernel, RSDKernel):
+                if id_rsd is None:
+                    raise RuntimeError("RSD kernel present but include_rsd is false")
+                w_corr = kernel.window_function(corrtracers_cosmology, self.chi)
+                w_ref = w_pyccl[id_rsd] * f_pyccl
+                panel_title = f"{self.tracer_label}: RSD"
+            elif isinstance(kernel, GalaxyLensingKernel):
+                if id_mag is None:
+                    raise RuntimeError(
+                        "GalaxyLensingKernel present but magnification not enabled"
+                    )
+                w_corr = (
+                    kernel.amplitude()
+                    * kernel.window_function(corrtracers_cosmology, self.chi)
+                    * self.chi**2
+                )
+                w_ref = convert_lensing_kernel_to_corrtracers_window(
+                    w_pyccl[id_mag],
+                    self.z,
+                    corrtracers_cosmology,
+                )
+                panel_title = f"{self.tracer_label}: magnification"
+            else:
+                raise TypeError(f"Unsupported kernel type: {type(kernel).__name__}")
+
+            summarize_comparison(
+                f"{panel_title} window residual summary",
+                w_corr,
+                w_ref,
+            )
+            plot_curves_with_residuals(
+                (ax_main, ax_resid),
+                self.chi,
+                (w_corr, w_ref),
+                ("corrtracers", "pyccl"),
+                ylabel=self.window_ylabel,
+                residual_ylabel=r"$\Delta W / W_{\rm pyccl}$",
+                xlabel=r"$\chi\ [{\rm Mpc}]$",
+                title=panel_title,
+                styles=(CORRTRACERS_STYLE, PYCCL_STYLE),
+            )
+
+        fig_window.suptitle(self.window_title, y=1.02)
+        fig_window.tight_layout()
 
 
-galaxy_clustering_comparison = GalaxyClusteringComparison(gaussian_survey, unit_bias)
+galaxy_clustering_comparison = GalaxyClusteringComparison(
+    gaussian_survey,
+    unit_bias,
+    include_rsd=INCLUDE_GC_RSD,
+    include_lensing_magnification=INCLUDE_GC_LENSING_MAGNIFICATION,
+)
 galaxy_clustering_comparison.plot_window_functions()
 galaxy_clustering_comparison.plot_angular_cls()
 galaxy_clustering_comparison.plot_angular_cls_method_comparison()
+
 
 # %% [markdown]
 # ## CMB lensing
@@ -706,7 +850,9 @@ cmb_survey = CMBLensingSurvey(
     ELLS,
     np.zeros_like(ELLS, dtype=float),
 )
-cmb_lensing_comparison = CMBLensingComparison(cmb_survey, Z_CMB)
+cmb_lensing_comparison = CMBLensingComparison(
+    cmb_survey, Z_CMB, fftlog_integrator=fftlog_integrator
+)
 cmb_lensing_comparison.plot_window_functions()
 cmb_lensing_comparison.plot_angular_cls()
 cmb_lensing_comparison.plot_angular_cls_method_comparison()

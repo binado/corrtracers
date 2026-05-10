@@ -99,7 +99,7 @@ def test_compute_cl_matrix_covariance_per_observable_f_sky_manual():
         f_sky_per_observable[ip],
         f_sky_per_observable[jp],
     )
-    expected = (2.0 / (2.0 * ells[0] + 1.0) / f_sky_min) * (
+    expected = (1.0 / (2.0 * ells[0] + 1.0) / f_sky_min) * (
         gamma[0, i, ip] * gamma[0, j, jp] + gamma[0, i, jp] * gamma[0, ip, j]
     )
 

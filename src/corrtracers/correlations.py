@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal, Sequence
+from typing import TYPE_CHECKING, Any, Final, Literal, Sequence, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -150,6 +150,36 @@ def assemble_cl_matrix_from_kernel_pairs(
                     out[ell_idx, oj, oi] += val
 
 
+@njit(cache=True, parallel=True, fastmath=False)
+def assemble_cl_kernel_matrix_from_kernel_pairs(
+    source_term_pairs: npt.NDArray[np.floating],
+    kernel_to_obs: npt.NDArray[np.integer],
+    obs_prefactor: npt.NDArray[np.floating],
+    kernel_amplitude: npt.NDArray[np.floating],
+    out: npt.NDArray[np.floating],
+) -> None:
+    """Assemble per-kernel-pair signal matrix from kernel-pair base spectra."""
+    n_kernel = kernel_to_obs.shape[0]
+    n_ell = out.shape[0]
+
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        out[ell_idx] = 0.0
+
+        for ka in range(n_kernel):
+            oi = int(kernel_to_obs[ka])
+            for kb in range(ka, n_kernel):
+                oj = int(kernel_to_obs[kb])
+                pref = obs_prefactor[ell_idx, oi] * obs_prefactor[ell_idx, oj]
+                val = (
+                    source_term_pairs[ell_idx, ka, kb]
+                    * kernel_amplitude[ka]
+                    * kernel_amplitude[kb]
+                    * pref
+                )
+                out[ell_idx, ka, kb] = val
+                out[ell_idx, kb, ka] = val
+
+
 @njit(cache=True, parallel=True, fastmath=True)
 def add_noise_to_cl_matrix(
     cl_matrix: npt.NDArray[np.floating], noise: npt.NDArray[np.floating]
@@ -157,7 +187,7 @@ def add_noise_to_cl_matrix(
     """Add noise to the diagonal of the C_ell matrix in-place."""
     n_ell = cl_matrix.shape[0]
     n_obs = cl_matrix.shape[1]
-    for iell in prange(n_ell):
+    for iell in prange(n_ell):  # type: ignore[misc]
         for iobs in range(n_obs):
             cl_matrix[iell, iobs, iobs] += noise[iell, iobs]
 
@@ -312,16 +342,16 @@ class AngularPowerSpectrum:
         else:
             filepath = Path(filename)
 
-        save_dict: dict[str, npt.NDArray] = {"cl": self.cl, "ells": self.ells}
+        save_dict: dict[str, npt.ArrayLike] = {"cl": self.cl, "ells": self.ells}
 
         if self.covariance is not None:
             if isinstance(self.covariance, dict):
                 for key, cov in self.covariance.items():
-                    save_dict[f"covariance_{key}"] = cov
+                    save_dict[f"covariance_{key}"] = np.asarray(cov)
             else:
-                save_dict["covariance"] = self.covariance
+                save_dict["covariance"] = np.asarray(self.covariance)
 
-        np.savez(filepath.with_suffix(".npz"), **save_dict)
+        np.savez(filepath.with_suffix(".npz"), **cast(dict[str, Any], save_dict))
 
     @classmethod
     def from_file(cls, filepath: Path) -> "AngularPowerSpectrum":
@@ -524,6 +554,23 @@ class AngularClIntegrator:
             [obs.noise_spectrum(self.ells, self.cosmology) for obs in self.observables],
             axis=-1,
         )
+
+    def angular_cl_kernel_matrix(self) -> npt.NDArray:
+        """Compute the signal C_ell matrix resolved by kernel pair."""
+        source_term_pairs = self.kernel_source_term_pairs
+        amplitudes = self.kernel_amplitudes
+        ell_prefactors = self.observable_ell_prefactors()
+        n_ells = self.ells.shape[0]
+        n_kernels = len(self.kernels)
+        out = np.empty((n_ells, n_kernels, n_kernels), dtype=np.float64)
+        assemble_cl_kernel_matrix_from_kernel_pairs(
+            source_term_pairs,
+            self.kernel_to_observable_mapping,
+            ell_prefactors,
+            amplitudes,
+            out,
+        )
+        return out
 
     def angular_cl_matrix(self, include_noise: bool = True) -> npt.NDArray:
         source_term_pairs = self.kernel_source_term_pairs

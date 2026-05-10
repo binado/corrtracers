@@ -8,7 +8,7 @@ with methods for serialization and backend-specific conversion.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Generator, Literal, Self
 
 import numpy as np
@@ -101,22 +101,16 @@ class Parameter:
         with self.with_value(new_value) as shifted:
             yield shifted
 
-    def to_dict(self) -> dict[str, str | float | tuple[float, float] | bool]:
+    def to_dict(self) -> dict[str, Any]:
         """
-        Convert Parameter to dictionary representation.
+        Serialize all dataclass fields.
 
-        Returns
-        -------
-        dict
-            Dictionary with parameter attributes.
+        Uses :func:`dataclasses.asdict`, so the result matches the constructor
+        fields consumed by :meth:`from_dict` (symmetric round-trip in Python).
+        For strict JSON, note that ``bounds`` may contain non-finite floats
+        (``json`` encodes those as ``Infinity`` unless you use a custom codec).
         """
-        return {
-            "name": self.name,
-            "value": self.value,
-            "latex_label": self.latex_label,
-            "bounds": self.bounds,
-            "is_active": self.is_active,
-        }
+        return asdict(self)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Self:
@@ -133,13 +127,23 @@ class Parameter:
         Parameter
             New Parameter instance.
         """
+        bounds_raw = d.get("bounds", unbounded_tuple())
+        bounds = (
+            tuple(bounds_raw)
+            if isinstance(bounds_raw, (list, tuple))
+            else unbounded_tuple()
+        )
         return cls(
             name=d["name"],
             value=d["value"],
             parameter_type=d["parameter_type"],
             latex_label=d["latex_label"],
-            bounds=d.get("bounds", unbounded_tuple()),
+            bounds=bounds,
             is_active=d.get("is_active", False),
+            finite_differencing_step=d.get("finite_differencing_step", 1e-3),
+            finite_differencing_is_relative=d.get(
+                "finite_differencing_is_relative", True
+            ),
         )
 
 
