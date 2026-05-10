@@ -31,6 +31,10 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import subprocess
+import sys
+import tempfile
+import textwrap
 import tomllib
 from dataclasses import dataclass
 from enum import StrEnum
@@ -46,10 +50,13 @@ Path(os.environ.setdefault("XDG_CACHE_HOME", "/private/tmp/corrtracers-cache")).
 import matplotlib
 
 matplotlib.use("Agg")
+import camb
+import camb.model
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pyccl as ccl
+from camb.sources import SplinedSourceWindow
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from scipy.interpolate import CubicSpline
@@ -68,6 +75,7 @@ from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import configure_logging
 
 # %config InlineBackend.figure_format = "retina"
+# %matplotlib inline
 
 for _var in (
     "OMP_NUM_THREADS",
@@ -176,7 +184,7 @@ class NotebookSettings(BaseSettings):
         return cls()
 
 
-settings = NotebookSettings.from_cli()
+settings = NotebookSettings(lmax=300, matter_power_spectrum="linear")
 settings
 
 
@@ -209,6 +217,7 @@ corrtracers_cosmology = CAMBCosmology.from_params(
     matter_power_spectrum=settings.matter_power_spectrum,
 )
 
+ccl_pk = "halofit" if settings.matter_power_spectrum == "nonlinear" else "linear"
 pyccl_cosmology = ccl.Cosmology(
     Omega_c=cosmology_params.Omega_c.value,
     Omega_b=cosmology_params.Omega_b.value,
@@ -221,7 +230,7 @@ pyccl_cosmology = ccl.Cosmology(
     w0=cosmology_params.w0.value,
     wa=cosmology_params.wa.value,
     transfer_function="boltzmann_camb",
-    matter_power_spectrum=settings.matter_power_spectrum,
+    matter_power_spectrum=ccl_pk,
 )
 
 ells = np.arange(settings.lmin, settings.lmax + 1, dtype=int)
@@ -555,6 +564,27 @@ class GalaxyBin:
             n_samples=n_samples or z.size,
         )
 
+    def to_camb_source_window(
+        self,
+        z: np.ndarray,
+        *,
+        include_mag: bool,
+        bias: Parameter | None = None,
+        s: Parameter | None = None,
+    ) -> SplinedSourceWindow:
+        if bias is None:
+            bias = self.bias_parameter()
+        if s is None:
+            s = self.magnification_bias_parameter()
+
+        return SplinedSourceWindow(
+            source_type="counts",
+            z=z,
+            W=self.windowed_nz(z, normalize=True),
+            bias_z=np.full_like(z, bias.value, dtype=float),
+            dlog10Ndm=s.value if include_mag else 0.0,
+        )
+
 
 def create_galaxy_bins(
     *,
@@ -562,7 +592,7 @@ def create_galaxy_bins(
     z_max: np.ndarray,
     ell_min: np.ndarray,
     ell_max: np.ndarray,
-    number_density_interp: NumberDensityInterp,
+    number_density_interp: RedshiftInterp | NumberDensityInterp,
     bias_interp: RedshiftInterp | PolynomialBias,
     magnification_bias: PolynomialMagnificationBias,
     window_function: LogNormalWindowFunction,
@@ -588,7 +618,7 @@ def create_galaxy_bins(
 
 
 # %%
-number_density_interp = NumberDensityInterp(
+number_density_interp = RedshiftInterp(
     galaxy_clustering_df["z_bar"].to_numpy(), galaxy_clustering_df["n_z"].to_numpy()
 )
 bias_poly = PolynomialBias()
@@ -714,19 +744,22 @@ def ell_mask_for_pair(bin_i: GalaxyBin, bin_j: GalaxyBin) -> np.ndarray:
     return (ells >= ell_min) & (ells <= ell_max)
 
 
-def compute_corrtracers_gg_matrix() -> np.ndarray:
+def compute_corrtracers_gg_matrix() -> tuple[np.ndarray, np.ndarray]:
     integrator = (
         FFTLogSourceTermIntegrator(bias=-0.3, lowring=True)
         if settings.resolved_integration_method == "fftlog"
         else LimberSourceTermIntegrator()
     )
-    return AngularClIntegrator(
+    cl_integrator = AngularClIntegrator(
         observables=corrtracers_observables,
         ells=ells,
         k=k,
         cosmology=corrtracers_cosmology,
         integrator=integrator,
-    ).angular_cl_matrix(include_noise=False)
+    )
+    cl_matrix = cl_integrator.angular_cl_matrix(include_noise=False)
+    cl_kernel_matrix = cl_integrator.angular_cl_kernel_matrix()
+    return cl_matrix, cl_kernel_matrix
 
 
 def compute_pyccl_gg_matrix() -> np.ndarray:
@@ -759,14 +792,216 @@ def compute_pyccl_gg_matrix() -> np.ndarray:
     return cl
 
 
+def compute_camb_gg_matrix() -> np.ndarray:
+    window_matrix = np.stack(
+        [bin.windowed_nz(z_gal, normalize=True) for bin in galaxy_bins], axis=0
+    )
+    bias_values = np.asarray([parameter.value for parameter in bias_parameters])
+    s_values = np.asarray([parameter.value for parameter in mag_bias_parameters])
+    camb_cosmology_kwargs = cosmology_params.to_camb_params()
+    camb_scalar_settings = {
+        "lmax": settings.lmax,
+        "zmin": settings.zmin,
+        "zmax": settings.zmax,
+        "kmax": settings.kmax,
+        "n_transfer_redshifts": min(settings.n_k, 256),
+        "include_rsd": int(settings.include_rsd),
+        "include_mag": int(settings.include_mag),
+        "limber_windows": int(settings.resolved_integration_method == "limber"),
+        "nonlinear": int(settings.matter_power_spectrum == "nonlinear"),
+    }
+
+    worker_code = r"""
+import sys
+import numpy as np
+import camb
+import camb.model
+from camb.sources import SplinedSourceWindow
+
+input_path, output_path = sys.argv[1], sys.argv[2]
+data = np.load(input_path)
+z = data["z"]
+ells = data["ells"].astype(int)
+window_matrix = data["window_matrix"]
+bias_values = data["bias_values"]
+s_values = data["s_values"]
+nbins = window_matrix.shape[0]
+settings = {name: data[name].item() for name in data.files if name.startswith("setting_")}
+cosmology = {name.removeprefix("cosmo_"): data[name].item() for name in data.files if name.startswith("cosmo_")}
+
+windows = [
+    SplinedSourceWindow(
+        source_type="counts",
+        z=z,
+        W=window_matrix[index],
+        bias_z=np.full_like(z, bias_values[index], dtype=float),
+        dlog10Ndm=s_values[index] if settings["setting_include_mag"] else 0.0,
+    )
+    for index in range(nbins)
+]
+
+primordial_as = cosmology.pop("As")
+primordial_ns = cosmology.pop("ns")
+params = camb.CAMBparams(
+    WantCls=True,
+    Want_CMB_lensing=False,
+    DoLensing=False,
+    want_zstar=False,
+    max_l=int(settings["setting_lmax"]),
+)
+params.InitPower.set_params(As=primordial_as, ns=primordial_ns)
+params.set_cosmology(**cosmology)
+params.set_matter_power(
+    redshifts=np.linspace(
+        settings["setting_zmin"],
+        settings["setting_zmax"],
+        int(settings["setting_n_transfer_redshifts"]),
+    ),
+    kmax=settings["setting_kmax"],
+    nonlinear=bool(settings["setting_nonlinear"]),
+    silent=True,
+)
+params.NonLinear = camb.model.NonLinear_both if settings["setting_nonlinear"] else camb.model.NonLinear_none
+params.SourceWindows = windows
+
+params.SourceTerms.counts_density = True
+params.SourceTerms.counts_redshift = bool(settings["setting_include_rsd"])
+params.SourceTerms.counts_lensing = bool(settings["setting_include_mag"])
+params.SourceTerms.counts_velocity = False
+params.SourceTerms.counts_radial = False
+params.SourceTerms.counts_timedelay = False
+params.SourceTerms.counts_ISW = False
+params.SourceTerms.counts_potential = False
+params.SourceTerms.counts_evolve = False
+params.SourceTerms.line_phot_dipole = False
+params.SourceTerms.line_phot_quadrupole = False
+params.SourceTerms.line_basic = True
+params.SourceTerms.line_distortions = True
+params.SourceTerms.line_extra = False
+params.SourceTerms.line_reionization = False
+params.SourceTerms.limber_windows = bool(settings["setting_limber_windows"])
+
+results = camb.get_results(params)
+source_cls = results.get_source_cls_dict(params, lmax=int(settings["setting_lmax"]), raw_cl=True)
+cl = np.empty((ells.size, nbins, nbins), dtype=float)
+for i in range(nbins):
+    for j in range(i, nbins):
+        cl_ij = np.asarray(source_cls[f"W{i + 1}xW{j + 1}"])[ells]
+        cl[:, i, j] = cl_ij
+        cl[:, j, i] = cl_ij
+np.save(output_path, cl)
+"""
+
+    with tempfile.TemporaryDirectory(prefix="euclid-gg-camb-") as tempdir:
+        tempdir_path = Path(tempdir)
+        input_path = tempdir_path / "input.npz"
+        output_path = tempdir_path / "output.npy"
+        np.savez(
+            input_path,
+            z=z_gal,
+            ells=ells,
+            window_matrix=window_matrix,
+            bias_values=bias_values,
+            s_values=s_values,
+            **{f"cosmo_{key}": value for key, value in camb_cosmology_kwargs.items()},
+            **{f"setting_{key}": value for key, value in camb_scalar_settings.items()},
+        )
+        process = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                textwrap.dedent(worker_code),
+                input_path,
+                output_path,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if process.returncode != 0:
+            raise RuntimeError(
+                "CAMB source-window worker failed with "
+                f"exit code {process.returncode}.\n"
+                f"stdout:\n{process.stdout}\n"
+                f"stderr:\n{process.stderr}"
+            )
+        return np.load(output_path)
+
+
+def compute_camb_gg_matrix_direct() -> np.ndarray:
+    camb_source_windows = [
+        bin.to_camb_source_window(
+            z_gal,
+            include_mag=settings.include_mag,
+            bias=bias,
+            s=mag,
+        )
+        for bin, bias, mag in zip(
+            galaxy_bins, bias_parameters, mag_bias_parameters, strict=True
+        )
+    ]
+    nbins = len(camb_source_windows)
+    cl = np.empty((ells.size, nbins, nbins), dtype=float)
+    camb_cosmology_kwargs = cosmology_params.to_camb_params()
+    primordial_as = camb_cosmology_kwargs.pop("As")
+    primordial_ns = camb_cosmology_kwargs.pop("ns")
+    nonlinear = settings.matter_power_spectrum == "nonlinear"
+
+    camb_params = camb.CAMBparams(
+        WantCls=True,
+        Want_CMB_lensing=False,
+        DoLensing=False,
+        want_zstar=False,
+        max_l=settings.lmax,
+    )
+    camb_params.InitPower.set_params(As=primordial_as, ns=primordial_ns)
+    camb_params.set_cosmology(**camb_cosmology_kwargs)
+    camb_params.set_matter_power(
+        redshifts=np.linspace(settings.zmin, settings.zmax, min(settings.n_k, 256)),
+        kmax=settings.kmax,
+        nonlinear=nonlinear,
+        silent=True,
+    )
+    camb_params.NonLinear = (
+        camb.model.NonLinear_both if nonlinear else camb.model.NonLinear_none
+    )
+    camb_params.SourceWindows = camb_source_windows
+    camb_params.SourceTerms.counts_density = True
+    camb_params.SourceTerms.counts_redshift = settings.include_rsd
+    camb_params.SourceTerms.counts_lensing = settings.include_mag
+    camb_params.SourceTerms.counts_velocity = False
+    camb_params.SourceTerms.counts_radial = False
+    camb_params.SourceTerms.counts_timedelay = False
+    camb_params.SourceTerms.counts_ISW = False
+    camb_params.SourceTerms.counts_potential = False
+    camb_params.SourceTerms.counts_evolve = False
+    camb_params.SourceTerms.line_basic = True
+    camb_params.SourceTerms.line_distortions = True
+    camb_params.SourceTerms.limber_windows = (
+        settings.resolved_integration_method == "limber"
+    )
+
+    camb_results = camb.get_results(camb_params)
+    source_cls = camb_results.get_source_cls_dict(
+        camb_params, lmax=settings.lmax, raw_cl=True
+    )
+    for i in range(nbins):
+        for j in range(i, nbins):
+            key = f"W{i + 1}xW{j + 1}"
+            cl_ij = np.asarray(source_cls[key])[ells]
+            cl[:, i, j] = cl_ij
+            cl[:, j, i] = cl_ij
+    return cl
+
+
 def summarize_matrix_residuals(
-    corrtracers_cl: np.ndarray, pyccl_cl: np.ndarray
+    values_cl: np.ndarray, reference_cl: np.ndarray
 ) -> pd.DataFrame:
-    abs_residual = absolute_residual(corrtracers_cl, pyccl_cl)
-    rel_residual = relative_residual(corrtracers_cl, pyccl_cl)
+    abs_residual = absolute_residual(values_cl, reference_cl)
+    rel_residual = relative_residual(values_cl, reference_cl)
     rows = []
-    for i in range(corrtracers_cl.shape[1]):
-        for j in range(i, corrtracers_cl.shape[2]):
+    for i in range(values_cl.shape[1]):
+        for j in range(i, values_cl.shape[2]):
             ell_mask = ell_mask_for_pair(galaxy_bins[i], galaxy_bins[j])
             (
                 median_abs_residual,
@@ -775,8 +1010,8 @@ def summarize_matrix_residuals(
                 max_abs_relative_residual,
                 finite_fraction,
             ) = finite_pair_summary(
-                corrtracers_cl[:, i, j],
-                pyccl_cl[:, i, j],
+                values_cl[:, i, j],
+                reference_cl[:, i, j],
                 abs_residual[:, i, j],
                 rel_residual[:, i, j],
                 ell_mask,
@@ -799,9 +1034,30 @@ def summarize_matrix_residuals(
 
 
 # %%
-corrtracers_gg_cl = compute_corrtracers_gg_matrix()
+integrator = (
+    FFTLogSourceTermIntegrator(bias=-0.3, lowring=True)
+    if settings.resolved_integration_method == "fftlog"
+    else LimberSourceTermIntegrator()
+)
+cl_integrator = AngularClIntegrator(
+    observables=corrtracers_observables,
+    ells=ells,
+    k=k,
+    cosmology=corrtracers_cosmology,
+    integrator=integrator,
+)
+corrtracers_gg_cl = cl_integrator.angular_cl_matrix(include_noise=False)
+corrtracers_gg_kernel_cl = cl_integrator.angular_cl_kernel_matrix()
+# corrtracers_gg_cl, corrtracers_gg_kernel_cl = compute_corrtracers_gg_matrix()
 pyccl_gg_cl = compute_pyccl_gg_matrix()
-residual_summary_df = summarize_matrix_residuals(corrtracers_gg_cl, pyccl_gg_cl)
+camb_gg_cl = compute_camb_gg_matrix()
+corrtracers_pyccl_residual_summary_df = summarize_matrix_residuals(
+    corrtracers_gg_cl, pyccl_gg_cl
+)
+corrtracers_camb_residual_summary_df = summarize_matrix_residuals(
+    corrtracers_gg_cl, camb_gg_cl
+)
+pyccl_camb_residual_summary_df = summarize_matrix_residuals(pyccl_gg_cl, camb_gg_cl)
 
 aggregate_residual_summary = pd.Series(
     {
@@ -810,24 +1066,44 @@ aggregate_residual_summary = pd.Series(
         "include_rsd": settings.include_rsd,
         "include_mag": settings.include_mag,
         "integration_method": settings.resolved_integration_method,
-        "median_pair_median_abs_residual": residual_summary_df[
+        "corrtracers_pyccl_median_pair_median_abs_residual": corrtracers_pyccl_residual_summary_df[
             "median_abs_residual"
         ].median(),
-        "max_pair_max_abs_residual": residual_summary_df["max_abs_residual"].max(),
-        "median_pair_median_abs_relative_residual": residual_summary_df[
+        "corrtracers_pyccl_max_pair_max_abs_residual": corrtracers_pyccl_residual_summary_df[
+            "max_abs_residual"
+        ].max(),
+        "corrtracers_pyccl_median_pair_median_abs_relative_residual": corrtracers_pyccl_residual_summary_df[
             "median_abs_relative_residual"
         ].median(),
-        "max_pair_max_abs_relative_residual": residual_summary_df[
+        "corrtracers_pyccl_max_pair_max_abs_relative_residual": corrtracers_pyccl_residual_summary_df[
             "max_abs_relative_residual"
         ].max(),
-        "min_finite_fraction": residual_summary_df["finite_fraction"].min(),
+        "corrtracers_camb_median_pair_median_abs_relative_residual": corrtracers_camb_residual_summary_df[
+            "median_abs_relative_residual"
+        ].median(),
+        "pyccl_camb_median_pair_median_abs_relative_residual": pyccl_camb_residual_summary_df[
+            "median_abs_relative_residual"
+        ].median(),
+        "min_finite_fraction": min(
+            corrtracers_pyccl_residual_summary_df["finite_fraction"].min(),
+            corrtracers_camb_residual_summary_df["finite_fraction"].min(),
+            pyccl_camb_residual_summary_df["finite_fraction"].min(),
+        ),
     }
 )
 aggregate_residual_summary
 
 
 # %%
-residual_summary_df
+corrtracers_pyccl_residual_summary_df
+
+
+# %%
+corrtracers_camb_residual_summary_df
+
+
+# %%
+pyccl_camb_residual_summary_df
 
 
 # %% [markdown]
@@ -835,7 +1111,7 @@ residual_summary_df
 
 
 # %%
-def plot_residual_metric_summary(residual_summary: pd.DataFrame) -> None:
+def plot_residual_metric_summary(residual_summary: pd.DataFrame, *, title: str) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(12, 4), constrained_layout=True)
     pair_index = np.arange(len(residual_summary))
 
@@ -855,7 +1131,7 @@ def plot_residual_metric_summary(residual_summary: pd.DataFrame) -> None:
     )
     axes[0].set_yscale("log")
     axes[0].set_xlabel("bin-pair index")
-    axes[0].set_ylabel(r"$|C_\ell^\mathrm{corrtracers} - C_\ell^\mathrm{pyccl}|$")
+    axes[0].set_ylabel(r"$|\Delta C_\ell|$")
     axes[0].set_title("Absolute residuals")
     axes[0].grid(alpha=0.3)
     axes[0].legend()
@@ -880,9 +1156,17 @@ def plot_residual_metric_summary(residual_summary: pd.DataFrame) -> None:
     axes[1].set_title("Relative residuals")
     axes[1].grid(alpha=0.3)
     axes[1].legend()
+    fig.suptitle(title)
 
 
-plot_residual_metric_summary(residual_summary_df)
+plot_residual_metric_summary(
+    corrtracers_pyccl_residual_summary_df, title="corrtracers vs pyccl"
+)
+plot_residual_metric_summary(
+    corrtracers_camb_residual_summary_df, title="corrtracers vs CAMB"
+)
+plot_residual_metric_summary(pyccl_camb_residual_summary_df, title="pyccl vs CAMB")
+plt.show()
 
 
 # %%
@@ -894,10 +1178,16 @@ def plot_selected_auto_spectrum(bin_index: int) -> None:
 
     cl_corr = corrtracers_gg_cl[:, bin_index, bin_index]
     cl_pyccl = pyccl_gg_cl[:, bin_index, bin_index]
-    residual = relative_residual(cl_corr, cl_pyccl)
+    cl_camb = camb_gg_cl[:, bin_index, bin_index]
+    corrtracers_camb_residual = relative_residual(cl_corr, cl_camb)
+    pyccl_camb_residual = relative_residual(cl_pyccl, cl_camb)
     positive_cl_mask = np.isfinite(cl_corr) & np.isfinite(cl_pyccl)
-    positive_cl_mask &= (cl_corr > 0) & (cl_pyccl > 0)
-    residual_mask = np.isfinite(residual) & (np.abs(residual) > 0)
+    positive_cl_mask &= np.isfinite(cl_camb)
+    positive_cl_mask &= (cl_corr > 0) & (cl_pyccl > 0) & (cl_camb > 0)
+    corrtracers_residual_mask = np.isfinite(corrtracers_camb_residual)
+    corrtracers_residual_mask &= np.abs(corrtracers_camb_residual) > 0
+    pyccl_residual_mask = np.isfinite(pyccl_camb_residual)
+    pyccl_residual_mask &= np.abs(pyccl_camb_residual) > 0
 
     fig, (ax_cl, ax_residual) = plt.subplots(
         2,
@@ -921,20 +1211,205 @@ def plot_selected_auto_spectrum(bin_index: int) -> None:
         lw=1.8,
         ls="--",
     )
+    ax_cl.loglog(
+        ells[positive_cl_mask],
+        cl_camb[positive_cl_mask],
+        label="CAMB",
+        lw=1.8,
+        ls=":",
+    )
     ax_cl.set_ylabel(r"$C_\ell^{gg}$")
-    ax_cl.set_title(f"Galaxy bin {bin_index}: auto spectrum")
+    ax_cl.set_title(f"Galaxy bin {bin_index + 1}: auto spectrum")
     ax_cl.grid(alpha=0.3)
     ax_cl.legend()
 
     ax_residual.loglog(
-        ells[residual_mask],
-        np.abs(residual[residual_mask]),
-        color="black",
+        ells[corrtracers_residual_mask],
+        np.abs(corrtracers_camb_residual[corrtracers_residual_mask]),
         lw=1.8,
+        label="corrtracers / CAMB",
+    )
+    ax_residual.loglog(
+        ells[pyccl_residual_mask],
+        np.abs(pyccl_camb_residual[pyccl_residual_mask]),
+        lw=1.8,
+        ls="--",
+        label="pyccl / CAMB",
     )
     ax_residual.set_xlabel(r"$\ell$")
-    ax_residual.set_ylabel(r"$|\Delta C_\ell / C_\ell^\mathrm{pyccl}|$")
+    ax_residual.set_ylabel(r"$|\Delta C_\ell / C_\ell^\mathrm{CAMB}|$")
     ax_residual.grid(alpha=0.3)
+    ax_residual.legend()
 
 
 plot_selected_auto_spectrum(settings.plot_bin_index)
+plt.show()
+
+
+# %%
+def plot_cells(
+    cl_matrix: np.ndarray,
+    cl_kernel_matrix: np.ndarray,
+    # covariance_matrix: np.ndarray,
+    ells: np.ndarray,
+    i: int,
+    *,
+    kernels: Sequence[Kernel],
+    kernel_to_observable_mapping: np.ndarray,
+    ell_max: float | None = None,
+    outfile: Path | None = None,
+    output_dir: Path | None = None,
+) -> None:
+    def kernel_name(kernel: Kernel) -> str:
+        if isinstance(kernel, DensityKernel):
+            return "density"
+        if isinstance(kernel, RSDKernel):
+            return "RSD"
+        if isinstance(kernel, GalaxyLensingKernel):
+            return "lensing"
+        return kernel.__class__.__name__
+
+    def kernel_pair_label(kernel1: Kernel, kernel2: Kernel) -> str:
+        name1 = kernel_name(kernel1)
+        name2 = kernel_name(kernel2)
+        return name1 if name1 == name2 else f"{name1}-{name2}"
+
+    def observable_kernel_indices(observable_index: int) -> np.ndarray:
+        return np.flatnonzero(kernel_to_observable_mapping == observable_index)
+
+    def unique_kernel_pairs(
+        i_obs: int,
+        j_obs: int,
+    ) -> list[tuple[str, np.ndarray]]:
+        left_indices = observable_kernel_indices(i_obs)
+        right_indices = observable_kernel_indices(j_obs)
+        pairs: list[tuple[str, np.ndarray]] = []
+        seen_labels: set[str] = set()
+
+        if i_obs == j_obs:
+            for offset, ka in enumerate(left_indices):
+                for kb in left_indices[offset:]:
+                    contribution = cl_kernel_matrix[:, ka, kb]
+                    label = kernel_pair_label(kernels[ka], kernels[kb])
+                    if label in seen_labels:
+                        continue
+                    seen_labels.add(label)
+                    if ka != kb:
+                        contribution = 2.0 * contribution
+                    pairs.append((label, contribution))
+            return pairs
+
+        for ka in left_indices:
+            for kb in right_indices:
+                label = kernel_pair_label(kernels[ka], kernels[kb])
+                if label in seen_labels:
+                    continue
+                seen_labels.add(label)
+                contribution = cl_kernel_matrix[:, ka, kb]
+                pairs.append((label, contribution))
+        return pairs
+
+    def cell_file_stem(kind: str, kernel_pair_label: str) -> str:
+        kernel_slug = (
+            kernel_pair_label.lower()
+            .replace(" ", "_")
+            .replace("/", "_")
+            .replace("\\", "_")
+        )
+        return f"cells_{kind}_{kernel_slug}"
+
+    def save_cells(kind: str, kernel_pair_label: str, cells: np.ndarray) -> None:
+        if output_dir is None:
+            return
+        output_dir.mkdir(parents=True, exist_ok=True)
+        cells_df = pd.DataFrame({"ell": ells, "cell": cells})
+        cells_df.to_csv(
+            output_dir / f"{cell_file_stem(kind, kernel_pair_label)}.csv",
+            index=False,
+        )
+
+    fig, axes = plt.subplots(1, 1, figsize=(8, 5), squeeze=True)
+    axes = [axes]
+    plot_specs = [
+        ("gg", r"$C_\ell^{gg}$", i, i),
+    ]
+
+    for ax, (kind, panel_title, i_obs, j_obs) in zip(axes, plot_specs, strict=True):
+        for label, contribution in unique_kernel_pairs(
+            i_obs,
+            j_obs,
+        ):
+            kwargs = {}
+            if np.any(contribution < 0):
+                contribution = np.abs(contribution)
+                kwargs["ls"] = "--"
+            ax.semilogy(ells, contribution, lw=1.5, label=label, **kwargs)
+            save_cells(kind, label, contribution)
+
+        # signal = cl_matrix[:, i_obs, j_obs]
+        # sigma = np.sqrt(covariance_matrix[:, i_obs, j_obs, i_obs, j_obs])
+        # up, down = signal + sigma, signal - sigma
+        # ax.fill_between(
+        #     ells,
+        #     up,
+        #     down,
+        #     color='tab:orange',
+        #     alpha=0.25,
+        #     label='1 sigma error (total)',
+        # )
+        ax.set_title(panel_title)
+        ax.set_xlabel(r"$\ell$")
+        ax.grid(alpha=0.2)
+
+    axes[0].set_ylabel(r"$C_\ell$")
+    axes[0].set_ylim(bottom=1e-10, top=1e-4)
+    if ell_max is not None:
+        axes[0].set_xlim(left=0, right=ell_max)
+    # fig.suptitle(title)
+
+    handles, labels = [], []
+    for ax in axes:
+        ax_handles, ax_labels = ax.get_legend_handles_labels()
+        handles.extend(ax_handles)
+        labels.extend(ax_labels)
+
+    unique_handles = []
+    unique_labels = []
+    seen_labels: set[str] = set()
+    for handle, label in zip(handles, labels, strict=True):
+        if label in seen_labels:
+            continue
+        seen_labels.add(label)
+        unique_handles.append(handle)
+        unique_labels.append(label)
+
+    fig.legend(
+        unique_handles,
+        unique_labels,
+        loc="upper center",
+        ncol=4,
+        fontsize="small",
+        frameon=False,
+        bbox_to_anchor=(0.5, 1.02),
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.90))
+    if outfile is not None:
+        fig.savefig(outfile, dpi=300)
+
+
+# %%
+_i_gal = 9
+plot_cells(
+    corrtracers_gg_cl,
+    corrtracers_gg_kernel_cl,
+    # covariance_full,
+    ells,
+    settings.plot_bin_index - 1,
+    # title=f'Auto and cross angular power spectra for bin {_i_gal} (galaxy) and bin {settings.plot_bin_index - 1} (GW)',
+    kernels=cl_integrator.kernels,
+    kernel_to_observable_mapping=cl_integrator.kernel_to_observable_mapping,
+    ell_max=300,
+    output_dir=None,
+)
+
+# %%

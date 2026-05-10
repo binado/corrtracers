@@ -1366,6 +1366,7 @@ def plot_cells(
     kernel_to_observable_mapping: np.ndarray,
     ell_max: float | None = None,
     outfile: Path | None = None,
+    output_dir: Path | None = None,
 ) -> None:
     def kernel_name(kernel: Kernel) -> str:
         if isinstance(kernel, DensityPNGKernel):
@@ -1428,14 +1429,33 @@ def plot_cells(
             )
         return pairs
 
+    def cell_file_stem(kind: str, kernel_pair_label: str) -> str:
+        kernel_slug = (
+            kernel_pair_label.lower()
+            .replace(" ", "_")
+            .replace("/", "_")
+            .replace("\\", "_")
+        )
+        return f"cells_{kind}_{kernel_slug}"
+
+    def save_cells(kind: str, kernel_pair_label: str, cells: np.ndarray) -> None:
+        if output_dir is None:
+            return
+        output_dir.mkdir(parents=True, exist_ok=True)
+        cells_df = pd.DataFrame({"ell": ells, "cell": cells})
+        cells_df.to_csv(
+            output_dir / f"{cell_file_stem(kind, kernel_pair_label)}.csv",
+            index=False,
+        )
+
     fig, axes = plt.subplots(1, 3, figsize=(14, 4.5), sharex=True, sharey=True)
     plot_specs = [
-        (r"$C_\ell^{gg}$", i, i, None, None),
-        (r"$C_\ell^{bb}$", j, j, None, None),
-        (r"$C_\ell^{bg}$", i, j, "gal", "GW"),
+        ("gg", r"$C_\ell^{gg}$", i, i, None, None),
+        ("bb", r"$C_\ell^{bb}$", j, j, None, None),
+        ("gb", r"$C_\ell^{bg}$", i, j, "gal", "GW"),
     ]
 
-    for ax, (panel_title, i_obs, j_obs, left_prefix, right_prefix) in zip(
+    for ax, (kind, panel_title, i_obs, j_obs, left_prefix, right_prefix) in zip(
         axes, plot_specs, strict=True
     ):
         for label, contribution in unique_kernel_pairs(
@@ -1445,6 +1465,7 @@ def plot_cells(
             right_prefix=right_prefix,
         ):
             ax.semilogy(ells, contribution, lw=1.5, label=label)
+            save_cells(kind, label, contribution)
 
         signal = cl_matrix[:, i_obs, j_obs]
         sigma = np.sqrt(covariance_matrix[:, i_obs, j_obs, i_obs, j_obs])
@@ -1511,6 +1532,7 @@ plot_cells(
     kernels=angular_cl_integrator.kernels,
     kernel_to_observable_mapping=angular_cl_integrator.kernel_to_observable_mapping,
     ell_max=300,
+    output_dir=settings.output_dir,
 )
 
 # %% [markdown]
