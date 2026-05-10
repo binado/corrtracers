@@ -22,11 +22,3 @@ repos:
       - id: commitizen
       - id: commitizen-branch
         stages: [pre-push]
-  - repo: https://github.com/binado/pixi-sync-environment
-    rev: v0.3.1
-    hooks:
-      - id: pixi-sync-environment
-        files: ^(pyproject\.toml|pixi\.lock|environment\.yml)$
-        args:
-        - --name
-        - corrtracers

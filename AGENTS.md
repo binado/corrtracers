@@ -9,24 +9,29 @@ This file provides comprehensive guidance for AI coding agents working with the 
 See the [README](README.md) for detailed installation instructions, usage examples, and documentation.
 
 ### Package Management
-The project uses **pixi** as the primary package manager with conda-forge channels. Alternative conda installation is supported via `environment.yml`.
 
-**Important**: All Python scripts should be run in the pixi runtime using `pixi run -e dev <command>` to ensure proper dependency isolation and environment configuration.
+The project uses **uv** for environments and dependency locking. Alternative conda installation is supported via `environment.yml`.
 
-### Pixi tasks
+**Important**: Run Python and tooling through uv so the project `.venv` and lockfile stay in sync, for example `uv run <command>` after `uv sync`.
 
-See tasks defined in [pyproject.toml](pyproject.toml) for available commands. Common tasks include:
+Common commands:
 
 ```bash
-# Run full test suite
-pixi run test
+# Create/update .venv from the lockfile (includes dev group by default)
+uv sync
 
-# Run linter and formatter
-pixi run check-all
+# Run full test suite
+uv run pytest
+
+# Lint and format (same checks as CI / local quality bar)
+uv run ruff format
+uv run ruff check --fix
+uv run ty check
+```
 
 ### Testing
 
 ```bash
-# Run specific test file (must specify dev environment)
-pixi run -e dev pytest tests/test_surveys.py
+# Run a specific test file
+uv run pytest tests/test_surveys.py
 ```

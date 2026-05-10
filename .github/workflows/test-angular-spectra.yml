@@ -8,23 +8,24 @@ on:
   workflow_dispatch:
 
 jobs:
-  test-with-pixi:
-    name: Full test with pixi (recommended)
+  test-with-uv:
+    name: Full test with uv (recommended)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pixi
-        uses: prefix-dev/setup-pixi@v0.9.3
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
         with:
-          pixi-version: latest
-          cache: true
-          cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
+          enable-cache: true
+          python-version: "3.11"
 
-      - name: Run pytest
-        run: pixi run -e dev pytest
+      - name: Sync environment and run pytest
+        run: |
+          uv sync
+          uv run pytest
 
   test-with-micromamba:
     name: Installation test with conda (environment.yml)
