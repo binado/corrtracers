@@ -385,8 +385,8 @@ def lsst_number_density(z: np.ndarray, z0: float, alpha: float) -> np.ndarray:
     return pdf_no_norm
 
 
-lens_number_density = lsst_number_density(z_lens, z0=0.26, alpha=0.9)
-source_number_density = lsst_number_density(z_source, z0=0.11, alpha=0.68)
+lens_nz = lsst_number_density(z_lens, z0=0.26, alpha=0.9)
+source_nz = lsst_number_density(z_source, z0=0.11, alpha=0.68)
 
 
 class PolynomialMagnificationBias:
@@ -609,16 +609,14 @@ logger.info(
     num_source_bins,
 )
 wl_kernels_source = [
-    bin.to_weak_lensing_kernel(
-        z_source, source_number_density, settings.survey.survey_sky_fraction
-    )
+    bin.to_weak_lensing_kernel(z_source, source_nz, settings.survey.survey_sky_fraction)
     for bin in lsst_source_samples_bins
 ]
 
 density_kernels_lens = [
     bin.to_density_kernel(
         z_lens,
-        lens_number_density,
+        lens_nz,
         settings.survey.survey_sky_fraction,
         bias=bias_param,
     )
@@ -662,7 +660,7 @@ if settings.survey.include_relativistic_counts:
         strict=True,
     ):
         dn_dz = (
-            lens_number_density(z_lens)
+            lens_nz
             * bin.number_of_sources(settings.survey.survey_sky_fraction)
             * bin.gaussian_window(z_lens)
         )
