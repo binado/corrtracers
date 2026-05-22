@@ -872,18 +872,20 @@ class BBHBin:
     def convolve_with_gaussian_window(
         self, z: np.ndarray, nz: np.ndarray, cosmology: BaseCosmology, sigma: float
     ) -> np.ndarray:
-        """Convolve a number density with a Gaussian window function (in luminosity distance)"""
+        """Convolve a number density with a Gaussian window function."""
         dlc = self.dlc(cosmology)
         sigma_dl = dlc * sigma
-        # dlmsigma, dlpsigma = dlc - sigma_dl, dlc + sigma_dl
-        # zlmsigma, zlpsigma = luminosity_distance_to_redshift([dlmsigma, dlpsigma], cosmology)
-        # z_sigma = (zlpsigma - zlmsigma) / 2
-        # z_window = GaussianWindow(z_center=self.zc, sigma=z_sigma)
-        # return z_window(z) * nz
-        dl_window = GaussianWindow(dlc, sigma_dl)
-        dl = cosmology.luminosity_distance(z)
-        jacobian = np.gradient(dl, z)
-        return nz * dl_window(dl) * jacobian
+        dlmsigma, dlpsigma = dlc - sigma_dl, dlc + sigma_dl
+        zlmsigma, zlpsigma = luminosity_distance_to_redshift(
+            [dlmsigma, dlpsigma], cosmology
+        )
+        z_sigma = (zlpsigma - zlmsigma) / 2
+        z_window = GaussianWindow(z_center=self.zc, sigma=z_sigma)(z)
+        window_norm = np.trapezoid(z_window, z)
+        if window_norm > 0:
+            z_window = z_window / window_norm
+        dz = np.mean(np.diff(z))
+        return np.convolve(nz, z_window, mode="same") * dz
 
     def to_kernel(
         self,
