@@ -468,6 +468,29 @@ class LSSTRedshiftBin:
     def gaussian_window(self) -> GaussianWindow:
         return lsst_gaussian_window(self.zc, self.galaxy_type)
 
+    def dn_dz_unnorm_convolved(
+        self,
+        z: np.ndarray,
+        nz: np.ndarray,
+        fsky: float,
+    ) -> np.ndarray:
+        """Unnormalized per-bin dn/dz after convolution with the Gaussian window."""
+        nz_with_norm = nz * self.number_of_sources(fsky)
+        return self.convolve_with_gaussian_window(z, nz_with_norm)
+
+    def convolve_with_gaussian_window(
+        self,
+        z: np.ndarray,
+        nz: np.ndarray,
+    ) -> np.ndarray:
+        """Convolve a number density with this bin's Gaussian redshift window."""
+        z_window = self.gaussian_window(z)
+        window_norm = np.trapezoid(z_window, z)
+        if window_norm > 0:
+            z_window = z_window / window_norm
+        dz = np.mean(np.diff(z))
+        return np.convolve(nz, z_window, mode="same") * dz
+
     def to_density_kernel(
         self,
         z: np.ndarray,
@@ -475,20 +498,18 @@ class LSSTRedshiftBin:
         fsky: float,
         bias: Parameter | None = None,
     ):
-        nz_with_norm = nz * self.number_of_sources(fsky)
+        convolved_nz = self.dn_dz_unnorm_convolved(z, nz, fsky)
         bias_param = bias or Parameter(
             name=f"b_lsst_{self.bin}",
             value=self.bias,
             parameter_type="bias",
             latex_label=f"b_{{\\mathrm{{LSST}},{self.bin}}}",
         )
-        return DensityKernel(z, nz_with_norm, bias_param).apply_window(
-            self.gaussian_window
-        )
+        return DensityKernel(z, convolved_nz, bias_param)
 
     def to_weak_lensing_kernel(self, z: np.ndarray, nz: np.ndarray, fsky: float):
-        nz_with_norm = nz * self.number_of_sources(fsky)
-        return WeakLensingKernel(z, nz_with_norm).apply_window(self.gaussian_window)
+        convolved_nz = self.dn_dz_unnorm_convolved(z, nz, fsky)
+        return WeakLensingKernel(z, convolved_nz)
 
 
 # Extracting data from Table 1 of paper
@@ -582,11 +603,11 @@ def plot_number_densities(
     for galaxy_bin in bins:
         if galaxy_bin.galaxy_type == "lens":
             z = z_lens
-            nz = galaxy_bin.gaussian_window(z)
+            nz = galaxy_bin.convolve_with_gaussian_window(z, lens_nz)
             ax_lens.plot(z, nz)
         elif galaxy_bin.galaxy_type == "source":
             z = z_source
-            nz = galaxy_bin.gaussian_window(z)
+            nz = galaxy_bin.convolve_with_gaussian_window(z, source_nz)
             ax_source.plot(z, nz)
     ax_lens.set_title("LSST Lenses")
     ax_source.set_title("LSST Sources")
@@ -659,10 +680,10 @@ if settings.survey.include_relativistic_counts:
         density_kernels_png_lens,
         strict=True,
     ):
-        dn_dz = (
-            lens_nz
-            * bin.number_of_sources(settings.survey.survey_sky_fraction)
-            * bin.gaussian_window(z_lens)
+        dn_dz = bin.dn_dz_unnorm_convolved(
+            z_lens,
+            lens_nz,
+            settings.survey.survey_sky_fraction,
         )
         survey_lens = NumberCountsSurvey(
             f"LSST lens bin {bin.bin}",
