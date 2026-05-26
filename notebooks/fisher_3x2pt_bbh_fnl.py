@@ -856,7 +856,8 @@ for fnl in fnl_values:
 # \frac{dn}{dz} = \frac{\mathcal{R}(z)}{1 + z}\frac{d V_c}{dz}.
 # $$
 #
-# The number density is convolved with gaussian window functions (in luminosity distance) for each bin. The binning details are shown in Table 3 of the paper.
+# The number density is weighted by the probability that a BBH at true luminosity distance
+# is observed inside each distance bin. The binning details are shown in Table 3 of the paper.
 
 
 # %%
@@ -878,17 +879,76 @@ def normalized_bbh_number_density(z: np.ndarray, cosmology: BaseCosmology):
     return pdf_no_norm
 
 
-def luminosity_distance_to_redshift(dl: npt.ArrayLike, cosmology: BaseCosmology):
-    dl = np.asarray(dl)
-    z_interp = np.linspace(1e-4, 20, 256)
-    dl_interp = cosmology.luminosity_distance(z_interp)
-    return np.interp(dl, dl_interp, z_interp)
+def equal_event_bin_edges(
+    z: np.ndarray,
+    pdf: np.ndarray,
+    z_min: float,
+    z_max: float,
+    n_bins: int,
+) -> np.ndarray:
+    """Infer bin edges that split a tabulated redshift PDF into equal probability."""
+    if n_bins < 1:
+        raise ValueError("n_bins must be positive.")
+    if z_min >= z_max:
+        raise ValueError("z_min must be smaller than z_max.")
+
+    z_block = np.unique(
+        np.concatenate([[z_min], z[(z > z_min) & (z < z_max)], [z_max]])
+    )
+    pdf_block = np.interp(z_block, z, pdf)
+    area = 0.5 * (pdf_block[1:] + pdf_block[:-1]) * np.diff(z_block)
+    cdf = np.concatenate([[0.0], np.cumsum(area)])
+    if cdf[-1] <= 0:
+        raise ValueError("Cannot infer equal-event bins from a zero-integral PDF.")
+    cdf /= cdf[-1]
+    return np.interp(np.linspace(0.0, 1.0, n_bins + 1), cdf, z_block)
+
+
+def bbh_equal_event_edges_by_bin(
+    data_setup: np.ndarray,
+    z: np.ndarray,
+    pdf: np.ndarray,
+    setup: int,
+) -> dict[int, tuple[float, float]]:
+    """Build equal-event redshift edges for the BBH bins in a detector setup."""
+    blocks_by_setup = {
+        1: [(1, 3, 0.0, 0.5)],
+        2: [(1, 3, 0.0, 0.5), (4, 12, 0.4, 1.3)],
+        3: [(1, 3, 0.0, 0.5), (4, 12, 0.4, 1.3), (13, 19, 1.3, 3.0)],
+    }
+    edges_by_bin: dict[int, tuple[float, float]] = {}
+    for first_bin, last_bin, z_min, z_max in blocks_by_setup[setup]:
+        expected_bins = np.arange(first_bin, last_bin + 1)
+        present_bins = data_setup[
+            (data_setup[:, 1] >= first_bin) & (data_setup[:, 1] <= last_bin), 1
+        ].astype(int)
+        if not np.array_equal(present_bins, expected_bins):
+            raise ValueError(
+                f"BBH setup {setup} is missing bins in block {first_bin}-{last_bin}."
+            )
+
+        edges = equal_event_bin_edges(
+            z,
+            pdf,
+            z_min=z_min,
+            z_max=z_max,
+            n_bins=len(expected_bins),
+        )
+        edges_by_bin.update(
+            {
+                int(bin_number): (float(edges[i]), float(edges[i + 1]))
+                for i, bin_number in enumerate(expected_bins)
+            }
+        )
+    return edges_by_bin
 
 
 @dataclass
 class BBHBin:
     bin: int
     zc: float
+    z_min: float
+    z_max: float
     bias: float
     number_density: float  # arcmin
     ell_min: float
@@ -908,30 +968,32 @@ class BBHBin:
         "Luminosity distance at the bin center"
         return cosmology.luminosity_distance(self.zc).item()
 
-    def dn_dz_unnorm_convolved(
+    def distance_bin_probability(
+        self, z: np.ndarray, cosmology: BaseCosmology, sigma: float
+    ) -> np.ndarray:
+        """Probability that true redshift z is assigned to this BBH distance bin."""
+        dl = cosmology.luminosity_distance(z)
+        dl_min = cosmology.luminosity_distance(np.array([self.z_min])).item()
+        dl_max = cosmology.luminosity_distance(np.array([self.z_max])).item()
+        sigma_dl = self.dlc(cosmology) * sigma
+        sqrt2_sigma = np.sqrt(2.0) * sigma_dl
+        probability = 0.5 * (
+            erf((dl_max - dl) / sqrt2_sigma) - erf((dl_min - dl) / sqrt2_sigma)
+        )
+        return np.clip(probability, 0.0, 1.0)
+
+    def apply_distance_bin_selection(
+        self, z: np.ndarray, nz: np.ndarray, cosmology: BaseCosmology, sigma: float
+    ) -> np.ndarray:
+        """Apply this bin's integrated Gaussian luminosity-distance selection."""
+        return nz * self.distance_bin_probability(z, cosmology, sigma)
+
+    def dn_dz_unnorm_distance_selected(
         self, z: np.ndarray, cosmology: BaseCosmology, sigma: float
     ) -> np.ndarray:
         """Unnormalized dn/dz for per-bin NumberCountsSurvey (same construction as to_kernel)."""
         nz = normalized_bbh_number_density(z, cosmology) * self.number_density_sr
-        return self.convolve_with_gaussian_window(z, nz, cosmology, sigma)
-
-    def convolve_with_gaussian_window(
-        self, z: np.ndarray, nz: np.ndarray, cosmology: BaseCosmology, sigma: float
-    ) -> np.ndarray:
-        """Convolve a number density with a Gaussian window function."""
-        dlc = self.dlc(cosmology)
-        sigma_dl = dlc * sigma
-        dlmsigma, dlpsigma = dlc - sigma_dl, dlc + sigma_dl
-        zlmsigma, zlpsigma = luminosity_distance_to_redshift(
-            [dlmsigma, dlpsigma], cosmology
-        )
-        z_sigma = (zlpsigma - zlmsigma) / 2
-        z_window = GaussianWindow(z_center=self.zc, sigma=z_sigma)(z)
-        window_norm = np.trapezoid(z_window, z)
-        if window_norm > 0:
-            z_window = z_window / window_norm
-        dz = np.mean(np.diff(z))
-        return np.convolve(nz, z_window, mode="same") * dz
+        return self.apply_distance_bin_selection(z, nz, cosmology, sigma)
 
     def to_kernel(
         self,
@@ -941,14 +1003,14 @@ class BBHBin:
         bias: Parameter | None = None,
     ):
         nz = normalized_bbh_number_density(z, cosmology) * self.number_density_sr
-        convolved_nz = self.convolve_with_gaussian_window(z, nz, cosmology, sigma)
+        windowed_nz = self.apply_distance_bin_selection(z, nz, cosmology, sigma)
         bias_param = bias or Parameter(
             name=f"b_bbh_z{self.zc:.2f}",
             value=self.bias,
             parameter_type="bias",
             latex_label=f"b_{{\\mathrm{{BBH}}}}^{{{self.bin}}}",
         )
-        return DensityKernel(z, convolved_nz, bias_param)
+        return DensityKernel(z, windowed_nz, bias_param)
 
 
 # Column Format: [Setup, Bin, n_density, l_min, l_max, z_peak, b_GW, sigma_dl]
@@ -1011,10 +1073,19 @@ logger.info(
     settings.bbh.data_setup,
     len(data_setup),
 )
+bbh_pdf_for_edges = normalized_bbh_number_density(z_bbh, cosmology)
+bbh_edges_by_bin = bbh_equal_event_edges_by_bin(
+    data_setup,
+    z_bbh,
+    bbh_pdf_for_edges,
+    settings.bbh.data_setup,
+)
 bbh_bins_setup = [
     BBHBin(
         bin=int(row[1]),
         zc=row[5],
+        z_min=bbh_edges_by_bin[int(row[1])][0],
+        z_max=bbh_edges_by_bin[int(row[1])][1],
         bias=row[6],
         number_density=row[2],
         ell_min=row[3],
@@ -1125,7 +1196,9 @@ if settings.survey.include_relativistic_counts:
     for kernel, kernel_png, bin in zip(
         bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
     ):
-        dn_dz = bin.dn_dz_unnorm_convolved(z_bbh, cosmology, bbh_distance_uncertainty)
+        dn_dz = bin.dn_dz_unnorm_distance_selected(
+            z_bbh, cosmology, bbh_distance_uncertainty
+        )
         survey_bbh = NumberCountsSurvey("BBH", z_bbh, dn_dz, 4 * np.pi)
         s_bbh = Parameter(
             name=f"s_bbh_{bin.bin}",
