@@ -28,6 +28,7 @@ import pandas as pd
 from matplotlib.axes import Axes
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from scipy.special import erf
 
 from corrtracers.correlations import AngularClIntegrator
 from corrtracers.cosmology import CAMBCosmology
@@ -419,7 +420,7 @@ def gw_magnification_bias_s(includes_ce: bool) -> Callable[[np.ndarray], np.ndar
 # %% [markdown]
 # ### Window functions
 #
-# The number density is convolved with per-bin gaussian window functions with redshift-dependent widths.
+# The number density is weighted by the probability that a galaxy at true redshift z is observed inside each photometric bin.
 
 
 # %%
@@ -441,6 +442,17 @@ def lsst_gaussian_window(
     return GaussianWindow(z_center=zc, sigma=sigma_z)
 
 
+def tomographic_bin_edges(bin_centers: npt.ArrayLike) -> np.ndarray:
+    """Infer contiguous bin edges from tabulated bin centers."""
+    centers = np.asarray(bin_centers, dtype=float)
+    if centers.ndim != 1 or len(centers) < 2:
+        raise ValueError("At least two bin centers are required to infer bin edges.")
+    inner_edges = 0.5 * (centers[:-1] + centers[1:])
+    first_edge = max(0.0, centers[0] - 0.5 * (centers[1] - centers[0]))
+    last_edge = centers[-1] + 0.5 * (centers[-1] - centers[-2])
+    return np.concatenate([[first_edge], inner_edges, [last_edge]])
+
+
 @dataclass
 class LSSTRedshiftBin:
     """Data class representing a redshift bin for LSST lens or source galaxies.
@@ -449,6 +461,8 @@ class LSSTRedshiftBin:
 
     bin: int
     zc: float
+    z_min: float
+    z_max: float
     bias: float
     number_density: float  # arcmin2
     ell_min: float
@@ -468,28 +482,31 @@ class LSSTRedshiftBin:
     def gaussian_window(self) -> GaussianWindow:
         return lsst_gaussian_window(self.zc, self.galaxy_type)
 
-    def dn_dz_unnorm_convolved(
+    def photoz_bin_probability(self, z: np.ndarray) -> np.ndarray:
+        """Probability that true redshift z is assigned to this photo-z bin."""
+        sigma = self.gaussian_window.sigma
+        sqrt2_sigma = np.sqrt(2.0) * sigma
+        return 0.5 * (
+            erf((self.z_max - z) / sqrt2_sigma) - erf((self.z_min - z) / sqrt2_sigma)
+        )
+
+    def dn_dz_unnorm_photoz_selected(
         self,
         z: np.ndarray,
         nz: np.ndarray,
         fsky: float,
     ) -> np.ndarray:
-        """Unnormalized per-bin dn/dz after convolution with the Gaussian window."""
+        """Unnormalized per-bin true dn/dz after photo-z bin selection."""
         nz_with_norm = nz * self.number_of_sources(fsky)
-        return self.convolve_with_gaussian_window(z, nz_with_norm)
+        return self.apply_photoz_bin_selection(z, nz_with_norm)
 
-    def convolve_with_gaussian_window(
+    def apply_photoz_bin_selection(
         self,
         z: np.ndarray,
         nz: np.ndarray,
     ) -> np.ndarray:
-        """Convolve a number density with this bin's Gaussian redshift window."""
-        z_window = self.gaussian_window(z)
-        window_norm = np.trapezoid(z_window, z)
-        if window_norm > 0:
-            z_window = z_window / window_norm
-        dz = np.mean(np.diff(z))
-        return np.convolve(nz, z_window, mode="same") * dz
+        """Apply this bin's integrated Gaussian photo-z selection probability."""
+        return nz * self.photoz_bin_probability(z)
 
     def to_density_kernel(
         self,
@@ -498,18 +515,18 @@ class LSSTRedshiftBin:
         fsky: float,
         bias: Parameter | None = None,
     ):
-        convolved_nz = self.dn_dz_unnorm_convolved(z, nz, fsky)
+        windowed_nz = self.dn_dz_unnorm_photoz_selected(z, nz, fsky)
         bias_param = bias or Parameter(
             name=f"b_lsst_{self.bin}",
             value=self.bias,
             parameter_type="bias",
             latex_label=f"b_{{\\mathrm{{LSST}},{self.bin}}}",
         )
-        return DensityKernel(z, convolved_nz, bias_param)
+        return DensityKernel(z, windowed_nz, bias_param)
 
     def to_weak_lensing_kernel(self, z: np.ndarray, nz: np.ndarray, fsky: float):
-        convolved_nz = self.dn_dz_unnorm_convolved(z, nz, fsky)
-        return WeakLensingKernel(z, convolved_nz)
+        windowed_nz = self.dn_dz_unnorm_photoz_selected(z, nz, fsky)
+        return WeakLensingKernel(z, windowed_nz)
 
 
 # Extracting data from Table 1 of paper
@@ -530,10 +547,13 @@ lens_data = np.array(
     ]
 )
 
+lens_edges = tomographic_bin_edges(lens_data[:, 1])
 lsst_lens_samples_bins = [
     LSSTRedshiftBin(
         bin=int(row[0]),
         zc=row[1],
+        z_min=edges[0],
+        z_max=edges[1],
         number_density=row[2],
         bias=row[3],
         ell_min=settings.survey.ell_min
@@ -542,7 +562,7 @@ lsst_lens_samples_bins = [
         ell_max=row[5],
         galaxy_type="lens",
     )
-    for row in lens_data
+    for row, edges in zip(lens_data, zip(lens_edges[:-1], lens_edges[1:]), strict=True)
 ]
 
 # --- SOURCE DATA ---
@@ -558,10 +578,13 @@ source_data = np.array(
     ]
 )
 
+source_edges = tomographic_bin_edges(source_data[:, 1])
 lsst_source_samples_bins = [
     LSSTRedshiftBin(
         bin=int(row[0]),
         zc=row[1],
+        z_min=edges[0],
+        z_max=edges[1],
         number_density=row[2],
         bias=row[3],
         ell_min=settings.survey.ell_min
@@ -570,7 +593,9 @@ lsst_source_samples_bins = [
         ell_max=row[5],
         galaxy_type="source",
     )
-    for row in source_data
+    for row, edges in zip(
+        source_data, zip(source_edges[:-1], source_edges[1:]), strict=True
+    )
 ]
 num_lens_bins = len(lsst_lens_samples_bins)
 num_source_bins = len(lsst_source_samples_bins)
@@ -603,11 +628,11 @@ def plot_number_densities(
     for galaxy_bin in bins:
         if galaxy_bin.galaxy_type == "lens":
             z = z_lens
-            nz = galaxy_bin.convolve_with_gaussian_window(z, lens_nz)
+            nz = galaxy_bin.apply_photoz_bin_selection(z, lens_nz)
             ax_lens.plot(z, nz)
         elif galaxy_bin.galaxy_type == "source":
             z = z_source
-            nz = galaxy_bin.convolve_with_gaussian_window(z, source_nz)
+            nz = galaxy_bin.apply_photoz_bin_selection(z, source_nz)
             ax_source.plot(z, nz)
     ax_lens.set_title("LSST Lenses")
     ax_source.set_title("LSST Sources")
@@ -680,7 +705,7 @@ if settings.survey.include_relativistic_counts:
         density_kernels_png_lens,
         strict=True,
     ):
-        dn_dz = bin.dn_dz_unnorm_convolved(
+        dn_dz = bin.dn_dz_unnorm_photoz_selected(
             z_lens,
             lens_nz,
             settings.survey.survey_sky_fraction,
