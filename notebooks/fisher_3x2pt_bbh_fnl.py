@@ -223,11 +223,11 @@ class NotebookSettings(BaseSettings):
 
 settings = NotebookSettings(
     paths=PathsSettings(output_dir=get_current_dir().parent / "fnl/test-spectroscopic"),
-    survey=SurveySettings(ell_min=None),
+    survey=SurveySettings(ell_min=None, include_relativistic_counts=False),
     cosmology=CosmologySettings(
         matter_power_spectrum="linear", universality_relation_p=1.0
     ),
-    bbh=BBHSettings(data_setup=3, distance_uncertainty=None, n_events=500_000),
+    bbh=BBHSettings(data_setup=3, distance_uncertainty=None, n_events=None),
     fisher=FisherSettings(omega_b_active=True, n_s_active=True),
 )
 settings.paths.output_dir.mkdir(parents=True, exist_ok=True)
@@ -436,7 +436,7 @@ def lsst_gaussian_window(
     if galaxy_type == "source":
         sigma_z = 0.05 * (1 + zc)
     elif galaxy_type == "lens":
-        sigma_z = 0.003 * (1 + zc)
+        sigma_z = 0.03 * (1 + zc)
     else:
         raise ValueError("galaxy_type must be 'source' or 'lens'")
     return GaussianWindow(z_center=zc, sigma=sigma_z)
@@ -629,10 +629,12 @@ def plot_number_densities(
         if galaxy_bin.galaxy_type == "lens":
             z = z_lens
             nz = galaxy_bin.apply_photoz_bin_selection(z, lens_nz)
+            nz /= np.trapezoid(nz, z)
             ax_lens.plot(z, nz)
         elif galaxy_bin.galaxy_type == "source":
             z = z_source
             nz = galaxy_bin.apply_photoz_bin_selection(z, source_nz)
+            nz /= np.trapezoid(nz, z)
             ax_source.plot(z, nz)
     ax_lens.set_title("LSST Lenses")
     ax_source.set_title("LSST Sources")
