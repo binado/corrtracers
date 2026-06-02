@@ -196,3 +196,81 @@ class GaussianWindow(WindowFunction):
     def name(self) -> str:
         """Return descriptive name for the window."""
         return f"Gaussian(z={self.z_center:.3f}, σ={self.sigma:.3f})"
+
+
+def get_distribution_bins(
+    z: npt.NDArray,
+    pdf: npt.NDArray,
+    n_bins: int,
+    *,
+    z_min: float = 0.0,
+    z_max: float | None = None,
+) -> npt.NDArray:
+    """Return bin edges that split a tabulated PDF into equal probability mass.
+
+    Given an un-normalized probability density function ``pdf`` sampled on grid ``z``,
+    compute ``n_bins + 1`` edges such that each bin ``[edges[i], edges[i+1]]`` contains
+    the same fraction of the total probability.
+
+    The CDF is constructed via trapezoidal integration so non-uniform ``z`` grids are
+    handled correctly. The inverse CDF is evaluated at evenly spaced probability levels
+    via linear interpolation, giving sub-grid accuracy at each edge.
+
+    Parameters
+    ----------
+    z : npt.NDArray
+        Monotonically increasing redshift (or coordinate) grid.
+    pdf : npt.NDArray
+        Un-normalized probability density sampled on ``z``.  Must have the same
+        length as ``z`` and a strictly positive integral over ``[z_min, z_max]``.
+    n_bins : int
+        Number of equal-probability bins to create.  Must be positive.
+    z_min : float, optional
+        Lower edge of the domain to consider.  Defaults to ``0.0``.
+    z_max : float or None, optional
+        Upper edge of the domain to consider.  Defaults to ``z[-1]``.
+
+    Returns
+    -------
+    npt.NDArray
+        Array of ``n_bins + 1`` monotonically increasing edge positions spanning
+        ``[z_min, z_max]``.
+
+    Raises
+    ------
+    ValueError
+        If ``n_bins < 1``, ``z_min >= z_max``, or the PDF integrates to zero over
+        the requested domain.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> z = np.linspace(0.0, 3.0, 1000)
+    >>> pdf = np.ones_like(z)          # uniform — equal bins are evenly spaced
+    >>> edges = get_distribution_bins(z, pdf, n_bins=5)
+    >>> np.allclose(edges, np.linspace(0.0, 3.0, 6), atol=1e-3)
+    True
+    """
+    if n_bins < 1:
+        raise ValueError("n_bins must be positive.")
+    z_max = float(z[-1]) if z_max is None else z_max
+    if z_min >= z_max:
+        raise ValueError("z_min must be smaller than z_max.")
+
+    # Restrict to [z_min, z_max], injecting the boundary points if not on the grid.
+    z_block = np.unique(
+        np.concatenate([[z_min], z[(z > z_min) & (z < z_max)], [z_max]])
+    )
+    pdf_block = np.interp(z_block, z, pdf)
+
+    # Trapezoidal CDF (consistent with np.trapezoid used elsewhere in the package).
+    area = 0.5 * (pdf_block[1:] + pdf_block[:-1]) * np.diff(z_block)
+    cdf = np.concatenate([[0.0], np.cumsum(area)])
+    if cdf[-1] <= 0:
+        raise ValueError(
+            "Cannot infer equal-probability bins from a zero-integral PDF."
+        )
+    cdf /= cdf[-1]
+
+    # Invert the CDF at evenly spaced probability levels via linear interpolation.
+    return np.interp(np.linspace(0.0, 1.0, n_bins + 1), cdf, z_block)
