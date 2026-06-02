@@ -1440,6 +1440,25 @@ if not np.all(np.isfinite(cl_matrix_full)):
     )
 log_cl_matrix_condition_numbers("full", cl_matrix_full)
 
+# %% [markdown]
+# ### C_ell Gaussian covariance
+
+# %%
+logger.info("Computing full C_ell matrix without shot noise")
+cl_matrix_full_no_noise = integrator_full.angular_cl_matrix(include_noise=False)
+f_sky_per_observable = np.array([obs.f_sky for obs in observables_full])
+covariance = cl_matrix_covariance(
+    cl_matrix_full, ells, f_sky_per_observable=f_sky_per_observable
+)
+covariance_no_noise = cl_matrix_covariance(
+    cl_matrix_full_no_noise, ells, f_sky_per_observable=f_sky_per_observable
+)
+logger.info(
+    "C_ell covariance tensors: with_noise=%s, without_noise=%s",
+    covariance.shape,
+    covariance_no_noise.shape,
+)
+
 # %%
 # Compute derivatives for Fisher parameters (3x2pt)
 logger.info("Computing Fisher derivatives (3x2pt)")
@@ -1535,6 +1554,56 @@ _df.style.format({"Fisher Diagonal": "{:.3e}"})
 
 # %% [markdown]
 # ## Covariance matrices
+
+
+# %%
+def plot_covariances(
+    covariance: npt.NDArray,
+    covariance_no_noise: npt.NDArray,
+    ells: npt.NDArray,
+    galaxy_bin: int,
+    bbh_bin: int,
+) -> None:
+    if covariance.shape[0] != ells.shape[0]:
+        raise ValueError(
+            "covariance first axis must match ells length: "
+            f"{covariance.shape[0]} vs {ells.shape[0]}"
+        )
+    if covariance_no_noise.shape != covariance.shape:
+        raise ValueError(
+            "covariance and covariance_no_noise must have the same shape: "
+            f"{covariance.shape} vs {covariance_no_noise.shape}"
+        )
+    if not (0 <= galaxy_bin < len(obs_g_lens)):
+        raise ValueError(
+            f"galaxy_bin must be in [0, {len(obs_g_lens)}), got {galaxy_bin}"
+        )
+    if not (0 <= bbh_bin < len(obs_bbh)):
+        raise ValueError(f"bbh_bin must be in [0, {len(obs_bbh)}), got {bbh_bin}")
+
+    i_gal = len(obs_wl_source) + galaxy_bin
+    i_bbh = len(obs_wl_source) + len(obs_g_lens) + bbh_bin
+
+    fig, (ax_gal, ax_bbh) = plt.subplots(1, 2, figsize=(12, 5))
+    panels = [
+        (ax_gal, i_gal, galaxy_bin, r"gg", r"$\mathrm{Cov}[C_\ell^{gg}, C_\ell^{gg}]$"),
+        (ax_bbh, i_bbh, bbh_bin, r"bb", r"$\mathrm{Cov}[C_\ell^{bb}, C_\ell^{bb}]$"),
+    ]
+    for ax, i_obs, bin_idx, tracer, ylabel in panels:
+        cov_with_noise = covariance[:, i_obs, i_obs, i_obs, i_obs]
+        cov_without_noise = covariance_no_noise[:, i_obs, i_obs, i_obs, i_obs]
+        ax.loglog(ells, cov_with_noise, label="with shot noise")
+        ax.loglog(ells, cov_without_noise, label="without shot noise")
+        ax.set_title(f"{tracer} bin {bin_idx}")
+        ax.set_xlabel(r"$\ell$")
+        ax.set_ylabel(ylabel)
+        ax.legend()
+        ax.grid(alpha=0.2)
+    fig.tight_layout()
+
+
+# %%
+plot_covariances(covariance, covariance_no_noise, ells, galaxy_bin=2, bbh_bin=0)
 
 
 # %%
