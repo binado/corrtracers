@@ -1592,8 +1592,10 @@ def plot_covariances(
     for ax, i_obs, bin_idx, tracer, ylabel in panels:
         cov_with_noise = covariance[:, i_obs, i_obs, i_obs, i_obs]
         cov_without_noise = covariance_no_noise[:, i_obs, i_obs, i_obs, i_obs]
+        cov_shot_noise = cov_with_noise - cov_without_noise
         ax.loglog(ells, cov_with_noise, label="with shot noise")
         ax.loglog(ells, cov_without_noise, label="without shot noise")
+        ax.loglog(ells, cov_shot_noise, label="shot noise contribution")
         ax.set_title(f"{tracer} bin {bin_idx}")
         ax.set_xlabel(r"$\ell$")
         ax.set_ylabel(ylabel)
