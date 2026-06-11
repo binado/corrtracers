@@ -57,7 +57,7 @@ from corrtracers.observables import (
 from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
 from corrtracers.utils import configure_logging
-from corrtracers.windows import GaussianWindow
+from corrtracers.windows import get_distribution_bins
 
 # %config InlineBackend.figure_format = "retina"
 
@@ -424,26 +424,25 @@ def gw_magnification_bias_s(includes_ce: bool) -> Callable[[np.ndarray], np.ndar
 
 
 # %%
-def lsst_gaussian_window(
-    zc: float, galaxy_type: Literal["source", "lens"]
-) -> GaussianWindow:
-    """Example LSST-like Gaussian window function for source or lens galaxies.
+def lsst_photoz_sigma(
+    z: npt.ArrayLike, galaxy_type: Literal["source", "lens"]
+) -> np.ndarray:
+    """LSST-like redshift-dependent Gaussian photo-z scatter.
 
     References
     ----------
     - https://arxiv.org/pdf/2312.16289 (Eq. 9)
     """
+    z = np.asarray(z, dtype=float)
     if galaxy_type == "source":
-        sigma_z = 0.05 * (1 + zc)
+        return 0.05 * (1 + z)
     elif galaxy_type == "lens":
-        sigma_z = 0.03 * (1 + zc)
-    else:
-        raise ValueError("galaxy_type must be 'source' or 'lens'")
-    return GaussianWindow(z_center=zc, sigma=sigma_z)
+        return 0.03 * (1 + z)
+    raise ValueError("galaxy_type must be 'source' or 'lens'")
 
 
-def tomographic_bin_edges(bin_centers: npt.ArrayLike) -> np.ndarray:
-    """Infer contiguous bin edges from tabulated bin centers."""
+def centered_tomographic_bin_edges(bin_centers: npt.ArrayLike) -> np.ndarray:
+    """Infer contiguous bin edges from tabulated tomographic bin centers."""
     centers = np.asarray(bin_centers, dtype=float)
     if centers.ndim != 1 or len(centers) < 2:
         raise ValueError("At least two bin centers are required to infer bin edges.")
@@ -478,13 +477,10 @@ class LSSTRedshiftBin:
     def number_of_sources(self, fsky: float) -> float:
         return self.number_density_per_sr * 4 * np.pi * fsky
 
-    @property
-    def gaussian_window(self) -> GaussianWindow:
-        return lsst_gaussian_window(self.zc, self.galaxy_type)
-
     def photoz_bin_probability(self, z: np.ndarray) -> np.ndarray:
         """Probability that true redshift z is assigned to this photo-z bin."""
-        sigma = self.gaussian_window.sigma
+        z = np.asarray(z, dtype=float)
+        sigma = lsst_photoz_sigma(z, self.galaxy_type)
         sqrt2_sigma = np.sqrt(2.0) * sigma
         return 0.5 * (
             erf((self.z_max - z) / sqrt2_sigma) - erf((self.z_min - z) / sqrt2_sigma)
@@ -547,7 +543,7 @@ lens_data = np.array(
     ]
 )
 
-lens_edges = tomographic_bin_edges(lens_data[:, 1])
+lens_edges = centered_tomographic_bin_edges(lens_data[:, 1])
 lsst_lens_samples_bins = [
     LSSTRedshiftBin(
         bin=int(row[0]),
@@ -578,7 +574,7 @@ source_data = np.array(
     ]
 )
 
-source_edges = tomographic_bin_edges(source_data[:, 1])
+source_edges = get_distribution_bins(z_source, source_nz, len(source_data))
 lsst_source_samples_bins = [
     LSSTRedshiftBin(
         bin=int(row[0]),
@@ -873,38 +869,11 @@ def normalized_bbh_number_density(z: np.ndarray, cosmology: BaseCosmology):
     return pdf_no_norm
 
 
-def equal_event_bin_edges(
-    z: np.ndarray,
-    pdf: np.ndarray,
-    z_min: float,
-    z_max: float,
-    n_bins: int,
-) -> np.ndarray:
-    """Infer bin edges that split a tabulated redshift PDF into equal probability."""
-    if n_bins < 1:
-        raise ValueError("n_bins must be positive.")
-    if z_min >= z_max:
-        raise ValueError("z_min must be smaller than z_max.")
-
-    z_block = np.unique(
-        np.concatenate([[z_min], z[(z > z_min) & (z < z_max)], [z_max]])
-    )
-    pdf_block = np.interp(z_block, z, pdf)
-    area = 0.5 * (pdf_block[1:] + pdf_block[:-1]) * np.diff(z_block)
-    cdf = np.concatenate([[0.0], np.cumsum(area)])
-    if cdf[-1] <= 0:
-        raise ValueError("Cannot infer equal-event bins from a zero-integral PDF.")
-    cdf /= cdf[-1]
-    return np.interp(np.linspace(0.0, 1.0, n_bins + 1), cdf, z_block)
-
-
-def bbh_equal_event_edges_by_bin(
+def bbh_centered_edges_by_bin(
     data_setup: np.ndarray,
-    z: np.ndarray,
-    pdf: np.ndarray,
     setup: int,
 ) -> dict[int, tuple[float, float]]:
-    """Build equal-event redshift edges for the BBH bins in a detector setup."""
+    """Build BBH redshift edges from z-peak midpoints within each setup block."""
     blocks_by_setup = {
         1: [(1, 3, 0.0, 0.5)],
         2: [(1, 3, 0.0, 0.5), (4, 12, 0.4, 1.3)],
@@ -921,13 +890,12 @@ def bbh_equal_event_edges_by_bin(
                 f"BBH setup {setup} is missing bins in block {first_bin}-{last_bin}."
             )
 
-        edges = equal_event_bin_edges(
-            z,
-            pdf,
-            z_min=z_min,
-            z_max=z_max,
-            n_bins=len(expected_bins),
-        )
+        z_peaks = data_setup[
+            (data_setup[:, 1] >= first_bin) & (data_setup[:, 1] <= last_bin), 5
+        ]
+        edges = centered_tomographic_bin_edges(z_peaks)
+        edges[0] = z_min
+        edges[-1] = z_max
         edges_by_bin.update(
             {
                 int(bin_number): (float(edges[i]), float(edges[i + 1]))
@@ -962,17 +930,25 @@ class BBHBin:
         "Luminosity distance at the bin center"
         return cosmology.luminosity_distance(self.zc).item()
 
+    @staticmethod
+    def redshift_sigma_from_distance_uncertainty(
+        z: np.ndarray, cosmology: BaseCosmology, sigma: float
+    ) -> np.ndarray:
+        """Convert fractional luminosity-distance uncertainty to redshift scatter."""
+        dl = cosmology.luminosity_distance(z)
+        chi = cosmology.comoving_radial_distance(z)
+        hubble = cosmology.hubble_parameter(z, units="inverse_Mpc")
+        ddl_dz = chi + (1.0 + z) / hubble
+        return sigma * dl / ddl_dz
+
     def distance_bin_probability(
         self, z: np.ndarray, cosmology: BaseCosmology, sigma: float
     ) -> np.ndarray:
-        """Probability that true redshift z is assigned to this BBH distance bin."""
-        dl = cosmology.luminosity_distance(z)
-        dl_min = cosmology.luminosity_distance(np.array([self.z_min])).item()
-        dl_max = cosmology.luminosity_distance(np.array([self.z_max])).item()
-        sigma_dl = self.dlc(cosmology) * sigma
-        sqrt2_sigma = np.sqrt(2.0) * sigma_dl
+        """Probability that true redshift z is assigned to this BBH redshift bin."""
+        sigma_z = self.redshift_sigma_from_distance_uncertainty(z, cosmology, sigma)
+        sqrt2_sigma = np.sqrt(2.0) * sigma_z
         probability = 0.5 * (
-            erf((dl_max - dl) / sqrt2_sigma) - erf((dl_min - dl) / sqrt2_sigma)
+            erf((self.z_max - z) / sqrt2_sigma) - erf((self.z_min - z) / sqrt2_sigma)
         )
         return np.clip(probability, 0.0, 1.0)
 
@@ -1067,11 +1043,8 @@ logger.info(
     settings.bbh.data_setup,
     len(data_setup),
 )
-bbh_pdf_for_edges = normalized_bbh_number_density(z_bbh, cosmology)
-bbh_edges_by_bin = bbh_equal_event_edges_by_bin(
+bbh_edges_by_bin = bbh_centered_edges_by_bin(
     data_setup,
-    z_bbh,
-    bbh_pdf_for_edges,
     settings.bbh.data_setup,
 )
 bbh_bins_setup = [
