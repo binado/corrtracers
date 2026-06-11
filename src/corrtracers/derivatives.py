@@ -351,6 +351,11 @@ def angular_cl_derivatives(
                     dtype=np.float64,
                 )
 
+            # Restore the fiducial cosmology so any subsequent tracer
+            # finite-difference derivative reuses fiducial source-term pairs
+            # rather than the minus-shifted cosmology left on the integrator.
+            integrator.set_cosmology(fiducial_cosmology, clear_cache=True)
+
             derivatives_list.append((cl_plus - cl_minus) / (2.0 * step))
     finally:
         integrator.set_cosmology(fiducial_cosmology, clear_cache=True)
