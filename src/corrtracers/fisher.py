@@ -23,6 +23,16 @@ if TYPE_CHECKING:
     from corrtracers.observables import Observable
 
 
+@dataclass(frozen=True)
+class MultitracerFisherMatrices:
+    """Fisher matrices for separate and joint multitracer spectrum blocks."""
+
+    aa: np.ndarray
+    cross: np.ndarray
+    bb: np.ndarray
+    joint: np.ndarray
+
+
 def _symmetrize_matrix(matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.float64]:
     """Return the symmetric part of a square matrix."""
     matrix = np.asarray(matrix, dtype=np.float64)
@@ -388,6 +398,117 @@ def _cholesky_solve_fisher_block(
 
 
 @njit(cache=True, parallel=True, fastmath=False)
+def _multitracer_cross_fisher_per_ell_numba(
+    cl_matrix: npt.NDArray[np.float64],
+    cl_derivatives: npt.NDArray[np.float64],
+    ells: npt.NDArray[np.float64],
+    group_a: npt.NDArray[np.int64],
+    group_b: npt.NDArray[np.int64],
+    ell_min_per_obs: npt.NDArray[np.float64],
+    ell_max_per_obs: npt.NDArray[np.float64],
+    f_sky_per_obs: npt.NDArray[np.float64],
+    fisher_per_ell: npt.NDArray[np.float64],
+    failed: npt.NDArray[np.bool_],
+) -> None:
+    """Compute AB-only Fisher blocks without constructing all-spectrum covariance."""
+    n_ell = cl_matrix.shape[0]
+    n_cross = group_a.size * group_b.size
+    n_params = cl_derivatives.shape[0]
+
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        ell = ells[ell_idx]
+        active_a = np.empty(n_cross, dtype=np.int64)
+        active_b = np.empty(n_cross, dtype=np.int64)
+        n_active = 0
+        for a in group_a:
+            for b in group_b:
+                if (
+                    ell_min_per_obs[a] <= ell <= ell_max_per_obs[a]
+                    and ell_min_per_obs[b] <= ell <= ell_max_per_obs[b]
+                ):
+                    active_a[n_active] = a
+                    active_b[n_active] = b
+                    n_active += 1
+
+        fisher_per_ell[ell_idx] = 0.0
+        failed[ell_idx] = False
+        if n_active == 0:
+            continue
+
+        covariance = np.empty((n_active, n_active), dtype=np.float64)
+        jacobian = np.empty((n_active, n_params), dtype=np.float64)
+        gamma = cl_matrix[ell_idx]
+        prefactor = 1.0 / (2.0 * ell + 1.0)
+
+        for i in range(n_active):
+            a = active_a[i]
+            b = active_b[i]
+            for p in range(n_params):
+                jacobian[i, p] = cl_derivatives[p, ell_idx, a, b]
+            for j in range(i, n_active):
+                ap = active_a[j]
+                bp = active_b[j]
+                f_sky_min = min(
+                    f_sky_per_obs[a],
+                    f_sky_per_obs[b],
+                    f_sky_per_obs[ap],
+                    f_sky_per_obs[bp],
+                )
+                value = (prefactor / f_sky_min) * (
+                    gamma[a, ap] * gamma[b, bp] + gamma[a, bp] * gamma[ap, b]
+                )
+                covariance[i, j] = value
+                covariance[j, i] = value
+
+        if not _cholesky_solve_fisher_block(
+            covariance, jacobian, fisher_per_ell[ell_idx]
+        ):
+            failed[ell_idx] = True
+
+
+def _failed_multitracer_cross_fisher_block(
+    cl_matrix: npt.NDArray[np.float64],
+    cl_derivatives: npt.NDArray[np.float64],
+    ell_idx: int,
+    ell: float,
+    group_a: npt.NDArray[np.int64],
+    group_b: npt.NDArray[np.int64],
+    ell_min_per_obs: npt.NDArray[np.float64],
+    ell_max_per_obs: npt.NDArray[np.float64],
+    f_sky_per_obs: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """Compute a failed AB Fisher block with a covariance pseudo-inverse."""
+    active_pairs = [
+        (int(a), int(b))
+        for a in group_a
+        for b in group_b
+        if ell_min_per_obs[a] <= ell <= ell_max_per_obs[a]
+        and ell_min_per_obs[b] <= ell <= ell_max_per_obs[b]
+    ]
+    covariance = np.empty((len(active_pairs), len(active_pairs)), dtype=np.float64)
+    gamma = cl_matrix[ell_idx]
+    for i, (a, b) in enumerate(active_pairs):
+        for j, (ap, bp) in enumerate(active_pairs):
+            f_sky_min = min(
+                f_sky_per_obs[a],
+                f_sky_per_obs[b],
+                f_sky_per_obs[ap],
+                f_sky_per_obs[bp],
+            )
+            covariance[i, j] = (
+                gamma[a, ap] * gamma[b, bp] + gamma[a, bp] * gamma[ap, b]
+            ) / ((2.0 * ell + 1.0) * f_sky_min)
+    jacobian = np.asarray(
+        [
+            [cl_derivatives[p, ell_idx, a, b] for p in range(cl_derivatives.shape[0])]
+            for a, b in active_pairs
+        ],
+        dtype=np.float64,
+    )
+    return jacobian.T @ np.linalg.pinv(covariance, hermitian=True) @ jacobian
+
+
+@njit(cache=True, parallel=True, fastmath=False)
 def _fisher_cl_covariance_per_ell_numba(
     full_cl_vector: npt.NDArray[np.float64],
     full_cl_derivatives: npt.NDArray[np.float64],
@@ -654,6 +775,143 @@ def compute_fisher_matrix_cl_covariance(
             singular=singular,
         ),
         axis=0,
+    )
+
+
+def _validate_multitracer_groups(
+    group_a: Sequence[int],
+    group_b: Sequence[int],
+    n_obs: int,
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
+    """Validate and normalize an observable partition."""
+    groups = []
+    for name, group in (("group_a", group_a), ("group_b", group_b)):
+        values = np.asarray(group)
+        if values.ndim != 1:
+            raise ValueError(f"{name} must be a one-dimensional sequence of indices.")
+        if values.size == 0:
+            raise ValueError(f"{name} must be non-empty.")
+        if not np.issubdtype(values.dtype, np.integer):
+            raise ValueError(f"{name} must contain only integer indices.")
+        indices = values.astype(np.int64)
+        if np.unique(indices).size != indices.size:
+            raise ValueError(f"{name} must contain unique indices.")
+        if np.any(indices < 0) or np.any(indices >= n_obs):
+            raise ValueError(f"{name} contains an index out of bounds for {n_obs=}.")
+        groups.append(indices)
+
+    a, b = groups
+    if np.intersect1d(a, b).size:
+        raise ValueError("group_a and group_b must be disjoint.")
+    if np.union1d(a, b).size != n_obs:
+        raise ValueError("group_a and group_b must together contain every observable.")
+    return a, b
+
+
+def _slice_observable_block(
+    array: npt.NDArray, indices: npt.NDArray[np.int64]
+) -> npt.NDArray:
+    """Select both observable axes while preserving the requested order."""
+    return np.take(np.take(array, indices, axis=-2), indices, axis=-1)
+
+
+def parameter_multitracer_fisher_matrices(
+    cl_matrix: np.ndarray,
+    cl_derivatives: np.ndarray,
+    ells: np.ndarray,
+    group_a: Sequence[int],
+    group_b: Sequence[int],
+    observables: Sequence["Observable"],
+    *,
+    singular: Literal["raise", "pinv"] = "raise",
+) -> MultitracerFisherMatrices:
+    """Compute AA, AB-only, BB, and correctly correlated joint Fisher matrices."""
+    if singular not in {"raise", "pinv"}:
+        raise ValueError("singular must be 'raise' or 'pinv'.")
+    if cl_matrix.ndim != 3 or cl_matrix.shape[-2] != cl_matrix.shape[-1]:
+        raise ValueError("cl_matrix must have shape (n_ell, n_obs, n_obs).")
+    if cl_derivatives.ndim != 4:
+        raise ValueError(
+            "cl_derivatives must have shape (n_params, n_ell, n_obs, n_obs)."
+        )
+    if cl_derivatives.shape[1:] != cl_matrix.shape:
+        raise ValueError("cl_derivatives axes must match cl_matrix.")
+    if ells.ndim != 1 or ells.size != cl_matrix.shape[0]:
+        raise ValueError("ells must be 1D and match the cl_matrix ell axis.")
+
+    n_obs = cl_matrix.shape[-1]
+    a, b = _validate_multitracer_groups(group_a, group_b, n_obs)
+    ell_array = np.asarray(ells, dtype=np.float64)
+    gamma = np.asarray(cl_matrix, dtype=np.float64)
+    derivatives = np.asarray(cl_derivatives, dtype=np.float64)
+    ell_min, ell_max = _ell_limits_from_observables(ell_array, n_obs, observables)
+    f_sky = _f_sky_per_obs_from_observables(observables, n_obs)
+
+    observables_a = tuple(observables[int(i)] for i in a)
+    observables_b = tuple(observables[int(i)] for i in b)
+    aa = fisher_matrix(
+        _slice_observable_block(gamma, a),
+        _slice_observable_block(derivatives, a),
+        ell_array,
+        observables_a,
+    )
+    bb = fisher_matrix(
+        _slice_observable_block(gamma, b),
+        _slice_observable_block(derivatives, b),
+        ell_array,
+        observables_b,
+    )
+    joint = fisher_matrix(gamma, derivatives, ell_array, observables)
+
+    fisher_per_ell = np.empty(
+        (ell_array.size, derivatives.shape[0], derivatives.shape[0]),
+        dtype=np.float64,
+    )
+    failed = np.empty(ell_array.size, dtype=np.bool_)
+    _multitracer_cross_fisher_per_ell_numba(
+        gamma,
+        derivatives,
+        ell_array,
+        a,
+        b,
+        ell_min,
+        ell_max,
+        f_sky,
+        fisher_per_ell,
+        failed,
+    )
+    failed_indices = np.flatnonzero(failed)
+    if failed_indices.size and singular == "raise":
+        ell_idx = int(failed_indices[0])
+        active_pairs = tuple(
+            (int(i), int(j))
+            for i in a
+            for j in b
+            if ell_min[i] <= ell_array[ell_idx] <= ell_max[i]
+            and ell_min[j] <= ell_array[ell_idx] <= ell_max[j]
+        )
+        raise np.linalg.LinAlgError(
+            "Selected AB C_ell covariance is not positive definite at "
+            f"ell={ell_array[ell_idx]} for active pairs {active_pairs}."
+        )
+    for ell_idx in failed_indices:
+        fisher_per_ell[ell_idx] = _failed_multitracer_cross_fisher_block(
+            gamma,
+            derivatives,
+            int(ell_idx),
+            float(ell_array[ell_idx]),
+            a,
+            b,
+            ell_min,
+            ell_max,
+            f_sky,
+        )
+
+    return MultitracerFisherMatrices(
+        aa=aa,
+        cross=np.sum(fisher_per_ell, axis=0),
+        bb=bb,
+        joint=joint,
     )
 
 

@@ -18,6 +18,7 @@ from corrtracers.fisher import (
     compute_fisher_matrix_cl_covariance,
     compute_fisher_matrix_cl_covariance_per_ell,
     fisher_matrix,
+    parameter_multitracer_fisher_matrices,
 )
 from corrtracers.params import CosmologyParams, Parameter, ParameterList
 from tests._helpers import (
@@ -164,6 +165,56 @@ def _cl_covariance_reference(
     return out
 
 
+def _multitracer_cross_reference(
+    cl_matrix: np.ndarray,
+    cl_derivatives: np.ndarray,
+    ells: np.ndarray,
+    group_a: list[int],
+    group_b: list[int],
+    observables,
+) -> np.ndarray:
+    """Reference AB-only Fisher using an explicit active covariance."""
+    out = np.zeros((cl_derivatives.shape[0], cl_derivatives.shape[0]))
+    for ell_idx, ell in enumerate(ells):
+        pairs = [
+            (a, b)
+            for a in group_a
+            for b in group_b
+            if (observables[a].ell_min is None or ell >= observables[a].ell_min)
+            and (observables[a].ell_max is None or ell <= observables[a].ell_max)
+            and (observables[b].ell_min is None or ell >= observables[b].ell_min)
+            and (observables[b].ell_max is None or ell <= observables[b].ell_max)
+        ]
+        if not pairs:
+            continue
+        covariance = np.empty((len(pairs), len(pairs)))
+        for i, (a, b) in enumerate(pairs):
+            for j, (ap, bp) in enumerate(pairs):
+                covariance[i, j] = (
+                    cl_matrix[ell_idx, a, ap] * cl_matrix[ell_idx, b, bp]
+                    + cl_matrix[ell_idx, a, bp] * cl_matrix[ell_idx, ap, b]
+                ) / (
+                    (2.0 * ell + 1.0)
+                    * min(
+                        observables[a].f_sky,
+                        observables[b].f_sky,
+                        observables[ap].f_sky,
+                        observables[bp].f_sky,
+                    )
+                )
+        jacobian = np.asarray(
+            [
+                [
+                    cl_derivatives[p, ell_idx, a, b]
+                    for p in range(cl_derivatives.shape[0])
+                ]
+                for a, b in pairs
+            ]
+        )
+        out += jacobian.T @ np.linalg.solve(covariance, jacobian)
+    return out
+
+
 class TestClCovarianceFisher:
     def test_full_vector_matches_trace_fisher(self):
         rng = np.random.default_rng(321)
@@ -278,6 +329,122 @@ class TestClCovarianceFisher:
             f_sky=0.4,
         )
         np.testing.assert_allclose(got, expected)
+
+
+class TestMultitracerFisher:
+    def test_blocks_match_trace_and_explicit_cross_reference(self):
+        rng = np.random.default_rng(2468)
+        ells = np.arange(2, 10, dtype=np.float64)
+        n_obs, n_params = 5, 3
+        factors = rng.normal(size=(ells.size, n_obs, n_obs))
+        cl = np.einsum("eik,ejk->eij", factors, factors)
+        cl += 0.7 * np.eye(n_obs)[None]
+        derivatives = rng.normal(size=(n_params, ells.size, n_obs, n_obs))
+        derivatives = 0.5 * (derivatives + derivatives.swapaxes(-1, -2))
+        observables = [
+            _DummyObservable(2, 9, 0.9),
+            _DummyObservable(4, 8, 0.6),
+            _DummyObservable(3, 7, 0.8),
+            _DummyObservable(5, 9, 0.4),
+            _DummyObservable(2, 6, 0.7),
+        ]
+        group_a = [3, 0]
+        group_b = [4, 1, 2]
+
+        got = parameter_multitracer_fisher_matrices(
+            cl,
+            derivatives,
+            ells,
+            group_a,
+            group_b,
+            observables,  # type: ignore[arg-type]
+        )
+
+        a = np.asarray(group_a)
+        b = np.asarray(group_b)
+        expected_aa = fisher_matrix(
+            cl[:, a[:, None], a],
+            derivatives[:, :, a[:, None], a],
+            ells,
+            [observables[i] for i in group_a],  # type: ignore[arg-type]
+        )
+        expected_bb = fisher_matrix(
+            cl[:, b[:, None], b],
+            derivatives[:, :, b[:, None], b],
+            ells,
+            [observables[i] for i in group_b],  # type: ignore[arg-type]
+        )
+        expected_joint = fisher_matrix(
+            cl,
+            derivatives,
+            ells,
+            observables,  # type: ignore[arg-type]
+        )
+        expected_cross = _multitracer_cross_reference(
+            cl, derivatives, ells, group_a, group_b, observables
+        )
+
+        np.testing.assert_allclose(got.aa, expected_aa, rtol=1e-11, atol=1e-11)
+        np.testing.assert_allclose(got.cross, expected_cross, rtol=1e-11, atol=1e-11)
+        np.testing.assert_allclose(got.bb, expected_bb, rtol=1e-11, atol=1e-11)
+        np.testing.assert_allclose(got.joint, expected_joint, rtol=1e-11, atol=1e-11)
+
+    def test_singular_cross_covariance_raise_and_pinv(self):
+        ells = np.array([2.0])
+        cl = np.ones((1, 3, 3))
+        derivatives = np.ones((1, 1, 3, 3))
+        observables = [_DummyObservable() for _ in range(3)]
+
+        with (
+            pytest.warns(UserWarning),
+            pytest.raises(np.linalg.LinAlgError, match="AB C_ell covariance.*ell=2.0"),
+        ):
+            parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                [0, 1],
+                [2],
+                observables,  # type: ignore[arg-type]
+            )
+
+        with pytest.warns(UserWarning):
+            got = parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                [0, 1],
+                [2],
+                observables,  # type: ignore[arg-type]
+                singular="pinv",
+            )
+        assert np.all(np.isfinite(got.cross))
+
+    @pytest.mark.parametrize(
+        ("group_a", "group_b", "match"),
+        [
+            ([], [0, 1, 2], "group_a must be non-empty"),
+            ([0, 0], [1, 2], "group_a must contain unique"),
+            ([0, 1], [1, 2], "must be disjoint"),
+            ([0], [1], "must together contain every observable"),
+            ([0], [1, 3], "out of bounds"),
+        ],
+    )
+    def test_group_validation(self, group_a, group_b, match):
+        ells = np.array([2.0])
+        cl = np.eye(3)[None]
+        derivatives = np.ones((1, 1, 3, 3))
+        observables = [_DummyObservable() for _ in range(3)]
+
+        with pytest.raises(ValueError, match=match):
+            parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                group_a,
+                group_b,
+                observables,  # type: ignore[arg-type]
+            )
 
 
 class TestComputeFisherMatrix:
