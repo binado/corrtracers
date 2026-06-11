@@ -12,6 +12,7 @@ import numpy.typing as npt
 from numba import njit, prange
 
 from corrtracers.covariance import (
+    _pair_lookup_matrix,
     cl_matrix_to_vector,
     cl_pair_indices,
     cl_pairs_from_mask,
@@ -336,15 +337,6 @@ def _f_sky_per_obs_from_observables(
         f_sky_per_obs[iobs] = f_sky
 
     return f_sky_per_obs
-
-
-def _pair_lookup_matrix(n_obs: int) -> npt.NDArray[np.int64]:
-    pair_i, pair_j = cl_pair_indices(n_obs)
-    lookup = np.empty((n_obs, n_obs), dtype=np.int64)
-    indices = np.arange(pair_i.size, dtype=np.int64)
-    lookup[pair_i, pair_j] = indices
-    lookup[pair_j, pair_i] = indices
-    return lookup
 
 
 @njit(cache=True)
