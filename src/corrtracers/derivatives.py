@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from contextlib import AbstractContextManager
-from typing import Sequence
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
+from typing import Literal, Sequence
 
 import numpy as np
 import numpy.typing as npt
 from numba import njit, prange
 
-from corrtracers.correlations import AngularClIntegrator
+from corrtracers.correlations import (
+    AngularClIntegrator,
+    add_noise_to_cl_matrix,
+    assemble_cl_matrix_from_kernel_pairs,
+    kernel_amplitudes,
+)
 from corrtracers.cosmology.base import BaseCosmology
 from corrtracers.kernel import Kernel
 from corrtracers.observables import Observable
@@ -156,6 +161,61 @@ def _build_amplitude_matrices(
     return amplitudes, d_amplitudes
 
 
+def _kernel_parameters_by_name(kernels: Sequence[Kernel]) -> dict[str, list[Parameter]]:
+    """Collect kernel-owned parameters by name, preserving one entry per object."""
+    parameters_by_name: dict[str, list[Parameter]] = {}
+    seen: set[int] = set()
+    for kernel in kernels:
+        for param in kernel.parameters:
+            param_id = id(param)
+            if param_id in seen:
+                continue
+            seen.add(param_id)
+            parameters_by_name.setdefault(param.name, []).append(param)
+    return parameters_by_name
+
+
+@contextmanager
+def _temporary_parameter_values(
+    parameters: Sequence[Parameter], value: float
+) -> Iterator[None]:
+    """Temporarily assign the same value to parameters and restore on exit."""
+    originals = [(param, param.value) for param in parameters]
+    try:
+        for param, _ in originals:
+            param.value = float(value)
+        yield
+    finally:
+        for param, original in originals:
+            param.value = original
+
+
+def _angular_cl_matrix_with_current_amplitudes(
+    integrator: AngularClIntegrator,
+    *,
+    include_noise: bool,
+) -> npt.NDArray[np.float64]:
+    """Compute C_ell using current kernel amplitudes without cached amplitudes."""
+    source_term_pairs = integrator.kernel_source_term_pairs
+    amplitudes = kernel_amplitudes(integrator.kernels)
+    ell_prefactors = integrator.observable_ell_prefactors()
+    n_ells = integrator.ells.shape[0]
+    n_obs = len(integrator.observables)
+    out = np.empty((n_ells, n_obs, n_obs), dtype=np.float64)
+    assemble_cl_matrix_from_kernel_pairs(
+        source_term_pairs,
+        integrator.kernel_to_observable_mapping,
+        ell_prefactors,
+        amplitudes,
+        out,
+    )
+
+    if include_noise:
+        noise = integrator.observable_noise_spectra()
+        add_noise_to_cl_matrix(out, noise)
+    return out
+
+
 def _assemble_tracer_derivatives_from_pairs(
     integrator: AngularClIntegrator,
     amplitudes: npt.NDArray[np.float64],
@@ -184,6 +244,7 @@ def angular_cl_derivatives(
     delta: float = 1e-3,
     relative: bool = True,
     include_noise: bool = True,
+    tracer_derivative_method: Literal["analytic", "finite_difference"] = "analytic",
     cosmology_context: (
         Callable[[str, float], AbstractContextManager[BaseCosmology]] | None
     ) = None,
@@ -191,11 +252,17 @@ def angular_cl_derivatives(
     """Compute derivatives of C_ell matrix with respect to input parameters.
 
     Tracer parameters are assembled analytically from the fiducial kernel-pair base
-    matrix. Cosmological parameters are finite-differenced by reusing the same
-    integrator instance with ``set_cosmology(...)`` + cache clears.
+    matrix by default, or finite-differenced by temporarily changing kernel-owned
+    scalar amplitudes. Cosmological parameters are finite-differenced by reusing
+    the same integrator instance with ``set_cosmology(...)`` + cache clears.
     """
     if not parameters:
         raise ValueError("At least one parameter required for derivative computation.")
+
+    if tracer_derivative_method not in {"analytic", "finite_difference"}:
+        raise ValueError(
+            "tracer_derivative_method must be 'analytic' or 'finite_difference'."
+        )
 
     names = [param.name for param in parameters]
     if len(set(names)) != len(names):
@@ -209,15 +276,22 @@ def angular_cl_derivatives(
             tracer_param_names.append(param.name)
     tracer_param_names = list(dict.fromkeys(tracer_param_names))
 
-    amplitudes, d_amplitudes = _build_amplitude_matrices(
-        integrator.kernels, tracer_param_names
-    )
-    tracer_derivatives = _assemble_tracer_derivatives_from_pairs(
-        integrator,
-        amplitudes,
-        d_amplitudes,
-    )
-    tracer_name_to_idx = {name: idx for idx, name in enumerate(tracer_param_names)}
+    tracer_derivatives: npt.NDArray[np.float64] | None = None
+    tracer_name_to_idx: dict[str, int] = {}
+    tracer_parameters_by_name: dict[str, list[Parameter]] = {}
+    if tracer_param_names:
+        tracer_name_to_idx = {name: idx for idx, name in enumerate(tracer_param_names)}
+        if tracer_derivative_method == "analytic":
+            amplitudes, d_amplitudes = _build_amplitude_matrices(
+                integrator.kernels, tracer_param_names
+            )
+            tracer_derivatives = _assemble_tracer_derivatives_from_pairs(
+                integrator,
+                amplitudes,
+                d_amplitudes,
+            )
+        else:
+            tracer_parameters_by_name = _kernel_parameters_by_name(integrator.kernels)
 
     fiducial_cosmology = integrator.cosmology
     derivatives_list: list[npt.NDArray[np.float64]] = []
@@ -225,9 +299,33 @@ def angular_cl_derivatives(
     try:
         for param in parameters:
             if not param.is_cosmological_parameter:
-                derivatives_list.append(
-                    tracer_derivatives[tracer_name_to_idx[param.name]]
+                if tracer_derivative_method == "analytic":
+                    if tracer_derivatives is None:
+                        raise RuntimeError("Tracer derivatives were not initialized.")
+                    derivatives_list.append(
+                        tracer_derivatives[tracer_name_to_idx[param.name]]
+                    )
+                    continue
+
+                step = _compute_step(
+                    param,
+                    param.finite_differencing_step,
+                    param.finite_differencing_is_relative,
                 )
+                fiducial = param.value
+                matching_parameters = tracer_parameters_by_name[param.name]
+                with _temporary_parameter_values(matching_parameters, fiducial + step):
+                    cl_plus = _angular_cl_matrix_with_current_amplitudes(
+                        integrator,
+                        include_noise=include_noise,
+                    )
+                with _temporary_parameter_values(matching_parameters, fiducial - step):
+                    cl_minus = _angular_cl_matrix_with_current_amplitudes(
+                        integrator,
+                        include_noise=include_noise,
+                    )
+
+                derivatives_list.append((cl_plus - cl_minus) / (2.0 * step))
                 continue
 
             if cosmology_context is None:
@@ -252,6 +350,11 @@ def angular_cl_derivatives(
                     integrator.angular_cl_matrix(include_noise=include_noise),
                     dtype=np.float64,
                 )
+
+            # Restore the fiducial cosmology so any subsequent tracer
+            # finite-difference derivative reuses fiducial source-term pairs
+            # rather than the minus-shifted cosmology left on the integrator.
+            integrator.set_cosmology(fiducial_cosmology, clear_cache=True)
 
             derivatives_list.append((cl_plus - cl_minus) / (2.0 * step))
     finally:

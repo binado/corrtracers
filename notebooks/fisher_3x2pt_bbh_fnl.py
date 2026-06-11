@@ -19,7 +19,7 @@ import tomllib
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator, Literal, Sequence, cast
+from typing import Callable, Iterator, Literal, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -28,6 +28,7 @@ import pandas as pd
 from matplotlib.axes import Axes
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from scipy.special import erf
 
 from corrtracers.correlations import AngularClIntegrator
 from corrtracers.cosmology import CAMBCosmology
@@ -56,7 +57,7 @@ from corrtracers.observables import (
 from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
 from corrtracers.utils import configure_logging
-from corrtracers.windows import GaussianWindow
+from corrtracers.windows import get_distribution_bins
 
 # %config InlineBackend.figure_format = "retina"
 
@@ -222,11 +223,11 @@ class NotebookSettings(BaseSettings):
 
 settings = NotebookSettings(
     paths=PathsSettings(output_dir=get_current_dir().parent / "fnl/test-spectroscopic"),
-    survey=SurveySettings(ell_min=None),
+    survey=SurveySettings(ell_min=None, include_relativistic_counts=False),
     cosmology=CosmologySettings(
         matter_power_spectrum="linear", universality_relation_p=1.0
     ),
-    bbh=BBHSettings(data_setup=3, distance_uncertainty=None, n_events=500_000),
+    bbh=BBHSettings(data_setup=3, distance_uncertainty=None, n_events=None),
     fisher=FisherSettings(omega_b_active=True, n_s_active=True),
 )
 settings.paths.output_dir.mkdir(parents=True, exist_ok=True)
@@ -385,8 +386,8 @@ def lsst_number_density(z: np.ndarray, z0: float, alpha: float) -> np.ndarray:
     return pdf_no_norm
 
 
-lens_number_density = lsst_number_density(z_lens, z0=0.26, alpha=0.9)
-source_number_density = lsst_number_density(z_source, z0=0.11, alpha=0.68)
+lens_nz = lsst_number_density(z_lens, z0=0.26, alpha=0.9)
+source_nz = lsst_number_density(z_source, z0=0.11, alpha=0.68)
 
 
 class PolynomialMagnificationBias:
@@ -419,26 +420,36 @@ def gw_magnification_bias_s(includes_ce: bool) -> Callable[[np.ndarray], np.ndar
 # %% [markdown]
 # ### Window functions
 #
-# The number density is convolved with per-bin gaussian window functions with redshift-dependent widths.
+# The number density is weighted by the probability that a galaxy at true redshift z is observed inside each photometric bin.
 
 
 # %%
-def lsst_gaussian_window(
-    zc: float, galaxy_type: Literal["source", "lens"]
-) -> GaussianWindow:
-    """Example LSST-like Gaussian window function for source or lens galaxies.
+def lsst_photoz_sigma(
+    z: npt.ArrayLike, galaxy_type: Literal["source", "lens"]
+) -> np.ndarray:
+    """LSST-like redshift-dependent Gaussian photo-z scatter.
 
     References
     ----------
     - https://arxiv.org/pdf/2312.16289 (Eq. 9)
     """
+    z = np.asarray(z, dtype=float)
     if galaxy_type == "source":
-        sigma_z = 0.05 * (1 + zc)
+        return 0.05 * (1 + z)
     elif galaxy_type == "lens":
-        sigma_z = 0.003 * (1 + zc)
-    else:
-        raise ValueError("galaxy_type must be 'source' or 'lens'")
-    return GaussianWindow(z_center=zc, sigma=sigma_z)
+        return 0.03 * (1 + z)
+    raise ValueError("galaxy_type must be 'source' or 'lens'")
+
+
+def centered_tomographic_bin_edges(bin_centers: npt.ArrayLike) -> np.ndarray:
+    """Infer contiguous bin edges from tabulated tomographic bin centers."""
+    centers = np.asarray(bin_centers, dtype=float)
+    if centers.ndim != 1 or len(centers) < 2:
+        raise ValueError("At least two bin centers are required to infer bin edges.")
+    inner_edges = 0.5 * (centers[:-1] + centers[1:])
+    first_edge = max(0.0, centers[0] - 0.5 * (centers[1] - centers[0]))
+    last_edge = centers[-1] + 0.5 * (centers[-1] - centers[-2])
+    return np.concatenate([[first_edge], inner_edges, [last_edge]])
 
 
 @dataclass
@@ -449,6 +460,8 @@ class LSSTRedshiftBin:
 
     bin: int
     zc: float
+    z_min: float
+    z_max: float
     bias: float
     number_density: float  # arcmin2
     ell_min: float
@@ -464,9 +477,32 @@ class LSSTRedshiftBin:
     def number_of_sources(self, fsky: float) -> float:
         return self.number_density_per_sr * 4 * np.pi * fsky
 
-    @property
-    def gaussian_window(self) -> GaussianWindow:
-        return lsst_gaussian_window(self.zc, self.galaxy_type)
+    def photoz_bin_probability(self, z: np.ndarray) -> np.ndarray:
+        """Probability that true redshift z is assigned to this photo-z bin."""
+        z = np.asarray(z, dtype=float)
+        sigma = lsst_photoz_sigma(z, self.galaxy_type)
+        sqrt2_sigma = np.sqrt(2.0) * sigma
+        return 0.5 * (
+            erf((self.z_max - z) / sqrt2_sigma) - erf((self.z_min - z) / sqrt2_sigma)
+        )
+
+    def dn_dz_unnorm_photoz_selected(
+        self,
+        z: np.ndarray,
+        nz: np.ndarray,
+        fsky: float,
+    ) -> np.ndarray:
+        """Unnormalized per-bin true dn/dz after photo-z bin selection."""
+        nz_with_norm = nz * self.number_of_sources(fsky)
+        return self.apply_photoz_bin_selection(z, nz_with_norm)
+
+    def apply_photoz_bin_selection(
+        self,
+        z: np.ndarray,
+        nz: np.ndarray,
+    ) -> np.ndarray:
+        """Apply this bin's integrated Gaussian photo-z selection probability."""
+        return nz * self.photoz_bin_probability(z)
 
     def to_density_kernel(
         self,
@@ -475,20 +511,18 @@ class LSSTRedshiftBin:
         fsky: float,
         bias: Parameter | None = None,
     ):
-        nz_with_norm = nz * self.number_of_sources(fsky)
+        windowed_nz = self.dn_dz_unnorm_photoz_selected(z, nz, fsky)
         bias_param = bias or Parameter(
             name=f"b_lsst_{self.bin}",
             value=self.bias,
             parameter_type="bias",
             latex_label=f"b_{{\\mathrm{{LSST}},{self.bin}}}",
         )
-        return DensityKernel(z, nz_with_norm, bias_param).apply_window(
-            self.gaussian_window
-        )
+        return DensityKernel(z, windowed_nz, bias_param)
 
     def to_weak_lensing_kernel(self, z: np.ndarray, nz: np.ndarray, fsky: float):
-        nz_with_norm = nz * self.number_of_sources(fsky)
-        return WeakLensingKernel(z, nz_with_norm).apply_window(self.gaussian_window)
+        windowed_nz = self.dn_dz_unnorm_photoz_selected(z, nz, fsky)
+        return WeakLensingKernel(z, windowed_nz)
 
 
 # Extracting data from Table 1 of paper
@@ -509,10 +543,13 @@ lens_data = np.array(
     ]
 )
 
+lens_edges = centered_tomographic_bin_edges(lens_data[:, 1])
 lsst_lens_samples_bins = [
     LSSTRedshiftBin(
         bin=int(row[0]),
         zc=row[1],
+        z_min=edges[0],
+        z_max=edges[1],
         number_density=row[2],
         bias=row[3],
         ell_min=settings.survey.ell_min
@@ -521,7 +558,7 @@ lsst_lens_samples_bins = [
         ell_max=row[5],
         galaxy_type="lens",
     )
-    for row in lens_data
+    for row, edges in zip(lens_data, zip(lens_edges[:-1], lens_edges[1:]), strict=True)
 ]
 
 # --- SOURCE DATA ---
@@ -537,10 +574,13 @@ source_data = np.array(
     ]
 )
 
+source_edges = get_distribution_bins(z_source, source_nz, len(source_data))
 lsst_source_samples_bins = [
     LSSTRedshiftBin(
         bin=int(row[0]),
         zc=row[1],
+        z_min=edges[0],
+        z_max=edges[1],
         number_density=row[2],
         bias=row[3],
         ell_min=settings.survey.ell_min
@@ -549,7 +589,9 @@ lsst_source_samples_bins = [
         ell_max=row[5],
         galaxy_type="source",
     )
-    for row in source_data
+    for row, edges in zip(
+        source_data, zip(source_edges[:-1], source_edges[1:]), strict=True
+    )
 ]
 num_lens_bins = len(lsst_lens_samples_bins)
 num_source_bins = len(lsst_source_samples_bins)
@@ -582,11 +624,13 @@ def plot_number_densities(
     for galaxy_bin in bins:
         if galaxy_bin.galaxy_type == "lens":
             z = z_lens
-            nz = galaxy_bin.gaussian_window(z)
+            nz = galaxy_bin.apply_photoz_bin_selection(z, lens_nz)
+            nz /= np.trapezoid(nz, z)
             ax_lens.plot(z, nz)
         elif galaxy_bin.galaxy_type == "source":
             z = z_source
-            nz = galaxy_bin.gaussian_window(z)
+            nz = galaxy_bin.apply_photoz_bin_selection(z, source_nz)
+            nz /= np.trapezoid(nz, z)
             ax_source.plot(z, nz)
     ax_lens.set_title("LSST Lenses")
     ax_source.set_title("LSST Sources")
@@ -609,16 +653,14 @@ logger.info(
     num_source_bins,
 )
 wl_kernels_source = [
-    bin.to_weak_lensing_kernel(
-        z_source, source_number_density, settings.survey.survey_sky_fraction
-    )
+    bin.to_weak_lensing_kernel(z_source, source_nz, settings.survey.survey_sky_fraction)
     for bin in lsst_source_samples_bins
 ]
 
 density_kernels_lens = [
     bin.to_density_kernel(
         z_lens,
-        lens_number_density,
+        lens_nz,
         settings.survey.survey_sky_fraction,
         bias=bias_param,
     )
@@ -639,39 +681,53 @@ density_kernels_png_lens = [
 
 # %%
 # Observables
-obs_wl_source = [
-    WeakLensing(
-        survey,
-        kernels=[wl_kernel],
-        shape_noise=settings.weak_lensing.shape_noise,
-        ell_min=bin.ell_min + 1,
-        ell_max=bin.ell_max - 1,
+# Per-bin surveys are built for every observable so shot/shape noise uses the
+# per-bin count. include_relativistic_counts only toggles the extra kernels.
+sky_area_lsst = settings.survey.survey_sky_fraction * 4 * np.pi
+obs_wl_source = []
+for wl_kernel, bin in zip(wl_kernels_source, lsst_source_samples_bins, strict=True):
+    dn_dz_source = bin.dn_dz_unnorm_photoz_selected(
+        z_source,
+        source_nz,
+        settings.survey.survey_sky_fraction,
     )
-    for wl_kernel, bin in zip(wl_kernels_source, lsst_source_samples_bins, strict=True)
-]
-# Lens galaxies: shared survey (density-only) or per-bin survey + RSD + lensing
-if settings.survey.include_relativistic_counts:
-    s_poly_gal = PolynomialMagnificationBias()
-    sky_area_lsst = settings.survey.survey_sky_fraction * 4 * np.pi
-    obs_g_lens = []
-    for bin, _bias_param, density_kernel, density_kernel_png in zip(
-        lsst_lens_samples_bins,
-        galaxy_bias_params_lens,
-        density_kernels_lens,
-        density_kernels_png_lens,
-        strict=True,
-    ):
-        dn_dz = (
-            lens_number_density(z_lens)
-            * bin.number_of_sources(settings.survey.survey_sky_fraction)
-            * bin.gaussian_window(z_lens)
+    survey_source = NumberCountsSurvey(
+        f"LSST source bin {bin.bin}",
+        z_source,
+        dn_dz_source,
+        sky_area_lsst,
+    )
+    obs_wl_source.append(
+        WeakLensing(
+            survey_source,
+            kernels=[wl_kernel],
+            shape_noise=settings.weak_lensing.shape_noise,
+            ell_min=bin.ell_min + 1,
+            ell_max=bin.ell_max - 1,
         )
-        survey_lens = NumberCountsSurvey(
-            f"LSST lens bin {bin.bin}",
-            z_lens,
-            dn_dz,
-            sky_area_lsst,
-        )
+    )
+
+s_poly_gal = PolynomialMagnificationBias()
+obs_g_lens = []
+for bin, density_kernel, density_kernel_png in zip(
+    lsst_lens_samples_bins,
+    density_kernels_lens,
+    density_kernels_png_lens,
+    strict=True,
+):
+    dn_dz = bin.dn_dz_unnorm_photoz_selected(
+        z_lens,
+        lens_nz,
+        settings.survey.survey_sky_fraction,
+    )
+    survey_lens = NumberCountsSurvey(
+        f"LSST lens bin {bin.bin}",
+        z_lens,
+        dn_dz,
+        sky_area_lsst,
+    )
+    kernels_gc: list[Kernel] = [density_kernel, density_kernel_png]
+    if settings.survey.include_relativistic_counts:
         s_gal = Parameter(
             name=f"s_gal_lens_{bin.bin}",
             value=float(s_poly_gal(np.array([bin.zc]))[0]),
@@ -679,38 +735,18 @@ if settings.survey.include_relativistic_counts:
             latex_label=rf"s^{{\mathrm{{gal}}}}_{{{bin.bin}}}",
             is_active=False,
         )
-        kernels_gc = cast(
-            list[Kernel],
-            [
-                density_kernel,
-                density_kernel_png,
-                RSDKernel.from_survey(survey_lens),
-                GalaxyLensingKernel.from_survey(survey_lens, s=s_gal),
-            ],
-        )
-        obs_g_lens.append(
-            GalaxyClustering(
-                survey_lens,
-                kernels=kernels_gc,
-                ell_min=bin.ell_min + 1,
-                ell_max=bin.ell_max - 1,
-            )
-        )
-else:
-    obs_g_lens = [
+        kernels_gc += [
+            RSDKernel.from_survey(survey_lens),
+            GalaxyLensingKernel.from_survey(survey_lens, s=s_gal),
+        ]
+    obs_g_lens.append(
         GalaxyClustering(
-            survey,
-            kernels=[density_kernel, density_kernel_png],
+            survey_lens,
+            kernels=kernels_gc,
             ell_min=bin.ell_min + 1,
             ell_max=bin.ell_max - 1,
         )
-        for density_kernel, density_kernel_png, bin in zip(
-            density_kernels_lens,
-            density_kernels_png_lens,
-            lsst_lens_samples_bins,
-            strict=True,
-        )
-    ]
+    )
 
 logger.info(
     "Created %d LSST observables (%d WL, %d GC lens)",
@@ -810,7 +846,8 @@ for fnl in fnl_values:
 # \frac{dn}{dz} = \frac{\mathcal{R}(z)}{1 + z}\frac{d V_c}{dz}.
 # $$
 #
-# The number density is convolved with gaussian window functions (in luminosity distance) for each bin. The binning details are shown in Table 3 of the paper.
+# The number density is weighted by the probability that a BBH at true luminosity distance
+# is observed inside each distance bin. The binning details are shown in Table 3 of the paper.
 
 
 # %%
@@ -832,17 +869,48 @@ def normalized_bbh_number_density(z: np.ndarray, cosmology: BaseCosmology):
     return pdf_no_norm
 
 
-def luminosity_distance_to_redshift(dl: npt.ArrayLike, cosmology: BaseCosmology):
-    dl = np.asarray(dl)
-    z_interp = np.linspace(1e-4, 20, 256)
-    dl_interp = cosmology.luminosity_distance(z_interp)
-    return np.interp(dl, dl_interp, z_interp)
+def bbh_centered_edges_by_bin(
+    data_setup: np.ndarray,
+    setup: int,
+) -> dict[int, tuple[float, float]]:
+    """Build BBH redshift edges from z-peak midpoints within each setup block."""
+    blocks_by_setup = {
+        1: [(1, 3, 0.0, 0.5)],
+        2: [(1, 3, 0.0, 0.5), (4, 12, 0.4, 1.3)],
+        3: [(1, 3, 0.0, 0.5), (4, 12, 0.4, 1.3), (13, 19, 1.3, 3.0)],
+    }
+    edges_by_bin: dict[int, tuple[float, float]] = {}
+    for first_bin, last_bin, z_min, z_max in blocks_by_setup[setup]:
+        expected_bins = np.arange(first_bin, last_bin + 1)
+        present_bins = data_setup[
+            (data_setup[:, 1] >= first_bin) & (data_setup[:, 1] <= last_bin), 1
+        ].astype(int)
+        if not np.array_equal(present_bins, expected_bins):
+            raise ValueError(
+                f"BBH setup {setup} is missing bins in block {first_bin}-{last_bin}."
+            )
+
+        z_peaks = data_setup[
+            (data_setup[:, 1] >= first_bin) & (data_setup[:, 1] <= last_bin), 5
+        ]
+        edges = centered_tomographic_bin_edges(z_peaks)
+        edges[0] = z_min
+        edges[-1] = z_max
+        edges_by_bin.update(
+            {
+                int(bin_number): (float(edges[i]), float(edges[i + 1]))
+                for i, bin_number in enumerate(expected_bins)
+            }
+        )
+    return edges_by_bin
 
 
 @dataclass
 class BBHBin:
     bin: int
     zc: float
+    z_min: float
+    z_max: float
     bias: float
     number_density: float  # arcmin
     ell_min: float
@@ -862,28 +930,40 @@ class BBHBin:
         "Luminosity distance at the bin center"
         return cosmology.luminosity_distance(self.zc).item()
 
-    def dn_dz_unnorm_convolved(
+    @staticmethod
+    def redshift_sigma_from_distance_uncertainty(
+        z: np.ndarray, cosmology: BaseCosmology, sigma: float
+    ) -> np.ndarray:
+        """Convert fractional luminosity-distance uncertainty to redshift scatter."""
+        dl = cosmology.luminosity_distance(z)
+        chi = cosmology.comoving_radial_distance(z)
+        hubble = cosmology.hubble_parameter(z, units="inverse_Mpc")
+        ddl_dz = chi + (1.0 + z) / hubble
+        return sigma * dl / ddl_dz
+
+    def distance_bin_probability(
+        self, z: np.ndarray, cosmology: BaseCosmology, sigma: float
+    ) -> np.ndarray:
+        """Probability that true redshift z is assigned to this BBH redshift bin."""
+        sigma_z = self.redshift_sigma_from_distance_uncertainty(z, cosmology, sigma)
+        sqrt2_sigma = np.sqrt(2.0) * sigma_z
+        probability = 0.5 * (
+            erf((self.z_max - z) / sqrt2_sigma) - erf((self.z_min - z) / sqrt2_sigma)
+        )
+        return np.clip(probability, 0.0, 1.0)
+
+    def apply_distance_bin_selection(
+        self, z: np.ndarray, nz: np.ndarray, cosmology: BaseCosmology, sigma: float
+    ) -> np.ndarray:
+        """Apply this bin's integrated Gaussian luminosity-distance selection."""
+        return nz * self.distance_bin_probability(z, cosmology, sigma)
+
+    def dn_dz_unnorm_distance_selected(
         self, z: np.ndarray, cosmology: BaseCosmology, sigma: float
     ) -> np.ndarray:
         """Unnormalized dn/dz for per-bin NumberCountsSurvey (same construction as to_kernel)."""
         nz = normalized_bbh_number_density(z, cosmology) * self.number_density_sr
-        return self.convolve_with_gaussian_window(z, nz, cosmology, sigma)
-
-    def convolve_with_gaussian_window(
-        self, z: np.ndarray, nz: np.ndarray, cosmology: BaseCosmology, sigma: float
-    ) -> np.ndarray:
-        """Convolve a number density with a Gaussian window function (in luminosity distance)"""
-        dlc = self.dlc(cosmology)
-        sigma_dl = dlc * sigma
-        # dlmsigma, dlpsigma = dlc - sigma_dl, dlc + sigma_dl
-        # zlmsigma, zlpsigma = luminosity_distance_to_redshift([dlmsigma, dlpsigma], cosmology)
-        # z_sigma = (zlpsigma - zlmsigma) / 2
-        # z_window = GaussianWindow(z_center=self.zc, sigma=z_sigma)
-        # return z_window(z) * nz
-        dl_window = GaussianWindow(dlc, sigma_dl)
-        dl = cosmology.luminosity_distance(z)
-        jacobian = np.gradient(dl, z)
-        return nz * dl_window(dl) * jacobian
+        return self.apply_distance_bin_selection(z, nz, cosmology, sigma)
 
     def to_kernel(
         self,
@@ -893,14 +973,14 @@ class BBHBin:
         bias: Parameter | None = None,
     ):
         nz = normalized_bbh_number_density(z, cosmology) * self.number_density_sr
-        convolved_nz = self.convolve_with_gaussian_window(z, nz, cosmology, sigma)
+        windowed_nz = self.apply_distance_bin_selection(z, nz, cosmology, sigma)
         bias_param = bias or Parameter(
             name=f"b_bbh_z{self.zc:.2f}",
             value=self.bias,
             parameter_type="bias",
             latex_label=f"b_{{\\mathrm{{BBH}}}}^{{{self.bin}}}",
         )
-        return DensityKernel(z, convolved_nz, bias_param)
+        return DensityKernel(z, windowed_nz, bias_param)
 
 
 # Column Format: [Setup, Bin, n_density, l_min, l_max, z_peak, b_GW, sigma_dl]
@@ -963,10 +1043,16 @@ logger.info(
     settings.bbh.data_setup,
     len(data_setup),
 )
+bbh_edges_by_bin = bbh_centered_edges_by_bin(
+    data_setup,
+    settings.bbh.data_setup,
+)
 bbh_bins_setup = [
     BBHBin(
         bin=int(row[1]),
         zc=row[5],
+        z_min=bbh_edges_by_bin[int(row[1])][0],
+        z_max=bbh_edges_by_bin[int(row[1])][1],
         bias=row[6],
         number_density=row[2],
         ell_min=row[3],
@@ -1069,16 +1155,17 @@ plot_bbh_window_functions(bbh_kernels_setup)
 # ### BBH observables
 
 # %%
-nz_bbh = normalized_bbh_number_density(z_bbh, cosmology) * effective_bbh_n_events
-bbh_survey = NumberCountsSurvey("BBH", z_bbh, nz_bbh, 4 * np.pi)
-if settings.survey.include_relativistic_counts:
-    s_gw = gw_magnification_bias_s(settings.bbh.network_includes_ce)
-    obs_bbh = []
-    for kernel, kernel_png, bin in zip(
-        bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
-    ):
-        dn_dz = bin.dn_dz_unnorm_convolved(z_bbh, cosmology, bbh_distance_uncertainty)
-        survey_bbh = NumberCountsSurvey("BBH", z_bbh, dn_dz, 4 * np.pi)
+s_gw = gw_magnification_bias_s(settings.bbh.network_includes_ce)
+obs_bbh = []
+for kernel, kernel_png, bin in zip(
+    bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
+):
+    dn_dz = bin.dn_dz_unnorm_distance_selected(
+        z_bbh, cosmology, bbh_distance_uncertainty
+    )
+    survey_bbh = NumberCountsSurvey("BBH", z_bbh, dn_dz, 4 * np.pi)
+    kernels_bbh: list[Kernel] = [kernel, kernel_png]
+    if settings.survey.include_relativistic_counts:
         s_bbh = Parameter(
             name=f"s_bbh_{bin.bin}",
             value=float(s_gw(np.array([bin.zc]))[0]),
@@ -1086,33 +1173,14 @@ if settings.survey.include_relativistic_counts:
             latex_label=rf"s^{{\mathrm{{GW}}}}_{{{bin.bin}}}",
             is_active=False,
         )
-        kernels_bbh = cast(
-            list[Kernel],
-            [
-                kernel,
-                kernel_png,
-                RSDKernel.from_survey(survey_bbh),
-                GalaxyLensingKernel.from_survey(survey_bbh, s=s_bbh),
-            ],
-        )
-        obs_bbh.append(
-            BinaryBlackHoleClustering(
-                survey_bbh,
-                kernels_bbh,
-                sky_area_uncertainty=(
-                    settings.bbh.sky_area_uncertainty_deg2
-                    if settings.bbh.apply_damping
-                    else None
-                ),
-                ell_min=bin.ell_min + 1,
-                ell_max=bin.ell_max - 1,
-            )
-        )
-else:
-    obs_bbh = [
+        kernels_bbh += [
+            RSDKernel.from_survey(survey_bbh),
+            GalaxyLensingKernel.from_survey(survey_bbh, s=s_bbh),
+        ]
+    obs_bbh.append(
         BinaryBlackHoleClustering(
-            bbh_survey,
-            [kernel, kernel_png],
+            survey_bbh,
+            kernels_bbh,
             sky_area_uncertainty=(
                 settings.bbh.sky_area_uncertainty_deg2
                 if settings.bbh.apply_damping
@@ -1121,10 +1189,7 @@ else:
             ell_min=bin.ell_min + 1,
             ell_max=bin.ell_max - 1,
         )
-        for kernel, kernel_png, bin in zip(
-            bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
-        )
-    ]
+    )
 
 # %% [markdown]
 # ## CMB Lensing
@@ -1319,6 +1384,25 @@ if not np.all(np.isfinite(cl_matrix_full)):
     )
 log_cl_matrix_condition_numbers("full", cl_matrix_full)
 
+# %% [markdown]
+# ### C_ell Gaussian covariance
+
+# %%
+logger.info("Computing full C_ell matrix without shot noise")
+cl_matrix_full_no_noise = integrator_full.angular_cl_matrix(include_noise=False)
+f_sky_per_observable = np.array([obs.f_sky for obs in observables_full])
+covariance = cl_matrix_covariance(
+    cl_matrix_full, ells, f_sky_per_observable=f_sky_per_observable
+)
+covariance_no_noise = cl_matrix_covariance(
+    cl_matrix_full_no_noise, ells, f_sky_per_observable=f_sky_per_observable
+)
+logger.info(
+    "C_ell covariance tensors: with_noise=%s, without_noise=%s",
+    covariance.shape,
+    covariance_no_noise.shape,
+)
+
 # %%
 # Compute derivatives for Fisher parameters (3x2pt)
 logger.info("Computing Fisher derivatives (3x2pt)")
@@ -1414,6 +1498,58 @@ _df.style.format({"Fisher Diagonal": "{:.3e}"})
 
 # %% [markdown]
 # ## Covariance matrices
+
+
+# %%
+def plot_covariances(
+    covariance: npt.NDArray,
+    covariance_no_noise: npt.NDArray,
+    ells: npt.NDArray,
+    galaxy_bin: int,
+    bbh_bin: int,
+) -> None:
+    if covariance.shape[0] != ells.shape[0]:
+        raise ValueError(
+            "covariance first axis must match ells length: "
+            f"{covariance.shape[0]} vs {ells.shape[0]}"
+        )
+    if covariance_no_noise.shape != covariance.shape:
+        raise ValueError(
+            "covariance and covariance_no_noise must have the same shape: "
+            f"{covariance.shape} vs {covariance_no_noise.shape}"
+        )
+    if not (0 <= galaxy_bin < len(obs_g_lens)):
+        raise ValueError(
+            f"galaxy_bin must be in [0, {len(obs_g_lens)}), got {galaxy_bin}"
+        )
+    if not (0 <= bbh_bin < len(obs_bbh)):
+        raise ValueError(f"bbh_bin must be in [0, {len(obs_bbh)}), got {bbh_bin}")
+
+    i_gal = len(obs_wl_source) + galaxy_bin
+    i_bbh = len(obs_wl_source) + len(obs_g_lens) + bbh_bin
+
+    fig, (ax_gal, ax_bbh) = plt.subplots(1, 2, figsize=(12, 5))
+    panels = [
+        (ax_gal, i_gal, galaxy_bin, r"gg", r"$\mathrm{Cov}[C_\ell^{gg}, C_\ell^{gg}]$"),
+        (ax_bbh, i_bbh, bbh_bin, r"bb", r"$\mathrm{Cov}[C_\ell^{bb}, C_\ell^{bb}]$"),
+    ]
+    for ax, i_obs, bin_idx, tracer, ylabel in panels:
+        cov_with_noise = covariance[:, i_obs, i_obs, i_obs, i_obs]
+        cov_without_noise = covariance_no_noise[:, i_obs, i_obs, i_obs, i_obs]
+        cov_shot_noise = cov_with_noise - cov_without_noise
+        ax.loglog(ells, cov_with_noise, label="with shot noise")
+        ax.loglog(ells, cov_without_noise, label="without shot noise")
+        ax.loglog(ells, cov_shot_noise, label="shot noise contribution")
+        ax.set_title(f"{tracer} bin {bin_idx}")
+        ax.set_xlabel(r"$\ell$")
+        ax.set_ylabel(ylabel)
+        ax.legend()
+        ax.grid(alpha=0.2)
+    fig.tight_layout()
+
+
+# %%
+plot_covariances(covariance, covariance_no_noise, ells, galaxy_bin=2, bbh_bin=0)
 
 
 # %%
