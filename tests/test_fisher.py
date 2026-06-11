@@ -6,10 +6,18 @@ import h5py
 import numpy as np
 import pytest
 
+from corrtracers.covariance import (
+    cl_mask_from_pairs,
+    cl_matrix_to_vector,
+    cl_vector_covariance,
+)
 from corrtracers.fisher import (
     FisherResult,
     compute_fisher_analysis,
     compute_fisher_matrix,
+    compute_fisher_matrix_cl_covariance,
+    compute_fisher_matrix_cl_covariance_per_ell,
+    fisher_matrix,
 )
 from corrtracers.params import CosmologyParams, Parameter, ParameterList
 from tests._helpers import (
@@ -119,6 +127,157 @@ def _real_observables(base_survey):
         make_velocity_observable(survey_b, ell_min=10, ell_max=25),
         make_galaxy_observable(survey_c, ell_min=15, ell_max=20),
     ]
+
+
+def _cl_covariance_reference(
+    cl_matrix: np.ndarray,
+    cl_derivatives: np.ndarray,
+    ells: np.ndarray,
+    cl_mask: np.ndarray,
+    ell_min_per_obs: np.ndarray,
+    ell_max_per_obs: np.ndarray,
+    ell_cut_mode: str,
+) -> np.ndarray:
+    cl_vector = cl_matrix_to_vector(cl_matrix)
+    derivative_vector = cl_matrix_to_vector(cl_derivatives)
+    covariance = cl_vector_covariance(cl_vector, ells)
+    pair_i, pair_j = np.triu_indices(cl_matrix.shape[-1])
+    selected = np.flatnonzero(cl_mask)
+    selected_min = np.maximum(
+        ell_min_per_obs[pair_i[selected]], ell_min_per_obs[pair_j[selected]]
+    )
+    selected_max = np.minimum(
+        ell_max_per_obs[pair_i[selected]], ell_max_per_obs[pair_j[selected]]
+    )
+    if ell_cut_mode == "common":
+        selected_min[:] = np.max(selected_min)
+        selected_max[:] = np.min(selected_max)
+
+    out = np.zeros((cl_derivatives.shape[0], cl_derivatives.shape[0]))
+    for ell_idx, ell in enumerate(ells):
+        active = selected[(selected_min <= ell) & (ell <= selected_max)]
+        if active.size == 0:
+            continue
+        jacobian = derivative_vector[:, ell_idx, active].T
+        covariance_active = covariance[ell_idx][np.ix_(active, active)]
+        out += jacobian.T @ np.linalg.solve(covariance_active, jacobian)
+    return out
+
+
+class TestClCovarianceFisher:
+    def test_full_vector_matches_trace_fisher(self):
+        rng = np.random.default_rng(321)
+        n_ell, n_obs, n_params = 7, 3, 2
+        ells = np.arange(2, 2 + n_ell, dtype=np.float64)
+        a = rng.normal(size=(n_ell, n_obs, n_obs))
+        cl = np.einsum("eik,ejk->eij", a, a) + 0.5 * np.eye(n_obs)[None]
+        derivatives = rng.normal(size=(n_params, n_ell, n_obs, n_obs))
+        derivatives = 0.5 * (derivatives + derivatives.swapaxes(-1, -2))
+
+        got = compute_fisher_matrix_cl_covariance(
+            cl_matrix_to_vector(cl), cl_matrix_to_vector(derivatives), ells
+        )
+        expected = compute_fisher_matrix(derivatives, cl, ells)
+
+        np.testing.assert_allclose(got, expected, rtol=1e-10, atol=1e-10)
+
+    @pytest.mark.parametrize("ell_cut_mode", ["per_spectrum", "common"])
+    def test_selected_spectra_and_ell_cuts_match_reference(self, ell_cut_mode):
+        rng = np.random.default_rng(654)
+        n_ell, n_obs, n_params = 8, 3, 2
+        ells = np.arange(2, 2 + n_ell, dtype=np.float64)
+        a = rng.normal(size=(n_ell, n_obs, n_obs))
+        cl = np.einsum("eik,ejk->eij", a, a) + 0.4 * np.eye(n_obs)[None]
+        derivatives = rng.normal(size=(n_params, n_ell, n_obs, n_obs))
+        derivatives = 0.5 * (derivatives + derivatives.swapaxes(-1, -2))
+        mask = cl_mask_from_pairs(n_obs, [(0, 0), (0, 2), (1, 2), (2, 2)])
+        ell_min = np.array([2.0, 4.0, 5.0])
+        ell_max = np.array([9.0, 8.0, 9.0])
+
+        got = compute_fisher_matrix_cl_covariance(
+            cl_matrix_to_vector(cl),
+            cl_matrix_to_vector(derivatives),
+            ells,
+            cl_mask=mask,
+            ell_min_per_obs=ell_min,
+            ell_max_per_obs=ell_max,
+            ell_cut_mode=ell_cut_mode,
+        )
+        expected = _cl_covariance_reference(
+            cl, derivatives, ells, mask, ell_min, ell_max, ell_cut_mode
+        )
+
+        np.testing.assert_allclose(got, expected, rtol=1e-10, atol=1e-10)
+
+    def test_per_ell_contributions_sum_and_f_sky_scale(self):
+        ells = np.array([2.0, 3.0])
+        cl = np.repeat(np.eye(2)[None], 2, axis=0)
+        derivatives = np.ones((1, 2, 2, 2)) * 0.1
+        cl_vector = cl_matrix_to_vector(cl)
+        derivative_vector = cl_matrix_to_vector(derivatives)
+
+        per_ell = compute_fisher_matrix_cl_covariance_per_ell(
+            cl_vector, derivative_vector, ells
+        )
+        got = compute_fisher_matrix_cl_covariance(
+            cl_vector, derivative_vector, ells, f_sky=0.35
+        )
+
+        np.testing.assert_allclose(got, 0.35 * per_ell.sum(axis=0))
+
+    def test_singular_covariance_raise_and_pinv(self):
+        ells = np.array([2.0])
+        cl = np.ones((1, 2, 2))
+        derivatives = np.ones((1, 1, 2, 2))
+        cl_vector = cl_matrix_to_vector(cl)
+        derivative_vector = cl_matrix_to_vector(derivatives)
+
+        with pytest.raises(np.linalg.LinAlgError, match="ell=2.0"):
+            compute_fisher_matrix_cl_covariance(cl_vector, derivative_vector, ells)
+
+        got = compute_fisher_matrix_cl_covariance(
+            cl_vector, derivative_vector, ells, singular="pinv"
+        )
+        assert np.all(np.isfinite(got))
+
+    def test_common_cut_with_no_overlap_raises(self):
+        ells = np.arange(2, 9, dtype=np.float64)
+        cl = np.repeat(np.eye(2)[None], ells.size, axis=0)
+        derivatives = np.ones((1, ells.size, 2, 2))
+
+        with pytest.raises(ValueError, match="no common ell range"):
+            compute_fisher_matrix_cl_covariance(
+                cl_matrix_to_vector(cl),
+                cl_matrix_to_vector(derivatives),
+                ells,
+                ell_min_per_obs=np.array([2.0, 7.0]),
+                ell_max_per_obs=np.array([4.0, 8.0]),
+                ell_cut_mode="common",
+            )
+
+    def test_public_wrapper_routes_cl_covariance_method(self):
+        rng = np.random.default_rng(987)
+        ells = np.arange(2, 7, dtype=np.float64)
+        a = rng.normal(size=(ells.size, 2, 2))
+        cl = np.einsum("eik,ejk->eij", a, a) + 0.3 * np.eye(2)[None]
+        derivatives = np.ones((1, ells.size, 2, 2)) * 0.1
+        observables = [_DummyObservable(), _DummyObservable()]
+
+        got = fisher_matrix(
+            cl,
+            derivatives,
+            ells,
+            observables,  # type: ignore[arg-type]
+            method="cl_covariance",
+            f_sky=0.4,
+        )
+        expected = compute_fisher_matrix_cl_covariance(
+            cl_matrix_to_vector(cl),
+            cl_matrix_to_vector(derivatives),
+            ells,
+            f_sky=0.4,
+        )
+        np.testing.assert_allclose(got, expected)
 
 
 class TestComputeFisherMatrix:

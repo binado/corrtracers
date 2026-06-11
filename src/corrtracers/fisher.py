@@ -11,6 +11,11 @@ import numpy as np
 import numpy.typing as npt
 from numba import njit, prange
 
+from corrtracers.covariance import (
+    cl_matrix_to_vector,
+    cl_pair_indices,
+    cl_pairs_from_mask,
+)
 from corrtracers.params import Parameter, ParameterList
 
 if TYPE_CHECKING:
@@ -331,6 +336,333 @@ def _f_sky_per_obs_from_observables(
         f_sky_per_obs[iobs] = f_sky
 
     return f_sky_per_obs
+
+
+def _pair_lookup_matrix(n_obs: int) -> npt.NDArray[np.int64]:
+    pair_i, pair_j = cl_pair_indices(n_obs)
+    lookup = np.empty((n_obs, n_obs), dtype=np.int64)
+    indices = np.arange(pair_i.size, dtype=np.int64)
+    lookup[pair_i, pair_j] = indices
+    lookup[pair_j, pair_i] = indices
+    return lookup
+
+
+@njit(cache=True)
+def _cholesky_solve_fisher_block(
+    covariance: npt.NDArray[np.float64],
+    jacobian: npt.NDArray[np.float64],
+    out: npt.NDArray[np.float64],
+) -> bool:
+    """Accumulate J.T Cov^-1 J, returning False if Cholesky fails."""
+    n_cls = covariance.shape[0]
+    n_params = jacobian.shape[1]
+    lower = np.zeros((n_cls, n_cls), dtype=np.float64)
+
+    for i in range(n_cls):
+        for j in range(i + 1):
+            value = covariance[i, j]
+            for k in range(j):
+                value -= lower[i, k] * lower[j, k]
+            if i == j:
+                if not np.isfinite(value) or value <= 0.0:
+                    return False
+                lower[i, j] = np.sqrt(value)
+            else:
+                lower[i, j] = value / lower[j, j]
+
+    solved = np.empty((n_cls, n_params), dtype=np.float64)
+    work = np.empty(n_cls, dtype=np.float64)
+    for p in range(n_params):
+        for i in range(n_cls):
+            value = jacobian[i, p]
+            for k in range(i):
+                value -= lower[i, k] * work[k]
+            work[i] = value / lower[i, i]
+
+        for i in range(n_cls - 1, -1, -1):
+            value = work[i]
+            for k in range(i + 1, n_cls):
+                value -= lower[k, i] * solved[k, p]
+            solved[i, p] = value / lower[i, i]
+
+    for p in range(n_params):
+        for q in range(p, n_params):
+            value = 0.0
+            for i in range(n_cls):
+                value += jacobian[i, p] * solved[i, q]
+            out[p, q] = value
+            out[q, p] = value
+    return True
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def _fisher_cl_covariance_per_ell_numba(
+    full_cl_vector: npt.NDArray[np.float64],
+    full_cl_derivatives: npt.NDArray[np.float64],
+    ells: npt.NDArray[np.float64],
+    pair_i: npt.NDArray[np.int64],
+    pair_j: npt.NDArray[np.int64],
+    pair_lookup: npt.NDArray[np.int64],
+    selected_indices: npt.NDArray[np.int64],
+    ell_min_per_selected_cl: npt.NDArray[np.float64],
+    ell_max_per_selected_cl: npt.NDArray[np.float64],
+    fisher_per_ell: npt.NDArray[np.float64],
+    failed: npt.NDArray[np.bool_],
+) -> None:
+    n_ell = full_cl_vector.shape[0]
+    n_selected = selected_indices.shape[0]
+    n_params = full_cl_derivatives.shape[0]
+
+    for ell_idx in prange(n_ell):  # type: ignore[misc]
+        ell = ells[ell_idx]
+        active = np.empty(n_selected, dtype=np.int64)
+        n_active = 0
+        for selected_pos in range(n_selected):
+            if (
+                ell_min_per_selected_cl[selected_pos]
+                <= ell
+                <= ell_max_per_selected_cl[selected_pos]
+            ):
+                active[n_active] = selected_indices[selected_pos]
+                n_active += 1
+
+        fisher_per_ell[ell_idx] = 0.0
+        failed[ell_idx] = False
+        if n_active == 0:
+            continue
+
+        covariance = np.empty((n_active, n_active), dtype=np.float64)
+        jacobian = np.empty((n_active, n_params), dtype=np.float64)
+        cl = full_cl_vector[ell_idx]
+        prefactor = 1.0 / (2.0 * ell + 1.0)
+
+        for a in range(n_active):
+            cl_a = active[a]
+            i = pair_i[cl_a]
+            j = pair_j[cl_a]
+            for p in range(n_params):
+                jacobian[a, p] = full_cl_derivatives[p, ell_idx, cl_a]
+            for b in range(a, n_active):
+                cl_b = active[b]
+                ip = pair_i[cl_b]
+                jp = pair_j[cl_b]
+                value = prefactor * (
+                    cl[pair_lookup[i, ip]] * cl[pair_lookup[j, jp]]
+                    + cl[pair_lookup[i, jp]] * cl[pair_lookup[j, ip]]
+                )
+                covariance[a, b] = value
+                covariance[b, a] = value
+
+        if not _cholesky_solve_fisher_block(
+            covariance, jacobian, fisher_per_ell[ell_idx]
+        ):
+            failed[ell_idx] = True
+
+
+def _prepare_cl_covariance_selection(
+    full_cl_vector: npt.NDArray,
+    ells: npt.NDArray,
+    cl_mask: npt.NDArray[np.bool_] | None,
+    ell_min_per_obs: npt.NDArray | None,
+    ell_max_per_obs: npt.NDArray | None,
+    ell_cut_mode: Literal["per_spectrum", "common"],
+) -> tuple[
+    npt.NDArray[np.int64],
+    npt.NDArray[np.int64],
+    npt.NDArray[np.int64],
+    npt.NDArray[np.float64],
+    npt.NDArray[np.float64],
+]:
+    n_cls = full_cl_vector.shape[1]
+    n_obs = int((np.sqrt(8 * n_cls + 1) - 1) / 2)
+    pair_i, pair_j = cl_pair_indices(n_obs)
+    if pair_i.size != n_cls:
+        raise ValueError(f"full_cl_vector has non-triangular last axis {n_cls}.")
+
+    if cl_mask is None:
+        mask = np.ones(n_cls, dtype=np.bool_)
+    else:
+        mask = np.asarray(cl_mask, dtype=np.bool_)
+        if mask.shape != (n_cls,):
+            raise ValueError(f"cl_mask must have shape {(n_cls,)}, got {mask.shape}.")
+    selected_indices = np.flatnonzero(mask).astype(np.int64)
+    if selected_indices.size == 0:
+        raise ValueError("cl_mask must select at least one spectrum.")
+
+    if ell_min_per_obs is None:
+        obs_min = np.full(n_obs, float(ells[0]), dtype=np.float64)
+    else:
+        obs_min = np.asarray(ell_min_per_obs, dtype=np.float64)
+    if ell_max_per_obs is None:
+        obs_max = np.full(n_obs, float(ells[-1]), dtype=np.float64)
+    else:
+        obs_max = np.asarray(ell_max_per_obs, dtype=np.float64)
+    if obs_min.shape != (n_obs,) or obs_max.shape != (n_obs,):
+        raise ValueError("Per-observable ell limits must have shape (n_obs,).")
+
+    selected_i = pair_i[selected_indices]
+    selected_j = pair_j[selected_indices]
+    selected_min = np.maximum(obs_min[selected_i], obs_min[selected_j])
+    selected_max = np.minimum(obs_max[selected_i], obs_max[selected_j])
+
+    if ell_cut_mode == "common":
+        common_min = float(np.max(selected_min))
+        common_max = float(np.min(selected_max))
+        if common_min > common_max:
+            raise ValueError("Selected spectra have no common ell range.")
+        selected_min[:] = common_min
+        selected_max[:] = common_max
+    elif ell_cut_mode != "per_spectrum":
+        raise ValueError(
+            f"ell_cut_mode must be 'per_spectrum' or 'common', got {ell_cut_mode!r}."
+        )
+
+    return pair_i, pair_j, selected_indices, selected_min, selected_max
+
+
+def _failed_cl_covariance_fisher_block(
+    full_cl_vector: npt.NDArray[np.float64],
+    full_cl_derivatives: npt.NDArray[np.float64],
+    ell_idx: int,
+    ell: float,
+    pair_i: npt.NDArray[np.int64],
+    pair_j: npt.NDArray[np.int64],
+    pair_lookup: npt.NDArray[np.int64],
+    selected_indices: npt.NDArray[np.int64],
+    selected_min: npt.NDArray[np.float64],
+    selected_max: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    active_mask = (selected_min <= ell) & (ell <= selected_max)
+    active = selected_indices[active_mask]
+    covariance = np.empty((active.size, active.size), dtype=np.float64)
+    for a, cl_a in enumerate(active):
+        i, j = pair_i[cl_a], pair_j[cl_a]
+        for b, cl_b in enumerate(active):
+            ip, jp = pair_i[cl_b], pair_j[cl_b]
+            covariance[a, b] = (
+                full_cl_vector[ell_idx, pair_lookup[i, ip]]
+                * full_cl_vector[ell_idx, pair_lookup[j, jp]]
+                + full_cl_vector[ell_idx, pair_lookup[i, jp]]
+                * full_cl_vector[ell_idx, pair_lookup[j, ip]]
+            ) / (2.0 * ell + 1.0)
+    jacobian = full_cl_derivatives[:, ell_idx, active].T
+    return jacobian.T @ np.linalg.pinv(covariance, hermitian=True) @ jacobian
+
+
+def compute_fisher_matrix_cl_covariance_per_ell(
+    full_cl_vector: npt.NDArray,
+    full_cl_derivatives: npt.NDArray,
+    ells: npt.NDArray,
+    *,
+    cl_mask: npt.NDArray[np.bool_] | None = None,
+    ell_min_per_obs: npt.NDArray | None = None,
+    ell_max_per_obs: npt.NDArray | None = None,
+    ell_cut_mode: Literal["per_spectrum", "common"] = "per_spectrum",
+    singular: Literal["raise", "pinv"] = "raise",
+) -> npt.NDArray[np.float64]:
+    """Compute full-sky per-ell Fisher contributions in spectrum space."""
+    if singular not in {"raise", "pinv"}:
+        raise ValueError("singular must be 'raise' or 'pinv'.")
+    if full_cl_vector.ndim != 2 or full_cl_derivatives.ndim != 3:
+        raise ValueError(
+            "Expected vector shapes (n_ell, n_cls) and (n_param, n_ell, n_cls)."
+        )
+    if full_cl_derivatives.shape[1:] != full_cl_vector.shape:
+        raise ValueError("full_cl_derivatives axes must match full_cl_vector.")
+
+    cl_vector = np.asarray(full_cl_vector, dtype=np.float64)
+    derivatives = np.asarray(full_cl_derivatives, dtype=np.float64)
+    ell_array = np.asarray(ells, dtype=np.float64)
+    if ell_array.ndim != 1 or ell_array.size != cl_vector.shape[0]:
+        raise ValueError("ells must be 1D and match the full_cl_vector ell axis.")
+    pair_i, pair_j, selected, selected_min, selected_max = (
+        _prepare_cl_covariance_selection(
+            cl_vector,
+            ell_array,
+            cl_mask,
+            ell_min_per_obs,
+            ell_max_per_obs,
+            ell_cut_mode,
+        )
+    )
+    pair_lookup = _pair_lookup_matrix(pair_i[-1] + 1)
+    fisher_per_ell = np.empty(
+        (ell_array.size, derivatives.shape[0], derivatives.shape[0]),
+        dtype=np.float64,
+    )
+    failed = np.empty(ell_array.size, dtype=np.bool_)
+    _fisher_cl_covariance_per_ell_numba(
+        cl_vector,
+        derivatives,
+        ell_array,
+        pair_i,
+        pair_j,
+        pair_lookup,
+        selected,
+        selected_min,
+        selected_max,
+        fisher_per_ell,
+        failed,
+    )
+
+    failed_indices = np.flatnonzero(failed)
+    if failed_indices.size and singular == "raise":
+        ell_idx = int(failed_indices[0])
+        active_mask = (selected_min <= ell_array[ell_idx]) & (
+            ell_array[ell_idx] <= selected_max
+        )
+        pairs = cl_pairs_from_mask(
+            pair_i[-1] + 1,
+            np.isin(np.arange(pair_i.size), selected[active_mask]),
+        )
+        raise np.linalg.LinAlgError(
+            "Selected C_ell covariance is not positive definite at "
+            f"ell={ell_array[ell_idx]} for active pairs {pairs}."
+        )
+    for ell_idx in failed_indices:
+        fisher_per_ell[ell_idx] = _failed_cl_covariance_fisher_block(
+            cl_vector,
+            derivatives,
+            int(ell_idx),
+            float(ell_array[ell_idx]),
+            pair_i,
+            pair_j,
+            pair_lookup,
+            selected,
+            selected_min,
+            selected_max,
+        )
+    return fisher_per_ell
+
+
+def compute_fisher_matrix_cl_covariance(
+    full_cl_vector: npt.NDArray,
+    full_cl_derivatives: npt.NDArray,
+    ells: npt.NDArray,
+    *,
+    cl_mask: npt.NDArray[np.bool_] | None = None,
+    ell_min_per_obs: npt.NDArray | None = None,
+    ell_max_per_obs: npt.NDArray | None = None,
+    ell_cut_mode: Literal["per_spectrum", "common"] = "per_spectrum",
+    f_sky: float = 1.0,
+    singular: Literal["raise", "pinv"] = "raise",
+) -> npt.NDArray[np.float64]:
+    """Compute a Fisher matrix by solving selected spectrum covariance blocks."""
+    if not (0.0 < f_sky <= 1.0):
+        raise ValueError(f"f_sky must satisfy 0 < f_sky <= 1, got {f_sky}.")
+    return f_sky * np.sum(
+        compute_fisher_matrix_cl_covariance_per_ell(
+            full_cl_vector,
+            full_cl_derivatives,
+            ells,
+            cl_mask=cl_mask,
+            ell_min_per_obs=ell_min_per_obs,
+            ell_max_per_obs=ell_max_per_obs,
+            ell_cut_mode=ell_cut_mode,
+            singular=singular,
+        ),
+        axis=0,
+    )
 
 
 @dataclass
@@ -717,6 +1049,12 @@ class FisherResult:
         parameters: Sequence[Parameter],
         ells: npt.NDArray,
         observables: Sequence["Observable"],
+        *,
+        method: Literal["trace", "cl_covariance"] = "trace",
+        cl_mask: npt.NDArray[np.bool_] | None = None,
+        ell_cut_mode: Literal["per_spectrum", "common"] = "per_spectrum",
+        f_sky: float = 1.0,
+        singular: Literal["raise", "pinv"] = "raise",
     ) -> "FisherResult":
         """
         Compute Fisher result from C_ell derivatives.
@@ -757,6 +1095,11 @@ class FisherResult:
             cl_derivatives=cl_derivatives,
             ells=ells,
             observables=observables,
+            method=method,
+            cl_mask=cl_mask,
+            ell_cut_mode=ell_cut_mode,
+            f_sky=f_sky,
+            singular=singular,
         )
         return cls(
             matrix=matrix,
@@ -770,6 +1113,12 @@ def fisher_matrix(
     cl_derivatives: npt.NDArray,
     ells: npt.NDArray,
     observables: Sequence["Observable"],
+    *,
+    method: Literal["trace", "cl_covariance"] = "trace",
+    cl_mask: npt.NDArray[np.bool_] | None = None,
+    ell_cut_mode: Literal["per_spectrum", "common"] = "per_spectrum",
+    f_sky: float = 1.0,
+    singular: Literal["raise", "pinv"] = "raise",
 ) -> npt.NDArray:
     """
     Compute Fisher Matrix from C_ell derivatives.
@@ -801,6 +1150,23 @@ def fisher_matrix(
     ell_min_per_obs, ell_max_per_obs = _ell_limits_from_observables(
         ells=ells, n_obs=n_obs, observables=observables
     )
+    if method == "cl_covariance":
+        return compute_fisher_matrix_cl_covariance(
+            cl_matrix_to_vector(cl_matrix),
+            cl_matrix_to_vector(cl_derivatives),
+            ells,
+            cl_mask=cl_mask,
+            ell_min_per_obs=ell_min_per_obs,
+            ell_max_per_obs=ell_max_per_obs,
+            ell_cut_mode=ell_cut_mode,
+            f_sky=f_sky,
+            singular=singular,
+        )
+    if method != "trace":
+        raise ValueError(f"Unknown Fisher method {method!r}.")
+    if cl_mask is not None:
+        raise ValueError("cl_mask is only supported by method='cl_covariance'.")
+
     f_sky_per_obs = _f_sky_per_obs_from_observables(
         observables=observables, n_obs=n_obs
     )
@@ -834,7 +1200,9 @@ def compute_fisher_matrix_masked(
     n_params = cl_derivatives.shape[0]
     n_obs = cl_matrix.shape[-1]
     if np.isscalar(f_sky_per_obs):
-        f_sky_arr = np.full(n_obs, float(f_sky_per_obs), dtype=np.float64)
+        f_sky_arr = np.full(
+            n_obs, np.asarray(f_sky_per_obs, dtype=np.float64).item(), dtype=np.float64
+        )
     else:
         f_sky_arr = np.asarray(f_sky_per_obs, dtype=np.float64)
         if f_sky_arr.shape != (n_obs,):
@@ -923,6 +1291,12 @@ def compute_fisher_analysis(
     ells: npt.NDArray,
     parameters: ParameterList,
     observables: Sequence["Observable"],
+    *,
+    method: Literal["trace", "cl_covariance"] = "trace",
+    cl_mask: npt.NDArray[np.bool_] | None = None,
+    ell_cut_mode: Literal["per_spectrum", "common"] = "per_spectrum",
+    f_sky: float = 1.0,
+    singular: Literal["raise", "pinv"] = "raise",
 ) -> FisherResult:
     """
     Compute complete Fisher analysis from ParameterList.
@@ -977,4 +1351,9 @@ def compute_fisher_analysis(
         parameters=active_params,
         ells=ells,
         observables=observables,
+        method=method,
+        cl_mask=cl_mask,
+        ell_cut_mode=ell_cut_mode,
+        f_sky=f_sky,
+        singular=singular,
     )
