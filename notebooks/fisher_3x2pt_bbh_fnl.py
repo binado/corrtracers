@@ -19,7 +19,7 @@ import tomllib
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator, Literal, Sequence, cast
+from typing import Callable, Iterator, Literal, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -685,39 +685,53 @@ density_kernels_png_lens = [
 
 # %%
 # Observables
-obs_wl_source = [
-    WeakLensing(
-        survey,
-        kernels=[wl_kernel],
-        shape_noise=settings.weak_lensing.shape_noise,
-        ell_min=bin.ell_min + 1,
-        ell_max=bin.ell_max - 1,
+# Per-bin surveys are built for every observable so shot/shape noise uses the
+# per-bin count. include_relativistic_counts only toggles the extra kernels.
+sky_area_lsst = settings.survey.survey_sky_fraction * 4 * np.pi
+obs_wl_source = []
+for wl_kernel, bin in zip(wl_kernels_source, lsst_source_samples_bins, strict=True):
+    dn_dz_source = bin.dn_dz_unnorm_photoz_selected(
+        z_source,
+        source_nz,
+        settings.survey.survey_sky_fraction,
     )
-    for wl_kernel, bin in zip(wl_kernels_source, lsst_source_samples_bins, strict=True)
-]
-# Lens galaxies: shared survey (density-only) or per-bin survey + RSD + lensing
-if settings.survey.include_relativistic_counts:
-    s_poly_gal = PolynomialMagnificationBias()
-    sky_area_lsst = settings.survey.survey_sky_fraction * 4 * np.pi
-    obs_g_lens = []
-    for bin, _bias_param, density_kernel, density_kernel_png in zip(
-        lsst_lens_samples_bins,
-        galaxy_bias_params_lens,
-        density_kernels_lens,
-        density_kernels_png_lens,
-        strict=True,
-    ):
-        dn_dz = bin.dn_dz_unnorm_photoz_selected(
-            z_lens,
-            lens_nz,
-            settings.survey.survey_sky_fraction,
+    survey_source = NumberCountsSurvey(
+        f"LSST source bin {bin.bin}",
+        z_source,
+        dn_dz_source,
+        sky_area_lsst,
+    )
+    obs_wl_source.append(
+        WeakLensing(
+            survey_source,
+            kernels=[wl_kernel],
+            shape_noise=settings.weak_lensing.shape_noise,
+            ell_min=bin.ell_min + 1,
+            ell_max=bin.ell_max - 1,
         )
-        survey_lens = NumberCountsSurvey(
-            f"LSST lens bin {bin.bin}",
-            z_lens,
-            dn_dz,
-            sky_area_lsst,
-        )
+    )
+
+s_poly_gal = PolynomialMagnificationBias()
+obs_g_lens = []
+for bin, density_kernel, density_kernel_png in zip(
+    lsst_lens_samples_bins,
+    density_kernels_lens,
+    density_kernels_png_lens,
+    strict=True,
+):
+    dn_dz = bin.dn_dz_unnorm_photoz_selected(
+        z_lens,
+        lens_nz,
+        settings.survey.survey_sky_fraction,
+    )
+    survey_lens = NumberCountsSurvey(
+        f"LSST lens bin {bin.bin}",
+        z_lens,
+        dn_dz,
+        sky_area_lsst,
+    )
+    kernels_gc: list[Kernel] = [density_kernel, density_kernel_png]
+    if settings.survey.include_relativistic_counts:
         s_gal = Parameter(
             name=f"s_gal_lens_{bin.bin}",
             value=float(s_poly_gal(np.array([bin.zc]))[0]),
@@ -725,38 +739,18 @@ if settings.survey.include_relativistic_counts:
             latex_label=rf"s^{{\mathrm{{gal}}}}_{{{bin.bin}}}",
             is_active=False,
         )
-        kernels_gc = cast(
-            list[Kernel],
-            [
-                density_kernel,
-                density_kernel_png,
-                RSDKernel.from_survey(survey_lens),
-                GalaxyLensingKernel.from_survey(survey_lens, s=s_gal),
-            ],
-        )
-        obs_g_lens.append(
-            GalaxyClustering(
-                survey_lens,
-                kernels=kernels_gc,
-                ell_min=bin.ell_min + 1,
-                ell_max=bin.ell_max - 1,
-            )
-        )
-else:
-    obs_g_lens = [
+        kernels_gc += [
+            RSDKernel.from_survey(survey_lens),
+            GalaxyLensingKernel.from_survey(survey_lens, s=s_gal),
+        ]
+    obs_g_lens.append(
         GalaxyClustering(
-            survey,
-            kernels=[density_kernel, density_kernel_png],
+            survey_lens,
+            kernels=kernels_gc,
             ell_min=bin.ell_min + 1,
             ell_max=bin.ell_max - 1,
         )
-        for density_kernel, density_kernel_png, bin in zip(
-            density_kernels_lens,
-            density_kernels_png_lens,
-            lsst_lens_samples_bins,
-            strict=True,
-        )
-    ]
+    )
 
 logger.info(
     "Created %d LSST observables (%d WL, %d GC lens)",
@@ -1188,18 +1182,17 @@ plot_bbh_window_functions(bbh_kernels_setup)
 # ### BBH observables
 
 # %%
-nz_bbh = normalized_bbh_number_density(z_bbh, cosmology) * effective_bbh_n_events
-bbh_survey = NumberCountsSurvey("BBH", z_bbh, nz_bbh, 4 * np.pi)
-if settings.survey.include_relativistic_counts:
-    s_gw = gw_magnification_bias_s(settings.bbh.network_includes_ce)
-    obs_bbh = []
-    for kernel, kernel_png, bin in zip(
-        bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
-    ):
-        dn_dz = bin.dn_dz_unnorm_distance_selected(
-            z_bbh, cosmology, bbh_distance_uncertainty
-        )
-        survey_bbh = NumberCountsSurvey("BBH", z_bbh, dn_dz, 4 * np.pi)
+s_gw = gw_magnification_bias_s(settings.bbh.network_includes_ce)
+obs_bbh = []
+for kernel, kernel_png, bin in zip(
+    bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
+):
+    dn_dz = bin.dn_dz_unnorm_distance_selected(
+        z_bbh, cosmology, bbh_distance_uncertainty
+    )
+    survey_bbh = NumberCountsSurvey("BBH", z_bbh, dn_dz, 4 * np.pi)
+    kernels_bbh: list[Kernel] = [kernel, kernel_png]
+    if settings.survey.include_relativistic_counts:
         s_bbh = Parameter(
             name=f"s_bbh_{bin.bin}",
             value=float(s_gw(np.array([bin.zc]))[0]),
@@ -1207,33 +1200,14 @@ if settings.survey.include_relativistic_counts:
             latex_label=rf"s^{{\mathrm{{GW}}}}_{{{bin.bin}}}",
             is_active=False,
         )
-        kernels_bbh = cast(
-            list[Kernel],
-            [
-                kernel,
-                kernel_png,
-                RSDKernel.from_survey(survey_bbh),
-                GalaxyLensingKernel.from_survey(survey_bbh, s=s_bbh),
-            ],
-        )
-        obs_bbh.append(
-            BinaryBlackHoleClustering(
-                survey_bbh,
-                kernels_bbh,
-                sky_area_uncertainty=(
-                    settings.bbh.sky_area_uncertainty_deg2
-                    if settings.bbh.apply_damping
-                    else None
-                ),
-                ell_min=bin.ell_min + 1,
-                ell_max=bin.ell_max - 1,
-            )
-        )
-else:
-    obs_bbh = [
+        kernels_bbh += [
+            RSDKernel.from_survey(survey_bbh),
+            GalaxyLensingKernel.from_survey(survey_bbh, s=s_bbh),
+        ]
+    obs_bbh.append(
         BinaryBlackHoleClustering(
-            bbh_survey,
-            [kernel, kernel_png],
+            survey_bbh,
+            kernels_bbh,
             sky_area_uncertainty=(
                 settings.bbh.sky_area_uncertainty_deg2
                 if settings.bbh.apply_damping
@@ -1242,10 +1216,7 @@ else:
             ell_min=bin.ell_min + 1,
             ell_max=bin.ell_max - 1,
         )
-        for kernel, kernel_png, bin in zip(
-            bbh_kernels_setup, bbh_png_kernels_setup, bbh_bins_setup, strict=True
-        )
-    ]
+    )
 
 # %% [markdown]
 # ## CMB Lensing
