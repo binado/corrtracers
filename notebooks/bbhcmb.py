@@ -1473,25 +1473,3 @@ schur_parameter_df.to_csv(
     settings.output_dir / "schur_complement_parameter_comparison.csv",
     index=False,
 )
-
-
-# %%
-plot_corner(
-    [aa_no_bias],
-    ["AA: BBH auto"],
-    output_file=settings.output_dir / "corner_aa.png",
-)
-
-# %%
-plot_corner(
-    [ab_no_bias],
-    ["AB: BBH-CMB cross"],
-    output_file=settings.output_dir / "corner_ab.png",
-)
-
-# %%
-plot_corner(
-    [aa_ab_no_bias],
-    ["AA+AB: correlated"],
-    output_file=settings.output_dir / "corner_aa_ab.png",
-)
