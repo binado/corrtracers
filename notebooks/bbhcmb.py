@@ -166,6 +166,7 @@ class NotebookSettings:
     lmax: int = 1100
     kmin: float = 1.0e-4
     kmax: float = 20.0
+    relative_finite_difference: float = 1.0e-3
     observation_time_years: float = 5.0
     gw_sigma_ln_dL_floor: float = 0.05
     gw_sigma_ln_dL_slope: float = 0.025
@@ -1116,9 +1117,14 @@ def compute_multitracer_fisher_results(
     cl_matrix: np.ndarray,
     ells: np.ndarray,
     context: Callable[[str, float], AbstractContextManager[CAMBCosmology]],
+    relative_finite_difference: float,
 ) -> dict[str, FisherResult]:
     _, cl_derivatives = angular_cl_derivatives(
-        parameters, integrator=angular_cl_integrator, cosmology_context=context
+        parameters,
+        integrator=angular_cl_integrator,
+        delta=relative_finite_difference,
+        relative=True,
+        cosmology_context=context,
     )
 
     n_bbh = len(observables) - 1
@@ -1146,6 +1152,7 @@ fisher_analyses = compute_multitracer_fisher_results(
     cl_matrix=cl_matrix_full,
     ells=ells,
     context=cosmology_context,
+    relative_finite_difference=settings.relative_finite_difference,
 )
 aa_analysis = fisher_analyses["AA"]
 ab_analysis = fisher_analyses["AB"]
