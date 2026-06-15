@@ -165,25 +165,23 @@ def _cl_covariance_reference(
     return out
 
 
-def _multitracer_cross_reference(
+def _multitracer_selected_reference(
     cl_matrix: np.ndarray,
     cl_derivatives: np.ndarray,
     ells: np.ndarray,
-    group_a: list[int],
-    group_b: list[int],
+    selected_pairs: list[tuple[int, int]],
     observables,
 ) -> np.ndarray:
-    """Reference AB-only Fisher using an explicit active covariance."""
+    """Reference selected-spectrum Fisher using an explicit active covariance."""
     out = np.zeros((cl_derivatives.shape[0], cl_derivatives.shape[0]))
     for ell_idx, ell in enumerate(ells):
         pairs = [
-            (a, b)
-            for a in group_a
-            for b in group_b
-            if (observables[a].ell_min is None or ell >= observables[a].ell_min)
-            and (observables[a].ell_max is None or ell <= observables[a].ell_max)
-            and (observables[b].ell_min is None or ell >= observables[b].ell_min)
-            and (observables[b].ell_max is None or ell <= observables[b].ell_max)
+            (i, j)
+            for i, j in selected_pairs
+            if (observables[i].ell_min is None or ell >= observables[i].ell_min)
+            and (observables[i].ell_max is None or ell <= observables[i].ell_max)
+            and (observables[j].ell_min is None or ell >= observables[j].ell_min)
+            and (observables[j].ell_max is None or ell <= observables[j].ell_max)
         ]
         if not pairs:
             continue
@@ -358,6 +356,7 @@ class TestMultitracerFisher:
             group_a,
             group_b,
             observables,  # type: ignore[arg-type]
+            singular="pinv",
         )
 
         a = np.asarray(group_a)
@@ -380,14 +379,28 @@ class TestMultitracerFisher:
             ells,
             observables,  # type: ignore[arg-type]
         )
-        expected_cross = _multitracer_cross_reference(
-            cl, derivatives, ells, group_a, group_b, observables
+        cross_pairs = [(i, j) for i in group_a for j in group_b]
+        aa_pairs = [
+            (group_a[i], group_a[j])
+            for i in range(len(group_a))
+            for j in range(i, len(group_a))
+        ]
+        expected_cross = _multitracer_selected_reference(
+            cl, derivatives, ells, cross_pairs, observables
+        )
+        expected_aa_cross = _multitracer_selected_reference(
+            cl, derivatives, ells, aa_pairs + cross_pairs, observables
         )
 
         np.testing.assert_allclose(got.aa, expected_aa, rtol=1e-11, atol=1e-11)
         np.testing.assert_allclose(got.cross, expected_cross, rtol=1e-11, atol=1e-11)
+        np.testing.assert_allclose(
+            got.aa_cross, expected_aa_cross, rtol=1e-11, atol=1e-11
+        )
         np.testing.assert_allclose(got.bb, expected_bb, rtol=1e-11, atol=1e-11)
         np.testing.assert_allclose(got.joint, expected_joint, rtol=1e-11, atol=1e-11)
+        assert not np.allclose(got.aa_cross, got.aa + got.cross)
+        assert not np.allclose(got.aa_cross, got.joint)
 
     def test_singular_cross_covariance_raise_and_pinv(self):
         ells = np.array([2.0])
@@ -419,6 +432,40 @@ class TestMultitracerFisher:
                 singular="pinv",
             )
         assert np.all(np.isfinite(got.cross))
+        assert np.all(np.isfinite(got.aa_cross))
+
+    def test_singular_aa_cross_covariance_raise_and_pinv(self):
+        ells = np.array([2.0])
+        cl = np.ones((1, 2, 2))
+        derivatives = np.ones((1, 1, 2, 2))
+        observables = [_DummyObservable() for _ in range(2)]
+
+        with (
+            pytest.warns(UserWarning),
+            pytest.raises(
+                np.linalg.LinAlgError, match=r"AA\+AB C_ell covariance.*ell=2.0"
+            ),
+        ):
+            parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                [0],
+                [1],
+                observables,  # type: ignore[arg-type]
+            )
+
+        with pytest.warns(UserWarning):
+            got = parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                [0],
+                [1],
+                observables,  # type: ignore[arg-type]
+                singular="pinv",
+            )
+        assert np.all(np.isfinite(got.aa_cross))
 
     @pytest.mark.parametrize(
         ("group_a", "group_b", "match"),
