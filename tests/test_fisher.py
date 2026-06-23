@@ -1,6 +1,8 @@
 """Tests for Fisher matrix computation."""
 
 import json
+from dataclasses import FrozenInstanceError
+from typing import Sequence, cast
 
 import h5py
 import numpy as np
@@ -13,14 +15,17 @@ from corrtracers.covariance import (
 )
 from corrtracers.fisher import (
     FisherResult,
+    MatrixInverseResult,
     compute_fisher_analysis,
     compute_fisher_matrix,
     compute_fisher_matrix_cl_covariance,
     compute_fisher_matrix_cl_covariance_per_ell,
     fisher_matrix,
+    invert_matrix,
     parameter_multitracer_fisher_matrices,
 )
-from corrtracers.params import CosmologyParams, Parameter, ParameterList
+from corrtracers.observables import Observable
+from corrtracers.params import CosmologyParams, Parameter, ParameterList, ParameterType
 from tests._helpers import (
     make_galaxy_observable,
     make_number_counts_survey,
@@ -43,7 +48,7 @@ class _DummyObservable:
 def _parameter(
     name: str,
     value: float,
-    parameter_type: str = "cosmology",
+    parameter_type: ParameterType = "cosmology",
     *,
     is_active: bool = True,
 ) -> Parameter:
@@ -54,6 +59,10 @@ def _parameter(
         latex_label=rf"${name}$",
         is_active=is_active,
     )
+
+
+def _dummy_observables(count: int) -> Sequence[Observable]:
+    return cast("Sequence[Observable]", [_DummyObservable() for _ in range(count)])
 
 
 def _masked_fisher_reference(
@@ -594,6 +603,100 @@ class TestComputeFisherMatrix:
         np.testing.assert_allclose(fisher_half, 0.5 * fisher_full, rtol=1e-10)
 
 
+class TestInvertMatrix:
+    """Tests for the public matrix inversion helper."""
+
+    def test_inv_matches_numpy_inverse(self):
+        """Direct inversion should match NumPy for well-conditioned matrices."""
+        matrix = np.array([[100.0, 10.0], [10.0, 50.0]])
+
+        result = invert_matrix(matrix, method="inv", normalize=False)
+
+        assert isinstance(result, MatrixInverseResult)
+        np.testing.assert_allclose(
+            result.inverse,
+            np.linalg.inv(matrix),
+            rtol=1e-12,
+            atol=0.0,
+        )
+        assert result.condition_number == pytest.approx(np.linalg.cond(matrix))
+        assert result.residual == pytest.approx(0.0, abs=1e-14)
+
+    def test_cholesky_matches_numpy_inverse(self):
+        """Cholesky inversion should match NumPy for positive-definite matrices."""
+        matrix = np.array([[4.0, 1.0], [1.0, 3.0]])
+
+        result = invert_matrix(matrix, method="cholesky")
+
+        np.testing.assert_allclose(
+            result.inverse,
+            np.linalg.inv(matrix),
+            rtol=1e-12,
+            atol=0.0,
+        )
+
+    def test_pinv_matches_numpy_pinv_for_singular_matrix(self):
+        """Pseudo-inverse should handle singular matrices."""
+        matrix = np.array([[1.0, 0.0], [0.0, 0.0]])
+        rcond = np.finfo(np.float64).eps * max(matrix.shape)
+
+        result = invert_matrix(matrix, method="pinv")
+
+        expected = np.linalg.pinv(matrix, rcond=rcond, hermitian=True)
+        np.testing.assert_allclose(result.inverse, expected, rtol=1e-12, atol=0.0)
+
+    def test_inv_failure_raises(self):
+        """Direct inversion should raise for singular matrices."""
+        matrix = np.array([[1.0, 0.0], [0.0, 0.0]])
+
+        with pytest.raises(np.linalg.LinAlgError):
+            invert_matrix(matrix, method="inv")
+
+    def test_cholesky_failure_raises(self):
+        """Cholesky inversion should raise for non-positive-definite matrices."""
+        matrix = np.array([[1.0, 0.0], [0.0, -1.0]])
+
+        with pytest.raises(np.linalg.LinAlgError):
+            invert_matrix(matrix, method="cholesky")
+
+    def test_symmetrize_and_normalize_options_are_independent(self):
+        """Symmetrization and normalization should be independently configurable."""
+        matrix = np.array([[4.0, 2.0], [1.0, 3.0]])
+
+        no_sym = invert_matrix(matrix, method="inv", symmetrize=False, normalize=False)
+        sym = invert_matrix(matrix, method="inv", symmetrize=True, normalize=False)
+        normalized = invert_matrix(
+            matrix, method="inv", symmetrize=False, normalize=True
+        )
+
+        np.testing.assert_allclose(no_sym.inverse, np.linalg.inv(matrix), rtol=1e-12)
+        np.testing.assert_allclose(
+            sym.inverse,
+            np.linalg.inv(0.5 * (matrix + matrix.T)),
+            rtol=1e-12,
+        )
+        np.testing.assert_allclose(
+            normalized.inverse, np.linalg.inv(matrix), rtol=1e-12
+        )
+
+    def test_result_is_frozen(self):
+        """MatrixInverseResult should be immutable."""
+        result = invert_matrix(np.array([[2.0, 0.0], [0.0, 3.0]]))
+
+        with pytest.raises(FrozenInstanceError):
+            setattr(result, "condition_number", 1.0)
+
+    def test_invalid_method_raises(self):
+        """Unknown inversion methods should raise ValueError."""
+        with pytest.raises(ValueError, match="Unknown matrix inversion method"):
+            invert_matrix(np.eye(2), method="unknown")  # type: ignore[arg-type]
+
+    def test_non_square_matrix_raises(self):
+        """Only square matrices should be accepted."""
+        with pytest.raises(ValueError, match="matrix must be square"):
+            invert_matrix(np.ones((2, 3)))
+
+
 class TestFisherResult:
     """Tests for FisherResult dataclass."""
 
@@ -663,7 +766,7 @@ class TestFisherResult:
         expected = np.linalg.inv(fisher_matrix)
         np.testing.assert_allclose(cov, expected, rtol=1e-12, atol=0.0)
 
-    def test_covariance_ill_conditioned_uses_inverse_with_warning(self):
+    def test_covariance_ill_conditioned_uses_inverse(self):
         """Ill-conditioned but invertible Fisher should preserve weak modes."""
         fisher_matrix = np.array([[1.0, 0.0], [0.0, 1e-14]])
         result = FisherResult(
@@ -675,13 +778,12 @@ class TestFisherResult:
             ells=np.arange(2, 10),
         )
 
-        with pytest.warns(RuntimeWarning, match="ill-conditioned"):
-            cov = result.covariance()
+        cov = result.covariance()
         expected = np.linalg.inv(fisher_matrix)
         np.testing.assert_allclose(cov, expected, rtol=1e-10, atol=0.0)
 
-    def test_covariance_singular_uses_pinv(self):
-        """Singular Fisher matrix should fall back to pseudo-inverse."""
+    def test_covariance_singular_direct_inverse_raises(self):
+        """Singular Fisher matrices should raise with the default direct inverse."""
         fisher_matrix = np.array([[1.0, 0.0], [0.0, 0.0]])
         result = FisherResult(
             matrix=fisher_matrix,
@@ -692,8 +794,22 @@ class TestFisherResult:
             ells=np.arange(2, 10),
         )
 
-        with pytest.warns(RuntimeWarning, match="pseudo-inverse"):
-            cov = result.covariance()
+        with pytest.raises(np.linalg.LinAlgError):
+            result.covariance()
+
+    def test_covariance_singular_pinv_method(self):
+        """Singular Fisher matrices can explicitly use pseudo-inverse."""
+        fisher_matrix = np.array([[1.0, 0.0], [0.0, 0.0]])
+        result = FisherResult(
+            matrix=fisher_matrix,
+            parameters=(
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("Omega_c", 0.25, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        cov = result.covariance(method="pinv")
         expected = np.linalg.pinv(fisher_matrix, rcond=np.finfo(np.float64).eps * 2)
         np.testing.assert_allclose(cov, expected, rtol=1e-12, atol=0.0)
 
@@ -823,7 +939,7 @@ class TestFisherResult:
                 cl_matrix=cl_matrix,
                 parameters=[_parameter("h", 0.67, "cosmology")],
                 ells=ells,
-                observables=[_DummyObservable(), _DummyObservable()],
+                observables=_dummy_observables(2),
             )
 
     def test_from_derivatives_requires_observables(self):
@@ -1315,7 +1431,7 @@ class TestComputeFisherAnalysis:
                 cl_matrix=cl_matrix,
                 ells=ells,
                 parameters=param_list,
-                observables=[_DummyObservable(), _DummyObservable()],
+                observables=_dummy_observables(2),
             )
 
     def test_error_message_contains_parameter_info(
@@ -1345,7 +1461,7 @@ class TestComputeFisherAnalysis:
                 cl_matrix=cl_matrix,
                 ells=ells,
                 parameters=param_list,
-                observables=[_DummyObservable(), _DummyObservable()],
+                observables=_dummy_observables(2),
             )
 
         error_msg = str(exc_info.value)

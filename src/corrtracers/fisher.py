@@ -12,11 +12,15 @@ import numpy.typing as npt
 from numba import njit, prange
 
 from corrtracers._linalg import (
+    MatrixInverseResult as MatrixInverseResult,
+)
+from corrtracers._linalg import (
+    MatrixInversionMethod,
     _diagonal_equilibrate_symmetric,
-    _invert_symmetric_matrix_stabilized,
     _symmetrize_matrix,
     invert_cl_matrix,
     invert_cl_matrix_masked,
+    invert_matrix,
 )
 from corrtracers.covariance import (
     _pair_lookup_matrix,
@@ -832,53 +836,30 @@ class FisherResult:
     def covariance(
         self,
         *,
-        condition_threshold: float = 1e10,
+        method: MatrixInversionMethod = "inv",
+        symmetrize: bool = True,
+        normalize: bool = True,
         rcond: float | None = None,
-        inverse_residual_threshold: float = 1e-6,
     ) -> npt.NDArray:
         """
         Compute parameter covariance matrix.
 
-        This method uses a numerically robust strategy:
-        - attempt a direct inverse first and validate it via residual
-        - fall back to pseudo-inverse only if direct inversion fails or is unstable
-        - report ill-conditioning through warnings, without automatically discarding
-          weak-but-finite modes
+        This method delegates to :func:`invert_matrix` and returns only the
+        inverse matrix. Use :func:`invert_matrix` directly to access condition
+        number and residual diagnostics.
 
         Returns
         -------
         npt.NDArray
             Covariance matrix derived from the Fisher matrix.
         """
-        if rcond is None:
-            # Align with numpy's machine-precision scale by default.
-            rcond = np.finfo(np.float64).eps * max(self.matrix.shape)
-
-        return _invert_symmetric_matrix_stabilized(
+        return invert_matrix(
             self.matrix,
-            condition_threshold=condition_threshold,
+            method=method,
+            symmetrize=symmetrize,
+            normalize=normalize,
             rcond=rcond,
-            inverse_residual_threshold=inverse_residual_threshold,
-            ill_conditioned_warning=(
-                "Fisher matrix is ill-conditioned "
-                "(cond={cond:.3e}, scaled_cond={scaled_cond:.3e}), "
-                "but stabilized solve after symmetrization and diagonal "
-                "scaling is acceptable "
-                "(||F F^-1 - I||_inf={residual:.3e})."
-            ),
-            unstable_warning=(
-                "Stabilized Fisher solve appears numerically unstable "
-                "(||F F^-1 - I||_inf={residual:.3e} > "
-                "{inverse_residual_threshold:.3e}); using pseudo-inverse on "
-                "the symmetrized diagonally scaled Fisher matrix with "
-                "rcond={rcond:.3e}."
-            ),
-            failed_warning=(
-                "Stabilized Fisher solve failed "
-                "({error}); using pseudo-inverse on the symmetrized diagonally "
-                "scaled Fisher matrix with rcond={rcond:.3e}."
-            ),
-        )
+        ).inverse
 
     def marginalized_errors(self) -> dict[str, float]:
         """
@@ -1142,31 +1123,9 @@ class FisherResult:
         else:
             cov = self.covariance()
             reduced_covariance = cov[np.ix_(keep_indices, keep_indices)]
-            reduced_matrix = _invert_symmetric_matrix_stabilized(
+            reduced_matrix = invert_matrix(
                 reduced_covariance,
-                condition_threshold=1e10,
-                rcond=np.finfo(np.float64).eps * max(reduced_covariance.shape),
-                inverse_residual_threshold=1e-6,
-                ill_conditioned_warning=(
-                    "Reduced covariance block is ill-conditioned "
-                    "(cond={cond:.3e}, scaled_cond={scaled_cond:.3e}), "
-                    "but stabilized solve after symmetrization and diagonal "
-                    "scaling is acceptable "
-                    "(||C F - I||_inf={residual:.3e})."
-                ),
-                unstable_warning=(
-                    "Stabilized reduced-covariance solve appears numerically unstable "
-                    "(||C F - I||_inf={residual:.3e} > "
-                    "{inverse_residual_threshold:.3e}); using pseudo-inverse on "
-                    "the symmetrized diagonally scaled covariance block with "
-                    "rcond={rcond:.3e}."
-                ),
-                failed_warning=(
-                    "Stabilized reduced-covariance solve failed "
-                    "({error}); using pseudo-inverse on the symmetrized diagonally "
-                    "scaled covariance block with rcond={rcond:.3e}."
-                ),
-            )
+            ).inverse
         return FisherResult(
             matrix=reduced_matrix,
             parameters=tuple(self.parameters[i] for i in keep_indices),
@@ -1332,9 +1291,8 @@ def compute_fisher_matrix_masked(
     n_params = cl_derivatives.shape[0]
     n_obs = cl_matrix.shape[-1]
     if np.isscalar(f_sky_per_obs):
-        f_sky_arr = np.full(
-            n_obs, np.asarray(f_sky_per_obs, dtype=np.float64).item(), dtype=np.float64
-        )
+        f_sky_scalar = float(np.asarray(f_sky_per_obs, dtype=np.float64).item())
+        f_sky_arr = np.full(n_obs, f_sky_scalar, dtype=np.float64)
     else:
         f_sky_arr = np.asarray(f_sky_per_obs, dtype=np.float64)
         if f_sky_arr.shape != (n_obs,):

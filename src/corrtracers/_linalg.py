@@ -1,10 +1,23 @@
 """Private linear-algebra helpers for Fisher matrix conditioning and C_ell inversion."""
 
 import warnings
+from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 from numba import njit, prange
+
+MatrixInversionMethod = Literal["cholesky", "inv", "pinv"]
+
+
+@dataclass(frozen=True)
+class MatrixInverseResult:
+    """Matrix inverse with diagnostic metadata."""
+
+    inverse: npt.NDArray[np.float64]
+    condition_number: float
+    residual: float
 
 
 def _symmetrize_matrix(matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.float64]:
@@ -13,19 +26,27 @@ def _symmetrize_matrix(matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.float
     return 0.5 * (matrix + matrix.T)
 
 
-def _diagonal_equilibrate_symmetric(
+def _diagonal_equilibrate(
     matrix: npt.NDArray[np.floating],
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Symmetrize and diagonally equilibrate a Fisher-like matrix."""
-    symmetric = _symmetrize_matrix(matrix)
-    diag_abs = np.abs(np.diag(symmetric))
+    """Diagonally equilibrate a square matrix."""
+    matrix = np.asarray(matrix, dtype=np.float64)
+    diag_abs = np.abs(np.diag(matrix))
     diag_scale_floor = np.finfo(np.float64).eps * max(
         float(np.max(diag_abs, initial=0.0)),
         1.0,
     )
     scales = np.sqrt(np.maximum(diag_abs, diag_scale_floor))
     inv_scales = 1.0 / scales
-    scaled = symmetric * inv_scales[:, None] * inv_scales[None, :]
+    scaled = matrix * inv_scales[:, None] * inv_scales[None, :]
+    return matrix, scaled, scales
+
+
+def _diagonal_equilibrate_symmetric(
+    matrix: npt.NDArray[np.floating],
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Symmetrize and diagonally equilibrate a Fisher-like matrix."""
+    symmetric, scaled, scales = _diagonal_equilibrate(_symmetrize_matrix(matrix))
     return symmetric, _symmetrize_matrix(scaled), scales
 
 
@@ -36,61 +57,68 @@ def _map_scaled_covariance_to_original(
     """Map covariance from diagonally scaled space back to original coordinates."""
     inv_scales = 1.0 / np.asarray(scales, dtype=np.float64)
     covariance = np.asarray(covariance_scaled, dtype=np.float64)
-    return _symmetrize_matrix(covariance * inv_scales[:, None] * inv_scales[None, :])
+    return covariance * inv_scales[:, None] * inv_scales[None, :]
 
 
-def _invert_symmetric_matrix_stabilized(
+def invert_matrix(
     matrix: npt.NDArray[np.floating],
     *,
-    condition_threshold: float,
-    rcond: float,
-    inverse_residual_threshold: float,
-    ill_conditioned_warning: str,
-    unstable_warning: str,
-    failed_warning: str,
-) -> npt.NDArray[np.float64]:
-    """Invert a symmetric matrix using equilibration, solve, and scaled pinv fallback."""
-    symmetric, scaled, scales = _diagonal_equilibrate_symmetric(matrix)
-    cond = float(np.linalg.cond(symmetric))
-    scaled_cond = float(np.linalg.cond(scaled))
-    identity = np.eye(symmetric.shape[0], dtype=np.float64)
+    method: MatrixInversionMethod = "inv",
+    symmetrize: bool = True,
+    normalize: bool = True,
+    rcond: float | None = None,
+) -> MatrixInverseResult:
+    """Invert a matrix and return diagnostic metadata."""
+    original = np.asarray(matrix, dtype=np.float64)
+    if original.ndim != 2 or original.shape[0] != original.shape[1]:
+        raise ValueError(f"matrix must be square; got shape {original.shape}.")
 
-    try:
-        inverse_scaled = np.linalg.solve(scaled, identity)
-        inverse = _map_scaled_covariance_to_original(inverse_scaled, scales)
-        residual = float(np.linalg.norm(symmetric @ inverse - identity, ord=np.inf))
+    if rcond is None:
+        rcond = np.finfo(np.float64).eps * max(original.shape)
 
-        if np.isfinite(residual) and residual <= inverse_residual_threshold:
-            if (
-                not np.isfinite(cond)
-                or cond > condition_threshold
-                or not np.isfinite(scaled_cond)
-                or scaled_cond > condition_threshold
-            ):
-                warnings.warn(
-                    ill_conditioned_warning.format(
-                        cond=cond,
-                        scaled_cond=scaled_cond,
-                        residual=residual,
-                        condition_threshold=condition_threshold,
-                    ),
-                    RuntimeWarning,
-                )
-            return inverse
+    processed = _symmetrize_matrix(original) if symmetrize else np.array(original)
+    if normalize:
+        _, matrix_to_invert, scales = _diagonal_equilibrate(processed)
+        if symmetrize:
+            matrix_to_invert = _symmetrize_matrix(matrix_to_invert)
+    else:
+        matrix_to_invert = processed
+        scales = None
 
-        warnings.warn(
-            unstable_warning.format(
-                residual=residual,
-                inverse_residual_threshold=inverse_residual_threshold,
-                rcond=rcond,
-            ),
-            RuntimeWarning,
+    identity = np.eye(original.shape[0], dtype=np.float64)
+    condition_number = float(np.linalg.cond(matrix_to_invert))
+
+    if method == "cholesky":
+        cho = np.linalg.cholesky(matrix_to_invert)
+        cho_inv = np.linalg.solve(cho, identity)
+        inverse_processed = cho_inv.T @ cho_inv
+    elif method == "inv":
+        inverse_processed = np.linalg.solve(matrix_to_invert, identity)
+    elif method == "pinv":
+        inverse_processed = np.linalg.pinv(
+            matrix_to_invert,
+            rcond=rcond,
+            hermitian=symmetrize,
         )
-    except np.linalg.LinAlgError as e:
-        warnings.warn(failed_warning.format(error=e, rcond=rcond), RuntimeWarning)
+    else:
+        raise ValueError(
+            f"Unknown matrix inversion method '{method}'. "
+            "Expected one of: 'cholesky', 'inv', 'pinv'."
+        )
 
-    inverse_scaled = np.linalg.pinv(scaled, rcond=rcond, hermitian=True)
-    return _map_scaled_covariance_to_original(inverse_scaled, scales)
+    if scales is None:
+        inverse = np.asarray(inverse_processed, dtype=np.float64)
+    else:
+        inverse = _map_scaled_covariance_to_original(inverse_processed, scales)
+    if symmetrize:
+        inverse = _symmetrize_matrix(inverse)
+
+    residual = float(np.linalg.norm(original @ inverse - identity, ord=np.inf))
+    return MatrixInverseResult(
+        inverse=inverse,
+        condition_number=condition_number,
+        residual=residual,
+    )
 
 
 def invert_cl_matrix(cl_matrix: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
