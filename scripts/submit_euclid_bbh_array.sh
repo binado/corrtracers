@@ -124,7 +124,7 @@ if [[ -z "\$CONFIG" ]]; then
 fi
 
 echo "[\$(date -Is)] task \$SLURM_ARRAY_TASK_ID -> \$CONFIG"
-job-nanny uv run python notebooks/run_euclid_bbh_analysis.py --config "\$CONFIG"
+job-nanny uv run --group notebooks python notebooks/run_euclid_bbh_analysis.py --config "\$CONFIG"
 echo "[\$(date -Is)] task \$SLURM_ARRAY_TASK_ID done"
 EOF
 
