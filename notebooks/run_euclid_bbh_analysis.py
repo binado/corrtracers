@@ -211,6 +211,7 @@ class NotebookSettings(BaseSettings):
         "A_s",
         "n_s",
     )
+    cosmology_derivative_relative_step: float = 1e-3
 
     @property
     def euclid_sky_area_sr(self) -> float:
@@ -1772,6 +1773,7 @@ _, multitracer_cl_derivatives = angular_cl_derivatives(
     multitracer_parameters,
     integrator=angular_cl_integrator,
     cosmology_context=cosmology_context,
+    delta=settings.cosmology_derivative_relative_step,
 )
 
 galaxy_indices = tuple(range(len(observables_galaxy)))
