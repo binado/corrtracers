@@ -119,6 +119,8 @@ export BLAS_NUM_THREADS=\${SLURM_CPUS_PER_TASK:-1}
 export NUMBA_NUM_THREADS=\${SLURM_CPUS_PER_TASK:-1}
 export NUMBA_THREADING_LAYER=workqueue
 export UV_LINK_MODE=copy
+export INPUT="*"
+export OUTPUT="*"
 
 CONFIG=\$(sed -n "\$((SLURM_ARRAY_TASK_ID + 1))p" "${MANIFEST}")
 if [[ -z "\$CONFIG" ]]; then
