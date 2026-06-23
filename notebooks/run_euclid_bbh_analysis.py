@@ -31,11 +31,23 @@
 # %%
 from __future__ import annotations
 
+# ruff: noqa: E402
+import os
+
+for _var in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLAS_NUM_THREADS",
+):
+    os.environ.setdefault(_var, "1")
+os.environ.setdefault("NUMBA_THREADING_LAYER", "workqueue")
+os.environ.setdefault("NUMBA_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "1"))
+
 import argparse
 import hashlib
 import json
 import logging
-import os
 import subprocess
 import tomllib
 from contextlib import AbstractContextManager, contextmanager
@@ -83,15 +95,6 @@ from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import configure_logging
 
 # %config InlineBackend.figure_format = "retina"
-
-
-for _var in (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "BLAS_NUM_THREADS",
-):
-    os.environ.setdefault(_var, "1")
 
 
 configure_logging()
@@ -279,8 +282,10 @@ cosmology_params = CosmologyParams.from_dict(
     }
 )
 
+_cosmology_parameter_name_aliases = {"N_eff": "Neff"}
 for param_name in settings.active_cosmology_parameters:
-    getattr(cosmology_params, param_name).is_active = True
+    canonical_param_name = _cosmology_parameter_name_aliases.get(param_name, param_name)
+    getattr(cosmology_params, canonical_param_name).is_active = True
 
 cosmology = CAMBCosmology.from_params(
     cosmology_params,
@@ -300,12 +305,23 @@ as_param = Parameter(
     is_active=True,
 )
 
+cosmology_parameters_by_name = {
+    "h": cosmology_params.h,
+    "Omega_b": cosmology_params.Omega_b,
+    "Omega_c": cosmology_params.Omega_c,
+    "A_s": as_param,
+    "n_s": cosmology_params.n_s,
+    "Neff": cosmology_params.Neff,
+    "m_nu": cosmology_params.m_nu,
+    "Omega_k": cosmology_params.Omega_k,
+    "w0": cosmology_params.w0,
+    "wa": cosmology_params.wa,
+}
 active_cosmology_params = [
-    cosmology_params.h,
-    cosmology_params.Omega_b,
-    cosmology_params.Omega_c,
-    as_param,
-    cosmology_params.n_s,
+    cosmology_parameters_by_name[
+        _cosmology_parameter_name_aliases.get(param_name, param_name)
+    ]
+    for param_name in settings.active_cosmology_parameters
 ]
 
 f_nl_param = Parameter(
@@ -929,21 +945,22 @@ galaxy_bin_diagnostic_df = pd.DataFrame(
             "bin": bin.index + 1,
             "z_min": bin.z_min,
             "z_max": bin.z_max,
-            "expected_count": float(galaxy_clustering_df.iloc[bin.index]["n_z"]),
+            "expected_count": float(galaxy_clustering_df.iloc[bin.index + 1]["n_z"]),
             "actual_count": float(obs.survey.total_number),
             "count_ratio": float(
-                obs.survey.total_number / galaxy_clustering_df.iloc[bin.index]["n_z"]
+                obs.survey.total_number
+                / galaxy_clustering_df.iloc[bin.index + 1]["n_z"]
             ),
             "expected_shot_noise": float(
                 settings.euclid_sky_area_sr
-                / galaxy_clustering_df.iloc[bin.index]["n_z"]
+                / galaxy_clustering_df.iloc[bin.index + 1]["n_z"]
             ),
             "actual_shot_noise": float(obs.shot_noise),
             "shot_noise_ratio": float(
                 obs.shot_noise
                 / (
                     settings.euclid_sky_area_sr
-                    / galaxy_clustering_df.iloc[bin.index]["n_z"]
+                    / galaxy_clustering_df.iloc[bin.index + 1]["n_z"]
                 )
             ),
         }
@@ -953,6 +970,7 @@ galaxy_bin_diagnostic_df = pd.DataFrame(
 galaxy_bin_diagnostic_df.to_csv(
     settings.output_dir / "galaxy_bin_diagnostics.csv", index=False
 )
+logger.info("Wrote galaxy diagnostics to %s", settings.output_dir)
 
 if np.any(galaxy_bin_diagnostic_df["shot_noise_ratio"] > 1.2):
     print("Galaxy bins with noticeably elevated shot noise:")
@@ -1278,6 +1296,7 @@ bins_bbh, bias_parameters_bbh, observables_bbh = create_binary_black_hole_observ
 
 _total_number_gw_sources = number_density_bbh.total_number_of_sources(z_gw, cosmology)
 print(f"Total number of GW sources: {_total_number_gw_sources:.3e}")
+logger.info("Created %d BBH observables", len(observables_bbh))
 
 
 # %% [markdown]
@@ -1384,12 +1403,21 @@ def get_number_of_sources_per_bin(
 
 _galaxy_bin_numbers_df = get_number_of_sources_per_bin(bins_galaxy, z_gal)
 _galaxy_bin_numbers_df.to_csv(settings.output_dir / "galaxy_bin_numbers.csv")
+logger.info("Wrote galaxy bin numbers to %s", settings.output_dir)
 
 # %% [markdown]
 # ## Angular power spectra
 
 # %%
 observables = observables_galaxy + observables_bbh
+logger.info(
+    "Computing angular power spectra for %d observables, %d ells, %d k samples "
+    "with %s integration",
+    len(observables),
+    len(ells),
+    len(k),
+    angular_cl_integration_method,
+)
 if angular_cl_integration_method == "fftlog":
     kernel_integrator = FFTLogSourceTermIntegrator(
         bias=0.1, lowring=True, padding_factor=3
@@ -1410,6 +1438,7 @@ covariance_full = cl_matrix_covariance(
 covariance_full_no_noise = cl_matrix_covariance(
     cl_matrix_full_no_noise, ells, f_sky_per_observable=f_sky_per_observable
 )
+logger.info("Finished angular power spectra and covariance matrices")
 
 
 # %% [markdown]
@@ -1769,18 +1798,24 @@ multitracer_parameters = (
     + fnl_parameters
 )
 
+logger.info(
+    "Computing derivatives for parameters: %s",
+    ", ".join(parameter.name for parameter in multitracer_parameters),
+)
 _, multitracer_cl_derivatives = angular_cl_derivatives(
     multitracer_parameters,
     integrator=angular_cl_integrator,
     cosmology_context=cosmology_context,
     delta=settings.cosmology_derivative_relative_step,
 )
+logger.info("Finished angular power spectrum derivatives")
 
 galaxy_indices = tuple(range(len(observables_galaxy)))
 bbh_indices = tuple(
     range(len(observables_galaxy), len(observables_galaxy) + len(observables_bbh))
 )
 
+logger.info("Computing multitracer Fisher matrices")
 multitracer_matrices = parameter_multitracer_fisher_matrices(
     cl_matrix_full,
     multitracer_cl_derivatives,
@@ -1790,6 +1825,7 @@ multitracer_matrices = parameter_multitracer_fisher_matrices(
     observables=observables,
     singular="pinv",
 )
+logger.info("Finished multitracer Fisher matrices")
 
 multitracer_analyses = {
     "AA": FisherResult(
@@ -1914,6 +1950,7 @@ multitracer_uncertainties_df.to_csv(
 
 for analysis_label, analysis in multitracer_analyses.items():
     analysis.to_file(settings.output_dir / f"analysis_{analysis_label}.hdf5")
+logger.info("Wrote Fisher analysis HDF5 files")
 
 parameter_json = json.dumps(
     [parameter.to_dict() for parameter in multitracer_parameters],
@@ -1938,6 +1975,7 @@ with h5py.File(settings.output_dir / "matrices.h5", "w") as f:
         group.attrs["inversion_method"] = settings.inversion_method
         group.attrs["condition_number"] = fisher_inversions[label].condition_number
         group.attrs["residual"] = fisher_inversions[label].residual
+logger.info("Wrote matrix HDF5 file")
 
 git_commit = git_output("rev-parse", "HEAD")
 git_status = git_output("status", "--porcelain")

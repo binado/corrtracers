@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -81,6 +82,13 @@ def _compute_step(parameter: Parameter, delta: float, relative: bool) -> float:
             f"Using absolute step size {delta} instead of relative."
         )
     return delta
+
+
+def _release_cosmology_cached_results(cosmology: BaseCosmology) -> None:
+    clear_cached_results = getattr(cosmology, "clear_cached_results", None)
+    if callable(clear_cached_results):
+        clear_cached_results()
+        gc.collect()
 
 
 def _validate_parameter_observable_map(
@@ -337,6 +345,7 @@ def angular_cl_derivatives(
             step = _compute_step(param, delta, relative)
             fiducial = param.value
 
+            _release_cosmology_cached_results(integrator.cosmology)
             with cosmology_context(param.name, fiducial + step) as cosmology_plus:
                 integrator.set_cosmology(cosmology_plus, clear_cache=True)
                 cl_plus = np.asarray(
@@ -344,6 +353,8 @@ def angular_cl_derivatives(
                     dtype=np.float64,
                 )
 
+            integrator.clear()
+            _release_cosmology_cached_results(cosmology_plus)
             with cosmology_context(param.name, fiducial - step) as cosmology_minus:
                 integrator.set_cosmology(cosmology_minus, clear_cache=True)
                 cl_minus = np.asarray(
@@ -351,6 +362,8 @@ def angular_cl_derivatives(
                     dtype=np.float64,
                 )
 
+            integrator.clear()
+            _release_cosmology_cached_results(cosmology_minus)
             # Restore the fiducial cosmology so any subsequent tracer
             # finite-difference derivative reuses fiducial source-term pairs
             # rather than the minus-shifted cosmology left on the integrator.
