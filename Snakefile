@@ -55,9 +55,9 @@ rule run_euclid_bbh:
         "outputs/euclid_bbh_sweep/{name}/metadata.json",
     threads: 1
     resources:
-        # 16G and 12h, same request as scripts/submit_euclid_bbh_array.sh.
-        mem_mb=16000,
-        runtime=720,
+        # 32 GB, capped at 1 hour. runtime is minutes.
+        mem_mb=32000,
+        runtime=60,
     shell:
         """
         export INPUT="*"
