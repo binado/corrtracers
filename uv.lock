@@ -468,7 +468,7 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
     { name = "snakemake" },
-    { name = "snakemake-executor-plugin-cluster-generic" },
+    { name = "snakemake-executor-plugin-slurm" },
     { name = "ty" },
 ]
 notebooks = [
@@ -498,7 +498,7 @@ dev = [
     { name = "pytest", specifier = ">=9.0.2,<10" },
     { name = "ruff", specifier = ">=0.12.10,<0.13" },
     { name = "snakemake", specifier = ">=9,<10" },
-    { name = "snakemake-executor-plugin-cluster-generic", specifier = ">=1.0.9" },
+    { name = "snakemake-executor-plugin-slurm", specifier = ">=1" },
     { name = "ty", specifier = ">=0.0.13,<0.0.14" },
 ]
 notebooks = [
@@ -2456,16 +2456,31 @@ wheels = [
 ]
 
 [[package]]
-name = "snakemake-executor-plugin-cluster-generic"
-version = "1.0.9"
+name = "snakemake-executor-plugin-slurm"
+version = "1.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "snakemake-executor-plugin-slurm-jobstep" },
+    { name = "snakemake-interface-common" },
+    { name = "snakemake-interface-executor-plugins" },
+    { name = "throttler" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/10/90facfc5bc1a28141e404af261c31cfc20b493151e546f9acf0eca2c6ce9/snakemake_executor_plugin_slurm-1.4.0.tar.gz", hash = "sha256:5976ace7acd3b8cc8ded8c53c6c4ae477b0719907fe1490dcfb2cb6db9e686b4", size = 12465, upload-time = "2025-06-13T09:54:02.682Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/04/38/07d0fffa6e76b06d555269e05d2f111778e8c1ca2220164967257baaefef/snakemake_executor_plugin_slurm-1.4.0-py3-none-any.whl", hash = "sha256:e47519e2872199cbacf0ea8a8c7fcdf08d075835ab99080278c5f626419e5a95", size = 14007, upload-time = "2025-06-13T09:54:01.855Z" },
+]
+
+[[package]]
+name = "snakemake-executor-plugin-slurm-jobstep"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "snakemake-interface-common" },
     { name = "snakemake-interface-executor-plugins" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a9/7a/b2c291a8312fef0e5b6e7d178097b3a57327ed9358250fe95d4f993d7db7/snakemake_executor_plugin_cluster_generic-1.0.9.tar.gz", hash = "sha256:ad0dc2d8bde7d4f336364bebe11a3b2209653c481ce8fbb0ae8bec81016a9a14", size = 5709, upload-time = "2024-03-11T20:06:07.919Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5f/b7/74dc6815c618dd430c67b7cf39aab8231831a89c709b76a3411b45593d11/snakemake_executor_plugin_slurm_jobstep-0.3.0.tar.gz", hash = "sha256:ebcd374bdde2d4f356e61ac221cd4244566dd980db2de3250780f454e5251c49", size = 4544, upload-time = "2025-02-15T08:37:37.294Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ae/b9/a0284debbe1b125c3402976029d3f67e5b678701ff7b1fa8145693fa2b1d/snakemake_executor_plugin_cluster_generic-1.0.9-py3-none-any.whl", hash = "sha256:39a9af6fe16d8be5e6150cbffca40e6cfe76f42b3834874da3372ea0e5be3458", size = 6423, upload-time = "2024-03-11T20:06:06.349Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/53/a4aa78e3f9fe28e50fcd4e1c51631a2d8173b18dc1b6a272d55d72475ce0/snakemake_executor_plugin_slurm_jobstep-0.3.0-py3-none-any.whl", hash = "sha256:b0b045fa8e14ce4662f188fcead389228afe95a6aeef4ea094fcca672ea76fa2", size = 5317, upload-time = "2025-02-15T08:37:35.699Z" },
 ]
 
 [[package]]

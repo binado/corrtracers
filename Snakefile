@@ -1,7 +1,7 @@
 # One SLURM job per config in config/euclid-bbh-sweep.
 #
 # Submit from the repo root:
-#     uv run snakemake --workflow-profile profiles/slurm
+#     uv run snakemake --profile profiles/slurm
 #
 # Local dry-run (does not submit):
 #     uv run snakemake -n
@@ -54,10 +54,6 @@ rule run_euclid_bbh:
     output:
         "outputs/euclid_bbh_sweep/{name}/metadata.json",
     threads: 1
-    resources:
-        # 32 GB, capped at 1 hour. runtime is minutes.
-        mem_mb=32000,
-        runtime=60,
     shell:
         """
         export INPUT="*"
