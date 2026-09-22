@@ -1,0 +1,16 @@
+# sbatch resources come from the rule (threads, mem_mb, runtime).
+# --parsable is required: cluster-generic treats the first stdout line as the job id.
+executor: cluster-generic
+jobs: 100
+cluster-generic-submit-cmd: >-
+  mkdir -p logs/euclid_bbh &&
+  sbatch
+  --parsable
+  --job-name=euclid_bbh_{wildcards.name}
+  --output=logs/euclid_bbh/%x_%j.out
+  --error=logs/euclid_bbh/%x_%j.err
+  --time={resources.runtime}
+  --mem={resources.mem_mb}M
+  --cpus-per-task={threads}
+  --ntasks=1
+cluster-generic-cancel-cmd: scancel
