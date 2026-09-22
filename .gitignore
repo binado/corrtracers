@@ -437,6 +437,9 @@ celerybeat.pid
 # SageMath parsed files
 *.sage.py
 
+# Snakemake runtime metadata (job scripts, locks, logs of the scheduler)
+.snakemake/
+
 # Environments
 .env
 .venv

@@ -38,6 +38,8 @@ dev = [
     "pre-commit>=4.3.0,<5",
     "pytest>=9.0.2,<10",
     "ruff>=0.12.10,<0.13",
+    "snakemake>=9,<10",
+    "snakemake-executor-plugin-slurm>=1",
     "ty>=0.0.13,<0.0.14",
 ]
 notebooks = [
