@@ -1,17 +1,31 @@
 """Tests for Fisher matrix computation."""
 
 import json
+from dataclasses import FrozenInstanceError
+from typing import Sequence, cast
 
 import h5py
 import numpy as np
 import pytest
 
+from corrtracers.covariance import (
+    cl_mask_from_pairs,
+    cl_matrix_to_vector,
+    cl_vector_covariance,
+)
 from corrtracers.fisher import (
     FisherResult,
+    MatrixInverseResult,
     compute_fisher_analysis,
     compute_fisher_matrix,
+    compute_fisher_matrix_cl_covariance,
+    compute_fisher_matrix_cl_covariance_per_ell,
+    fisher_matrix,
+    invert_matrix,
+    parameter_multitracer_fisher_matrices,
 )
-from corrtracers.params import CosmologyParams, Parameter, ParameterList
+from corrtracers.observables import Observable
+from corrtracers.params import CosmologyParams, Parameter, ParameterList, ParameterType
 from tests._helpers import (
     make_galaxy_observable,
     make_number_counts_survey,
@@ -34,7 +48,7 @@ class _DummyObservable:
 def _parameter(
     name: str,
     value: float,
-    parameter_type: str = "cosmology",
+    parameter_type: ParameterType = "cosmology",
     *,
     is_active: bool = True,
 ) -> Parameter:
@@ -45,6 +59,10 @@ def _parameter(
         latex_label=rf"${name}$",
         is_active=is_active,
     )
+
+
+def _dummy_observables(count: int) -> Sequence[Observable]:
+    return cast("Sequence[Observable]", [_DummyObservable() for _ in range(count)])
 
 
 def _masked_fisher_reference(
@@ -119,6 +137,370 @@ def _real_observables(base_survey):
         make_velocity_observable(survey_b, ell_min=10, ell_max=25),
         make_galaxy_observable(survey_c, ell_min=15, ell_max=20),
     ]
+
+
+def _cl_covariance_reference(
+    cl_matrix: np.ndarray,
+    cl_derivatives: np.ndarray,
+    ells: np.ndarray,
+    cl_mask: np.ndarray,
+    ell_min_per_obs: np.ndarray,
+    ell_max_per_obs: np.ndarray,
+    ell_cut_mode: str,
+) -> np.ndarray:
+    cl_vector = cl_matrix_to_vector(cl_matrix)
+    derivative_vector = cl_matrix_to_vector(cl_derivatives)
+    covariance = cl_vector_covariance(cl_vector, ells)
+    pair_i, pair_j = np.triu_indices(cl_matrix.shape[-1])
+    selected = np.flatnonzero(cl_mask)
+    selected_min = np.maximum(
+        ell_min_per_obs[pair_i[selected]], ell_min_per_obs[pair_j[selected]]
+    )
+    selected_max = np.minimum(
+        ell_max_per_obs[pair_i[selected]], ell_max_per_obs[pair_j[selected]]
+    )
+    if ell_cut_mode == "common":
+        selected_min[:] = np.max(selected_min)
+        selected_max[:] = np.min(selected_max)
+
+    out = np.zeros((cl_derivatives.shape[0], cl_derivatives.shape[0]))
+    for ell_idx, ell in enumerate(ells):
+        active = selected[(selected_min <= ell) & (ell <= selected_max)]
+        if active.size == 0:
+            continue
+        jacobian = derivative_vector[:, ell_idx, active].T
+        covariance_active = covariance[ell_idx][np.ix_(active, active)]
+        out += jacobian.T @ np.linalg.solve(covariance_active, jacobian)
+    return out
+
+
+def _multitracer_selected_reference(
+    cl_matrix: np.ndarray,
+    cl_derivatives: np.ndarray,
+    ells: np.ndarray,
+    selected_pairs: list[tuple[int, int]],
+    observables,
+) -> np.ndarray:
+    """Reference selected-spectrum Fisher using an explicit active covariance."""
+    out = np.zeros((cl_derivatives.shape[0], cl_derivatives.shape[0]))
+    for ell_idx, ell in enumerate(ells):
+        pairs = [
+            (i, j)
+            for i, j in selected_pairs
+            if (observables[i].ell_min is None or ell >= observables[i].ell_min)
+            and (observables[i].ell_max is None or ell <= observables[i].ell_max)
+            and (observables[j].ell_min is None or ell >= observables[j].ell_min)
+            and (observables[j].ell_max is None or ell <= observables[j].ell_max)
+        ]
+        if not pairs:
+            continue
+        covariance = np.empty((len(pairs), len(pairs)))
+        for i, (a, b) in enumerate(pairs):
+            for j, (ap, bp) in enumerate(pairs):
+                covariance[i, j] = (
+                    cl_matrix[ell_idx, a, ap] * cl_matrix[ell_idx, b, bp]
+                    + cl_matrix[ell_idx, a, bp] * cl_matrix[ell_idx, ap, b]
+                ) / (
+                    (2.0 * ell + 1.0)
+                    * min(
+                        observables[a].f_sky,
+                        observables[b].f_sky,
+                        observables[ap].f_sky,
+                        observables[bp].f_sky,
+                    )
+                )
+        jacobian = np.asarray(
+            [
+                [
+                    cl_derivatives[p, ell_idx, a, b]
+                    for p in range(cl_derivatives.shape[0])
+                ]
+                for a, b in pairs
+            ]
+        )
+        out += jacobian.T @ np.linalg.solve(covariance, jacobian)
+    return out
+
+
+class TestClCovarianceFisher:
+    def test_full_vector_matches_trace_fisher(self):
+        rng = np.random.default_rng(321)
+        n_ell, n_obs, n_params = 7, 3, 2
+        ells = np.arange(2, 2 + n_ell, dtype=np.float64)
+        a = rng.normal(size=(n_ell, n_obs, n_obs))
+        cl = np.einsum("eik,ejk->eij", a, a) + 0.5 * np.eye(n_obs)[None]
+        derivatives = rng.normal(size=(n_params, n_ell, n_obs, n_obs))
+        derivatives = 0.5 * (derivatives + derivatives.swapaxes(-1, -2))
+
+        got = compute_fisher_matrix_cl_covariance(
+            cl_matrix_to_vector(cl), cl_matrix_to_vector(derivatives), ells
+        )
+        expected = compute_fisher_matrix(derivatives, cl, ells)
+
+        np.testing.assert_allclose(got, expected, rtol=1e-10, atol=1e-10)
+
+    @pytest.mark.parametrize("ell_cut_mode", ["per_spectrum", "common"])
+    def test_selected_spectra_and_ell_cuts_match_reference(self, ell_cut_mode):
+        rng = np.random.default_rng(654)
+        n_ell, n_obs, n_params = 8, 3, 2
+        ells = np.arange(2, 2 + n_ell, dtype=np.float64)
+        a = rng.normal(size=(n_ell, n_obs, n_obs))
+        cl = np.einsum("eik,ejk->eij", a, a) + 0.4 * np.eye(n_obs)[None]
+        derivatives = rng.normal(size=(n_params, n_ell, n_obs, n_obs))
+        derivatives = 0.5 * (derivatives + derivatives.swapaxes(-1, -2))
+        mask = cl_mask_from_pairs(n_obs, [(0, 0), (0, 2), (1, 2), (2, 2)])
+        ell_min = np.array([2.0, 4.0, 5.0])
+        ell_max = np.array([9.0, 8.0, 9.0])
+
+        got = compute_fisher_matrix_cl_covariance(
+            cl_matrix_to_vector(cl),
+            cl_matrix_to_vector(derivatives),
+            ells,
+            cl_mask=mask,
+            ell_min_per_obs=ell_min,
+            ell_max_per_obs=ell_max,
+            ell_cut_mode=ell_cut_mode,
+        )
+        expected = _cl_covariance_reference(
+            cl, derivatives, ells, mask, ell_min, ell_max, ell_cut_mode
+        )
+
+        np.testing.assert_allclose(got, expected, rtol=1e-10, atol=1e-10)
+
+    def test_per_ell_contributions_sum_and_f_sky_scale(self):
+        ells = np.array([2.0, 3.0])
+        cl = np.repeat(np.eye(2)[None], 2, axis=0)
+        derivatives = np.ones((1, 2, 2, 2)) * 0.1
+        cl_vector = cl_matrix_to_vector(cl)
+        derivative_vector = cl_matrix_to_vector(derivatives)
+
+        per_ell = compute_fisher_matrix_cl_covariance_per_ell(
+            cl_vector, derivative_vector, ells
+        )
+        got = compute_fisher_matrix_cl_covariance(
+            cl_vector, derivative_vector, ells, f_sky=0.35
+        )
+
+        np.testing.assert_allclose(got, 0.35 * per_ell.sum(axis=0))
+
+    def test_singular_covariance_raise_and_pinv(self):
+        ells = np.array([2.0])
+        cl = np.ones((1, 2, 2))
+        derivatives = np.ones((1, 1, 2, 2))
+        cl_vector = cl_matrix_to_vector(cl)
+        derivative_vector = cl_matrix_to_vector(derivatives)
+
+        with pytest.raises(np.linalg.LinAlgError, match="ell=2.0"):
+            compute_fisher_matrix_cl_covariance(cl_vector, derivative_vector, ells)
+
+        got = compute_fisher_matrix_cl_covariance(
+            cl_vector, derivative_vector, ells, singular="pinv"
+        )
+        assert np.all(np.isfinite(got))
+
+    def test_common_cut_with_no_overlap_raises(self):
+        ells = np.arange(2, 9, dtype=np.float64)
+        cl = np.repeat(np.eye(2)[None], ells.size, axis=0)
+        derivatives = np.ones((1, ells.size, 2, 2))
+
+        with pytest.raises(ValueError, match="no common ell range"):
+            compute_fisher_matrix_cl_covariance(
+                cl_matrix_to_vector(cl),
+                cl_matrix_to_vector(derivatives),
+                ells,
+                ell_min_per_obs=np.array([2.0, 7.0]),
+                ell_max_per_obs=np.array([4.0, 8.0]),
+                ell_cut_mode="common",
+            )
+
+    def test_public_wrapper_routes_cl_covariance_method(self):
+        rng = np.random.default_rng(987)
+        ells = np.arange(2, 7, dtype=np.float64)
+        a = rng.normal(size=(ells.size, 2, 2))
+        cl = np.einsum("eik,ejk->eij", a, a) + 0.3 * np.eye(2)[None]
+        derivatives = np.ones((1, ells.size, 2, 2)) * 0.1
+        observables = [_DummyObservable(), _DummyObservable()]
+
+        got = fisher_matrix(
+            cl,
+            derivatives,
+            ells,
+            observables,  # type: ignore[arg-type]
+            method="cl_covariance",
+            f_sky=0.4,
+        )
+        expected = compute_fisher_matrix_cl_covariance(
+            cl_matrix_to_vector(cl),
+            cl_matrix_to_vector(derivatives),
+            ells,
+            f_sky=0.4,
+        )
+        np.testing.assert_allclose(got, expected)
+
+
+class TestMultitracerFisher:
+    def test_blocks_match_trace_and_explicit_cross_reference(self):
+        rng = np.random.default_rng(2468)
+        ells = np.arange(2, 10, dtype=np.float64)
+        n_obs, n_params = 5, 3
+        factors = rng.normal(size=(ells.size, n_obs, n_obs))
+        cl = np.einsum("eik,ejk->eij", factors, factors)
+        cl += 0.7 * np.eye(n_obs)[None]
+        derivatives = rng.normal(size=(n_params, ells.size, n_obs, n_obs))
+        derivatives = 0.5 * (derivatives + derivatives.swapaxes(-1, -2))
+        observables = [
+            _DummyObservable(2, 9, 0.9),
+            _DummyObservable(4, 8, 0.6),
+            _DummyObservable(3, 7, 0.8),
+            _DummyObservable(5, 9, 0.4),
+            _DummyObservable(2, 6, 0.7),
+        ]
+        group_a = [3, 0]
+        group_b = [4, 1, 2]
+
+        got = parameter_multitracer_fisher_matrices(
+            cl,
+            derivatives,
+            ells,
+            group_a,
+            group_b,
+            observables,  # type: ignore[arg-type]
+            singular="pinv",
+        )
+
+        a = np.asarray(group_a)
+        b = np.asarray(group_b)
+        expected_aa = fisher_matrix(
+            cl[:, a[:, None], a],
+            derivatives[:, :, a[:, None], a],
+            ells,
+            [observables[i] for i in group_a],  # type: ignore[arg-type]
+        )
+        expected_bb = fisher_matrix(
+            cl[:, b[:, None], b],
+            derivatives[:, :, b[:, None], b],
+            ells,
+            [observables[i] for i in group_b],  # type: ignore[arg-type]
+        )
+        expected_joint = fisher_matrix(
+            cl,
+            derivatives,
+            ells,
+            observables,  # type: ignore[arg-type]
+        )
+        cross_pairs = [(i, j) for i in group_a for j in group_b]
+        aa_pairs = [
+            (group_a[i], group_a[j])
+            for i in range(len(group_a))
+            for j in range(i, len(group_a))
+        ]
+        expected_cross = _multitracer_selected_reference(
+            cl, derivatives, ells, cross_pairs, observables
+        )
+        expected_aa_cross = _multitracer_selected_reference(
+            cl, derivatives, ells, aa_pairs + cross_pairs, observables
+        )
+
+        np.testing.assert_allclose(got.aa, expected_aa, rtol=1e-11, atol=1e-11)
+        np.testing.assert_allclose(got.cross, expected_cross, rtol=1e-11, atol=1e-11)
+        np.testing.assert_allclose(
+            got.aa_cross, expected_aa_cross, rtol=1e-11, atol=1e-11
+        )
+        np.testing.assert_allclose(got.bb, expected_bb, rtol=1e-11, atol=1e-11)
+        np.testing.assert_allclose(got.joint, expected_joint, rtol=1e-11, atol=1e-11)
+        assert not np.allclose(got.aa_cross, got.aa + got.cross)
+        assert not np.allclose(got.aa_cross, got.joint)
+
+    def test_singular_cross_covariance_raise_and_pinv(self):
+        ells = np.array([2.0])
+        cl = np.ones((1, 3, 3))
+        derivatives = np.ones((1, 1, 3, 3))
+        observables = [_DummyObservable() for _ in range(3)]
+
+        with (
+            pytest.warns(UserWarning),
+            pytest.raises(np.linalg.LinAlgError, match="AB C_ell covariance.*ell=2.0"),
+        ):
+            parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                [0, 1],
+                [2],
+                observables,  # type: ignore[arg-type]
+            )
+
+        with pytest.warns(UserWarning):
+            got = parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                [0, 1],
+                [2],
+                observables,  # type: ignore[arg-type]
+                singular="pinv",
+            )
+        assert np.all(np.isfinite(got.cross))
+        assert np.all(np.isfinite(got.aa_cross))
+
+    def test_singular_aa_cross_covariance_raise_and_pinv(self):
+        ells = np.array([2.0])
+        cl = np.ones((1, 2, 2))
+        derivatives = np.ones((1, 1, 2, 2))
+        observables = [_DummyObservable() for _ in range(2)]
+
+        with (
+            pytest.warns(UserWarning),
+            pytest.raises(
+                np.linalg.LinAlgError, match=r"AA\+AB C_ell covariance.*ell=2.0"
+            ),
+        ):
+            parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                [0],
+                [1],
+                observables,  # type: ignore[arg-type]
+            )
+
+        with pytest.warns(UserWarning):
+            got = parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                [0],
+                [1],
+                observables,  # type: ignore[arg-type]
+                singular="pinv",
+            )
+        assert np.all(np.isfinite(got.aa_cross))
+
+    @pytest.mark.parametrize(
+        ("group_a", "group_b", "match"),
+        [
+            ([], [0, 1, 2], "group_a must be non-empty"),
+            ([0, 0], [1, 2], "group_a must contain unique"),
+            ([0, 1], [1, 2], "must be disjoint"),
+            ([0], [1], "must together contain every observable"),
+            ([0], [1, 3], "out of bounds"),
+        ],
+    )
+    def test_group_validation(self, group_a, group_b, match):
+        ells = np.array([2.0])
+        cl = np.eye(3)[None]
+        derivatives = np.ones((1, 1, 3, 3))
+        observables = [_DummyObservable() for _ in range(3)]
+
+        with pytest.raises(ValueError, match=match):
+            parameter_multitracer_fisher_matrices(
+                cl,
+                derivatives,
+                ells,
+                group_a,
+                group_b,
+                observables,  # type: ignore[arg-type]
+            )
 
 
 class TestComputeFisherMatrix:
@@ -221,6 +603,100 @@ class TestComputeFisherMatrix:
         np.testing.assert_allclose(fisher_half, 0.5 * fisher_full, rtol=1e-10)
 
 
+class TestInvertMatrix:
+    """Tests for the public matrix inversion helper."""
+
+    def test_inv_matches_numpy_inverse(self):
+        """Direct inversion should match NumPy for well-conditioned matrices."""
+        matrix = np.array([[100.0, 10.0], [10.0, 50.0]])
+
+        result = invert_matrix(matrix, method="inv", normalize=False)
+
+        assert isinstance(result, MatrixInverseResult)
+        np.testing.assert_allclose(
+            result.inverse,
+            np.linalg.inv(matrix),
+            rtol=1e-12,
+            atol=0.0,
+        )
+        assert result.condition_number == pytest.approx(np.linalg.cond(matrix))
+        assert result.residual == pytest.approx(0.0, abs=1e-14)
+
+    def test_cholesky_matches_numpy_inverse(self):
+        """Cholesky inversion should match NumPy for positive-definite matrices."""
+        matrix = np.array([[4.0, 1.0], [1.0, 3.0]])
+
+        result = invert_matrix(matrix, method="cholesky")
+
+        np.testing.assert_allclose(
+            result.inverse,
+            np.linalg.inv(matrix),
+            rtol=1e-12,
+            atol=0.0,
+        )
+
+    def test_pinv_matches_numpy_pinv_for_singular_matrix(self):
+        """Pseudo-inverse should handle singular matrices."""
+        matrix = np.array([[1.0, 0.0], [0.0, 0.0]])
+        rcond = np.finfo(np.float64).eps * max(matrix.shape)
+
+        result = invert_matrix(matrix, method="pinv")
+
+        expected = np.linalg.pinv(matrix, rcond=rcond, hermitian=True)
+        np.testing.assert_allclose(result.inverse, expected, rtol=1e-12, atol=0.0)
+
+    def test_inv_failure_raises(self):
+        """Direct inversion should raise for singular matrices."""
+        matrix = np.array([[1.0, 0.0], [0.0, 0.0]])
+
+        with pytest.raises(np.linalg.LinAlgError):
+            invert_matrix(matrix, method="inv")
+
+    def test_cholesky_failure_raises(self):
+        """Cholesky inversion should raise for non-positive-definite matrices."""
+        matrix = np.array([[1.0, 0.0], [0.0, -1.0]])
+
+        with pytest.raises(np.linalg.LinAlgError):
+            invert_matrix(matrix, method="cholesky")
+
+    def test_symmetrize_and_normalize_options_are_independent(self):
+        """Symmetrization and normalization should be independently configurable."""
+        matrix = np.array([[4.0, 2.0], [1.0, 3.0]])
+
+        no_sym = invert_matrix(matrix, method="inv", symmetrize=False, normalize=False)
+        sym = invert_matrix(matrix, method="inv", symmetrize=True, normalize=False)
+        normalized = invert_matrix(
+            matrix, method="inv", symmetrize=False, normalize=True
+        )
+
+        np.testing.assert_allclose(no_sym.inverse, np.linalg.inv(matrix), rtol=1e-12)
+        np.testing.assert_allclose(
+            sym.inverse,
+            np.linalg.inv(0.5 * (matrix + matrix.T)),
+            rtol=1e-12,
+        )
+        np.testing.assert_allclose(
+            normalized.inverse, np.linalg.inv(matrix), rtol=1e-12
+        )
+
+    def test_result_is_frozen(self):
+        """MatrixInverseResult should be immutable."""
+        result = invert_matrix(np.array([[2.0, 0.0], [0.0, 3.0]]))
+
+        with pytest.raises(FrozenInstanceError):
+            setattr(result, "condition_number", 1.0)
+
+    def test_invalid_method_raises(self):
+        """Unknown inversion methods should raise ValueError."""
+        with pytest.raises(ValueError, match="Unknown matrix inversion method"):
+            invert_matrix(np.eye(2), method="unknown")  # type: ignore[arg-type]
+
+    def test_non_square_matrix_raises(self):
+        """Only square matrices should be accepted."""
+        with pytest.raises(ValueError, match="matrix must be square"):
+            invert_matrix(np.ones((2, 3)))
+
+
 class TestFisherResult:
     """Tests for FisherResult dataclass."""
 
@@ -290,7 +766,7 @@ class TestFisherResult:
         expected = np.linalg.inv(fisher_matrix)
         np.testing.assert_allclose(cov, expected, rtol=1e-12, atol=0.0)
 
-    def test_covariance_ill_conditioned_uses_inverse_with_warning(self):
+    def test_covariance_ill_conditioned_uses_inverse(self):
         """Ill-conditioned but invertible Fisher should preserve weak modes."""
         fisher_matrix = np.array([[1.0, 0.0], [0.0, 1e-14]])
         result = FisherResult(
@@ -302,13 +778,12 @@ class TestFisherResult:
             ells=np.arange(2, 10),
         )
 
-        with pytest.warns(RuntimeWarning, match="ill-conditioned"):
-            cov = result.covariance()
+        cov = result.covariance()
         expected = np.linalg.inv(fisher_matrix)
         np.testing.assert_allclose(cov, expected, rtol=1e-10, atol=0.0)
 
-    def test_covariance_singular_uses_pinv(self):
-        """Singular Fisher matrix should fall back to pseudo-inverse."""
+    def test_covariance_singular_direct_inverse_raises(self):
+        """Singular Fisher matrices should raise with the default direct inverse."""
         fisher_matrix = np.array([[1.0, 0.0], [0.0, 0.0]])
         result = FisherResult(
             matrix=fisher_matrix,
@@ -319,8 +794,22 @@ class TestFisherResult:
             ells=np.arange(2, 10),
         )
 
-        with pytest.warns(RuntimeWarning, match="pseudo-inverse"):
-            cov = result.covariance()
+        with pytest.raises(np.linalg.LinAlgError):
+            result.covariance()
+
+    def test_covariance_singular_pinv_method(self):
+        """Singular Fisher matrices can explicitly use pseudo-inverse."""
+        fisher_matrix = np.array([[1.0, 0.0], [0.0, 0.0]])
+        result = FisherResult(
+            matrix=fisher_matrix,
+            parameters=(
+                _parameter("h", 0.67, "cosmology"),
+                _parameter("Omega_c", 0.25, "cosmology"),
+            ),
+            ells=np.arange(2, 10),
+        )
+
+        cov = result.covariance(method="pinv")
         expected = np.linalg.pinv(fisher_matrix, rcond=np.finfo(np.float64).eps * 2)
         np.testing.assert_allclose(cov, expected, rtol=1e-12, atol=0.0)
 
@@ -450,7 +939,7 @@ class TestFisherResult:
                 cl_matrix=cl_matrix,
                 parameters=[_parameter("h", 0.67, "cosmology")],
                 ells=ells,
-                observables=[_DummyObservable(), _DummyObservable()],
+                observables=_dummy_observables(2),
             )
 
     def test_from_derivatives_requires_observables(self):
@@ -942,7 +1431,7 @@ class TestComputeFisherAnalysis:
                 cl_matrix=cl_matrix,
                 ells=ells,
                 parameters=param_list,
-                observables=[_DummyObservable(), _DummyObservable()],
+                observables=_dummy_observables(2),
             )
 
     def test_error_message_contains_parameter_info(
@@ -972,7 +1461,7 @@ class TestComputeFisherAnalysis:
                 cl_matrix=cl_matrix,
                 ells=ells,
                 parameters=param_list,
-                observables=[_DummyObservable(), _DummyObservable()],
+                observables=_dummy_observables(2),
             )
 
         error_msg = str(exc_info.value)

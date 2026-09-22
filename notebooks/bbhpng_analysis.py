@@ -37,7 +37,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Callable, Iterator, Literal, Sequence, cast
+from typing import Callable, Iterator, Sequence, cast
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -55,7 +55,12 @@ from corrtracers.correlations import (
 from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.covariance import cl_matrix_covariance
 from corrtracers.derivatives import angular_cl_derivatives
-from corrtracers.fisher import FisherResult
+from corrtracers.fisher import (
+    FisherResult,
+    MatrixInversionMethod,
+    invert_matrix,
+    parameter_multitracer_fisher_matrices,
+)
 from corrtracers.kernel import (
     DensityKernel,
     DensityPNGKernel,
@@ -66,7 +71,6 @@ from corrtracers.kernel import (
 from corrtracers.observables import (
     BinaryBlackHoleClustering,
     GalaxyClustering,
-    Observable,
 )
 from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import NumberCountsSurvey
@@ -177,6 +181,7 @@ class NotebookSettings:
     f_nl_fiducial: float = 0.0
     universality_relation_p: float = 1.0
     ell_min_gal: int | None = None
+    inversion_method: MatrixInversionMethod = "inv"
 
     @property
     def euclid_sky_area_sr(self) -> float:
@@ -190,6 +195,7 @@ settings = NotebookSettings(
     ell_min_gal=None,
     observation_time_years=5.0,
     universality_relation_p=1.0,
+    inversion_method="pinv",
     output_dir=ROOT_DIR / "outputs/euclid_bbh_rsd_lensingv2",
 )
 settings.output_dir.mkdir(parents=True, exist_ok=True)
@@ -1739,71 +1745,90 @@ def make_cosmology_context(
 
 
 # %%
-def compute_fisher_matrix(
-    label: str,
-    parameters: list[Parameter],
-    observables: Sequence[Observable],
-    cosmology: CAMBCosmology,
-    ells: np.ndarray,
-    k: np.ndarray,
-    context: Callable[[str, float], AbstractContextManager[CAMBCosmology]],
-    *,
-    integrator: Literal["fftlog", "limber"] = "limber",
-) -> FisherResult:
-    angular_cl_integrator = AngularClIntegrator(
-        observables, ells, k, cosmology, integrator=integrator
-    )
-    cl_matrix_full = angular_cl_integrator.angular_cl_matrix(include_noise=True)
-    _, cl_derivatives = angular_cl_derivatives(
-        parameters, integrator=angular_cl_integrator, cosmology_context=context
-    )
-    return FisherResult.from_derivatives(
-        cl_derivatives=cl_derivatives,
-        cl_matrix=cl_matrix_full,
-        parameters=parameters,
-        ells=ells,
-        observables=observables,
-    )
-
-
-# %%
 cosmology_context = make_cosmology_context(cosmology_params)
 
 fnl_parameters = [f_nl_param] if settings.include_fnl_png else []
-
-gg_analysis = compute_fisher_matrix(
-    label="gg",
-    parameters=bias_parameters_galaxy + active_cosmology_params + fnl_parameters,
-    observables=observables_galaxy,
-    cosmology=cosmology,
-    ells=ells,
-    k=k,
-    context=cosmology_context,
-    integrator=angular_cl_integration_method,
-)
-bb_analysis = compute_fisher_matrix(
-    label="bb",
-    parameters=bias_parameters_bbh + active_cosmology_params + fnl_parameters,
-    observables=observables_bbh,
-    cosmology=cosmology,
-    ells=ells,
-    k=k,
-    context=cosmology_context,
-    integrator=angular_cl_integration_method,
-)
-
-full_analysis = compute_fisher_matrix(
-    label="full",
-    parameters=bias_parameters_galaxy
+multitracer_parameters = (
+    bias_parameters_galaxy
     + bias_parameters_bbh
     + active_cosmology_params
-    + fnl_parameters,
+    + fnl_parameters
+)
+
+_, multitracer_cl_derivatives = angular_cl_derivatives(
+    multitracer_parameters,
+    integrator=angular_cl_integrator,
+    cosmology_context=cosmology_context,
+)
+
+galaxy_indices = tuple(range(len(observables_galaxy)))
+bbh_indices = tuple(
+    range(len(observables_galaxy), len(observables_galaxy) + len(observables_bbh))
+)
+
+multitracer_matrices = parameter_multitracer_fisher_matrices(
+    cl_matrix_full,
+    multitracer_cl_derivatives,
+    ells,
+    group_a=galaxy_indices,
+    group_b=bbh_indices,
     observables=observables,
-    cosmology=cosmology,
-    ells=ells,
-    k=k,
-    context=cosmology_context,
-    integrator=angular_cl_integration_method,
+    singular="pinv",
+)
+
+multitracer_analyses = {
+    "AA": FisherResult(
+        matrix=multitracer_matrices.aa,
+        parameters=multitracer_parameters,
+        ells=ells,
+    ),
+    "AB": FisherResult(
+        matrix=multitracer_matrices.cross,
+        parameters=multitracer_parameters,
+        ells=ells,
+    ),
+    "BB": FisherResult(
+        matrix=multitracer_matrices.bb,
+        parameters=multitracer_parameters,
+        ells=ells,
+    ),
+    "joint": FisherResult(
+        matrix=multitracer_matrices.joint,
+        parameters=multitracer_parameters,
+        ells=ells,
+    ),
+}
+
+
+# %%
+def invert_fisher_result(fisher_result: FisherResult):
+    return invert_matrix(fisher_result.matrix, method=settings.inversion_method)
+
+
+def covariance_matrix(fisher_result: FisherResult) -> np.ndarray:
+    return invert_fisher_result(fisher_result).inverse
+
+
+fisher_inversions = {
+    label: invert_fisher_result(result)
+    for label, result in multitracer_analyses.items()
+}
+
+multitracer_inversion_df = pd.DataFrame(
+    [
+        {
+            "matrix": label,
+            "method": settings.inversion_method,
+            "n_parameters": result.n_params,
+            "condition_number": inversion.condition_number,
+            "residual": inversion.residual,
+        }
+        for label, result in multitracer_analyses.items()
+        for inversion in (fisher_inversions[label],)
+    ]
+)
+multitracer_inversion_df.to_csv(
+    settings.output_dir / "multitracer_inversion_results.csv", index=False
 )
 
 
@@ -1825,7 +1850,13 @@ def plot_fisher_matrix(
                 "Fisher Diagonal": diag,
             }
         )
-    normalized = matrix / np.sqrt(np.outer(diagonals, diagonals))
+    denominator = np.sqrt(np.outer(diagonals, diagonals))
+    normalized = np.divide(
+        matrix,
+        denominator,
+        out=np.zeros_like(matrix, dtype=float),
+        where=denominator != 0.0,
+    )
     nparams = len(parameters)
     fig, ax = plt.subplots(figsize=(0.5 * nparams, 0.5 * nparams))
     im = ax.imshow(normalized, cmap="seismic", origin="lower")
@@ -1844,11 +1875,12 @@ def plot_fisher_matrix(
 
 
 # %% [markdown]
-# gg analysis:
+# Multitracer analyses:
 
 # %%
-_df = plot_fisher_matrix(gg_analysis.matrix, gg_analysis.parameters)
-_df.style.format({"Fisher Diagonal": "{:.3e}"})
+for analysis_label, analysis in multitracer_analyses.items():
+    _df = plot_fisher_matrix(analysis.matrix, analysis.parameters)
+    display(_df.style.format({"Fisher Diagonal": "{:.3e}"}))
 
 
 # %%
@@ -1863,7 +1895,13 @@ def plot_correlation_matrix(
 ) -> None:
     labels = [param.escaped_latex_label() for param in parameters]
     diagonals = np.diag(covariance)
-    normalized = covariance / np.sqrt(np.outer(diagonals, diagonals))
+    denominator = np.sqrt(np.outer(diagonals, diagonals))
+    normalized = np.divide(
+        covariance,
+        denominator,
+        out=np.zeros_like(covariance, dtype=float),
+        where=denominator != 0.0,
+    )
     nparams = len(parameters)
     fig, ax = plt.subplots(figsize=(0.5 * nparams, 0.5 * nparams))
     im = ax.imshow(normalized, cmap="seismic", origin="lower")
@@ -1876,31 +1914,23 @@ def plot_correlation_matrix(
     fig.tight_layout()
 
 
-_gg_covariance = gg_analysis.covariance()
-plot_correlation_matrix(_gg_covariance, gg_analysis.parameters)
+_aa_covariance = fisher_inversions["AA"].inverse
+plot_correlation_matrix(
+    _aa_covariance,
+    multitracer_analyses["AA"].parameters,
+    title="AA covariance matrix",
+)
 
 # %%
-eigs, _ = np.linalg.eig(_gg_covariance)
+eigs, _ = np.linalg.eig(_aa_covariance)
 pd.DataFrame(eigs)
 
-# %% [markdown]
-# bb analysis:
-
 # %%
-_df = plot_fisher_matrix(bb_analysis.matrix, bb_analysis.parameters)
-_df.style.format({"Fisher Diagonal": "{:.3e}"})
-
-# %% [markdown]
-# g+b analysis:
-
-# %%
-_df = plot_fisher_matrix(full_analysis.matrix, full_analysis.parameters)
-_df.style.format({"Fisher Diagonal": "{:.3e}"})
-
-# %%
-_gb_covariance = full_analysis.covariance()
+_joint_covariance = fisher_inversions["joint"].inverse
 plot_correlation_matrix(
-    _gb_covariance, full_analysis.parameters, title="Full covariance matrix"
+    _joint_covariance,
+    multitracer_analyses["joint"].parameters,
+    title="Joint covariance matrix",
 )
 
 # %% [markdown]
@@ -1908,56 +1938,59 @@ plot_correlation_matrix(
 
 
 # %%
-def uncertainties_table(fisher_result: FisherResult) -> pd.DataFrame:
+def uncertainties_table(
+    label: str,
+    fisher_result: FisherResult,
+    covariance: np.ndarray,
+) -> pd.DataFrame:
     params = fisher_result.parameters
-    fixed_sigma = np.sqrt(1 / np.diag(fisher_result.matrix))
-    cov = fisher_result.covariance()
-    marg_sigma = np.sqrt(np.diag(cov))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fixed_sigma = np.sqrt(1.0 / np.diag(fisher_result.matrix))
+        marg_sigma = np.sqrt(np.diag(covariance))
     table_data = []
     for i, param in enumerate(params):
         table_data.append(
             {
-                "Parameter": param.name,
-                "Value": param.value,
-                "Fixed uncertainty": fixed_sigma[i],
-                "Marginalized uncertainty": marg_sigma[i],
+                "matrix": label,
+                "parameter": param.name,
+                "value": param.value,
+                "fixed_uncertainty": fixed_sigma[i],
+                "marginalized_uncertainty": marg_sigma[i],
+                "inversion_method": settings.inversion_method,
             }
         )
     return pd.DataFrame(table_data, index=None)
 
 
 # %%
-gg_uncertainties_df = uncertainties_table(gg_analysis)
-bb_uncertainties_df = uncertainties_table(bb_analysis)
-full_uncertainties_df = uncertainties_table(full_analysis)
-
-gg_uncertainties_df.to_csv(settings.output_dir / "uncertainties_gg.csv", index=False)
-bb_uncertainties_df.to_csv(settings.output_dir / "uncertainties_bb.csv", index=False)
-full_uncertainties_df.to_csv(
-    settings.output_dir / "uncertainties_full.csv", index=False
+multitracer_uncertainties_df = pd.concat(
+    [
+        uncertainties_table(label, result, fisher_inversions[label].inverse)
+        for label, result in multitracer_analyses.items()
+    ],
+    ignore_index=True,
 )
 
-bb_analysis.to_file(settings.output_dir / "analysis_bb.hdf5")
-gg_analysis.to_file(settings.output_dir / "analysis_gg.hdf5")
-full_analysis.to_file(settings.output_dir / "analysis_full.hdf5")
+multitracer_uncertainties_df.to_csv(
+    settings.output_dir / "multitracer_uncertainties.csv", index=False
+)
+
+for analysis_label, analysis in multitracer_analyses.items():
+    analysis.to_file(settings.output_dir / f"analysis_{analysis_label}.hdf5")
 
 # %% [markdown]
-# #### Galaxy-galaxy only
+# #### Multitracer inversion diagnostics
 
 # %%
-gg_uncertainties_df.style.format(precision=3)
+multitracer_inversion_df.style.format(
+    {"condition_number": "{:.3e}", "residual": "{:.3e}"}
+)
 
 # %% [markdown]
-# #### GW-GW only
+# #### Multitracer uncertainties
 
 # %%
-bb_uncertainties_df.style.format(precision=3)
-
-# %% [markdown]
-# #### (Galaxy + GW)-(Galaxy + GW)
-
-# %%
-full_uncertainties_df.style.format(precision=3)
+multitracer_uncertainties_df.style.format(precision=3)
 
 
 # %% [markdown]
@@ -1981,7 +2014,7 @@ def plot_corner(
     rng = np.random.default_rng()
     samples_to_plot = []
     for result, label in zip(fisher_results, labels, strict=True):
-        cov = result.covariance()
+        cov = covariance_matrix(result)
         cov = 0.5 * (cov + cov.T)
         # eigvals, eigvecs = np.linalg.eigh(cov)
         # cov = eigvecs @ np.diag(np.clip(eigvals, 0.0, None)) @ eigvecs.T
@@ -2013,9 +2046,33 @@ def plot_corner(
 
 
 # %%
-gg_no_bias = gg_analysis.marginalize_bias_parameters()
-bb_no_bias = bb_analysis.marginalize_bias_parameters()
-full_no_bias = full_analysis.marginalize_bias_parameters()
+def marginalize_bias_parameters_with_config(
+    fisher_result: FisherResult,
+) -> FisherResult:
+    keep = tuple(
+        i
+        for i, parameter in enumerate(fisher_result.parameters)
+        if not parameter.is_bias_parameter
+    )
+    if not keep:
+        raise ValueError("Cannot marginalize over all parameters.")
+
+    cov = covariance_matrix(fisher_result)
+    reduced_covariance = cov[np.ix_(keep, keep)]
+    reduced_matrix = invert_matrix(
+        reduced_covariance,
+        method=settings.inversion_method,
+    ).inverse
+    return FisherResult(
+        matrix=reduced_matrix,
+        parameters=tuple(fisher_result.parameters[i] for i in keep),
+        ells=np.array(fisher_result.ells, copy=True),
+    )
+
+
+aa_no_bias = marginalize_bias_parameters_with_config(multitracer_analyses["AA"])
+bb_no_bias = marginalize_bias_parameters_with_config(multitracer_analyses["BB"])
+joint_no_bias = marginalize_bias_parameters_with_config(multitracer_analyses["joint"])
 
 
 # %% [markdown]
@@ -2034,7 +2091,7 @@ def covariance_subblock_for_cosmology(
     if not keep:
         raise ValueError("No cosmological/f_NL parameters found in FisherResult.")
 
-    cov_full = fisher_result.covariance()
+    cov_full = covariance_matrix(fisher_result)
     cov_subblock = cov_full[np.ix_(keep, keep)]
     params = tuple(fisher_result.parameters[i] for i in keep)
     return params, cov_subblock
@@ -2044,7 +2101,7 @@ def schur_complement_diagnostic(
     fisher_result: FisherResult,
     label: str,
 ) -> tuple[pd.DataFrame, dict[str, float]]:
-    schur = fisher_result.marginalize_bias_parameters()
+    schur = fisher_result.marginalize_bias_parameters(method="schur")
     cov_params, cov_subblock = covariance_subblock_for_cosmology(fisher_result)
 
     schur_names = [param.name for param in schur.parameters]
@@ -2054,7 +2111,7 @@ def schur_complement_diagnostic(
             f"Parameter ordering mismatch for {label}: {schur_names} != {cov_names}"
         )
 
-    cov_schur = schur.covariance()
+    cov_schur = covariance_matrix(schur)
     cov_diff = cov_schur - cov_subblock
     rel_cov_diff = np.abs(cov_diff) / np.maximum(
         np.abs(cov_subblock), np.finfo(np.float64).tiny
@@ -2092,11 +2149,7 @@ def schur_complement_diagnostic(
 # %%
 schur_tables = {}
 schur_summary_rows = []
-for analysis_label, result in (
-    ("gg", gg_analysis),
-    ("bb", bb_analysis),
-    ("full", full_analysis),
-):
+for analysis_label, result in multitracer_analyses.items():
     table, summary = schur_complement_diagnostic(result, analysis_label)
     schur_tables[analysis_label] = table
     schur_summary_rows.append(summary)
@@ -2136,21 +2189,21 @@ schur_parameter_df.to_csv(
 
 # %%
 plot_corner(
-    [gg_no_bias],
-    ["Galaxy-Galaxy"],
-    output_file=settings.output_dir / "corner_gg.png",
+    [aa_no_bias],
+    ["AA"],
+    output_file=settings.output_dir / "corner_AA.png",
 )
 
 # %%
 plot_corner(
     [bb_no_bias],
-    ["GW-GW"],
-    output_file=settings.output_dir / "corner_bb.png",
+    ["BB"],
+    output_file=settings.output_dir / "corner_BB.png",
 )
 
 # %%
 plot_corner(
-    [gg_no_bias, full_no_bias],
-    ["Galaxy-Galaxy", "Full"],
-    output_file=settings.output_dir / "corner_gg_vs_full.png",
+    [aa_no_bias, joint_no_bias],
+    ["AA", "joint"],
+    output_file=settings.output_dir / "corner_AA_vs_joint.png",
 )
