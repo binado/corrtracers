@@ -5,7 +5,7 @@ from corrtracers.cosmology import pk
 from corrtracers.cosmology.state import PLANCK18, Cosmology, CosmoState, Transfer
 from corrtracers.fisher import FisherResult, GaussianCovariance, fisher
 from corrtracers.grids import Grids
-from corrtracers.integrate import Limber
+from corrtracers.integrate import FFTLog, Limber
 from corrtracers.model import Cl, Model
 from corrtracers.params import path_names, select
 from corrtracers.terms import PNG, RSD, Density, Lensing, Magnification, Term, Velocity
@@ -23,6 +23,7 @@ __all__ = [
     "CosmoState",
     "Cosmology",
     "Density",
+    "FFTLog",
     "FisherResult",
     "GaussianCovariance",
     "Grids",

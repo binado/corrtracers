@@ -75,7 +75,7 @@ class Model:
     fiducial
         Cosmological parameters fixing the quadrature grids only.
     n_chi, n_lna
-        Sizes of the χ and ``ln a`` grids.
+        Sizes of the χ and ``ln a`` grids; ``n_chi`` defaults to the integrator's.
     """
 
     def __init__(
@@ -86,7 +86,7 @@ class Model:
         integrator: Any,
         fiducial: Mapping[str, float] = PLANCK18,
         *,
-        n_chi: int = 2048,
+        n_chi: int | None = None,
         n_lna: int = 2048,
     ) -> None:
         if not jax.config.jax_enable_x64:
@@ -118,7 +118,8 @@ class Model:
 
         self.grids = self._build_grids(n_chi, n_lna)
 
-    def _build_grids(self, n_chi: int, n_lna: int) -> Grids:
+    def _build_grids(self, n_chi: int | None, n_lna: int) -> Grids:
+        n_chi = n_chi or getattr(self.integrator, "n_chi", 2048)
         grids = Grids.background_only(n_lna)
         fid = {k: jnp.asarray(v) for k, v in self.fiducial.items()}
         state = self.cosmology(fid, grids)
