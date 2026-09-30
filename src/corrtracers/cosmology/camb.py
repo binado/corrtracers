@@ -126,6 +126,21 @@ class CAMBCosmology(BaseCosmology):
         """The CAMB parameter object (for advanced CAMB usage)."""
         return self._camb_params
 
+    def clear_cached_results(self) -> None:
+        """Release CAMB result objects and derived interpolation caches."""
+        self._results = None
+        self._derived_params = None
+        self._interpolators.clear()
+        self._growth_function_interpolator = None
+        self._growth_rate_interpolator = None
+        self._chi_array = None
+        self._hubble_parameter_array = None
+        self._hubble_parameter_inverse_Mpc_array = None
+        self._transfer_interpolators.clear()
+        self._transfer_k_interpolators.clear()
+        self._transfer_z_interpolators.clear()
+        self._matter_transfer_data = None
+
     @classmethod
     def from_camb_params(
         cls,

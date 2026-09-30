@@ -1,0 +1,17 @@
+# Euclid x BBH sweep on SLURM:
+#   uv run snakemake --profile profiles/slurm
+# Requires `uv sync --group notebooks`.
+# Job logs land under .snakemake/slurm_logs/.
+executor: slurm
+jobs: 32
+# The all-target is a local rule on the submit host.
+local-cores: 2
+# threads sets --cpus-per-task. The analysis pins BLAS/OpenMP to this value.
+set-threads:
+  - run_euclid_bbh=1
+set-resources:
+  run_euclid_bbh:
+    slurm_partition: short
+    # 32 GB, capped at 1 hour. runtime is minutes.
+    mem_mb: 32000
+    runtime: 60

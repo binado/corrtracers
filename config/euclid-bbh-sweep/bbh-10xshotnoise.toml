@@ -1,0 +1,49 @@
+# Baseline config for the Euclid x BBH sweep.
+#
+# Copy this file (one per variation) into config/euclid-bbh-sweep/ and edit the
+# fields you want to vary. Each task in the job array runs one file, so give
+# every config a UNIQUE `output_dir` to avoid clobbering each other's results.
+#
+# Submit with:
+#     scripts/submit_euclid_bbh_array.sh -d config/euclid-bbh-sweep
+
+output_dir = "outputs/euclid_bbh_sweep/bbh-10xshotnoise"
+
+zmin = 1.0e-3
+zmax = 8.0
+n_z_gal = 1024
+n_z_gw = 1536
+lmin = 5
+lmax = 1100
+kmin = 1.0e-4
+kmax = 20.0
+n_k = 512
+
+euclid_sky_area_deg2 = 15000.0
+euclid_total_galaxies = 1.6e9
+photoz_sigma_ln_z = 0.05
+observation_time_years = 0.5
+gw_sigma_ln_dL_floor = 0.05
+gw_sigma_ln_dL_slope = 0.025
+gw_sigma_ln_dL_cap = 0.14
+network = "ET 2L + 2CE"
+
+include_fnl_png = false
+include_rsd = true
+include_galaxy_lensing = true
+f_nl_fiducial = 0.0
+universality_relation_p = 1.0
+inversion_method = "pinv"
+cosmology_derivative_relative_step = 1.0e-3
+
+h = 0.674
+Omega_b_h2 = 0.02237
+Omega_c_h2 = 0.1200
+A_s = 2.10e-9
+n_s = 0.965
+N_eff = 3.046
+m_nu = 0.06
+Omega_k = 0.0
+w0 = -1.0
+wa = 0.0
+active_cosmology_parameters = ["h", "Omega_b", "Omega_c", "A_s", "n_s"]

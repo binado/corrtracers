@@ -4,8 +4,53 @@ import numpy as np
 import pytest
 
 from corrtracers.covariance import (
+    cl_mask_from_pairs,
     cl_matrix_covariance,
+    cl_matrix_to_vector,
+    cl_pair_indices,
+    cl_pairs_from_mask,
+    cl_vector_covariance,
+    cl_vector_to_matrix,
 )
+
+
+def test_cl_vector_helpers_use_canonical_upper_triangle():
+    matrix = np.array([[[1.0, 2.0, 3.0], [2.0, 4.0, 5.0], [3.0, 5.0, 6.0]]])
+
+    pair_i, pair_j = cl_pair_indices(3)
+    np.testing.assert_array_equal(pair_i, [0, 0, 0, 1, 1, 2])
+    np.testing.assert_array_equal(pair_j, [0, 1, 2, 1, 2, 2])
+
+    vector = cl_matrix_to_vector(matrix)
+    np.testing.assert_array_equal(vector, [[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]])
+    np.testing.assert_array_equal(cl_vector_to_matrix(vector), matrix)
+
+
+def test_cl_mask_pair_helpers_canonicalize_pairs():
+    mask = cl_mask_from_pairs(3, [(2, 0), (2, 2), (0, 0)])
+
+    np.testing.assert_array_equal(mask, [True, False, True, False, False, True])
+    assert cl_pairs_from_mask(3, mask) == ((0, 0), (0, 2), (2, 2))
+
+
+def test_cl_vector_covariance_matches_full_matrix_covariance():
+    n_ell = 4
+    n_obs = 3
+    ells = np.arange(2, 2 + n_ell, dtype=np.float64)
+    rng = np.random.default_rng(34)
+    a = rng.normal(size=(n_ell, n_obs, n_obs))
+    gamma = np.einsum("eik,ejk->eij", a, a) + 0.2 * np.eye(n_obs)[None]
+
+    vector_covariance = cl_vector_covariance(cl_matrix_to_vector(gamma), ells)
+    matrix_covariance = cl_matrix_covariance(
+        gamma, ells, np.ones(n_obs), backend="numpy"
+    )
+    pair_i, pair_j = cl_pair_indices(n_obs)
+    expected = matrix_covariance[
+        :, pair_i[:, None], pair_j[:, None], pair_i[None, :], pair_j[None, :]
+    ]
+
+    np.testing.assert_allclose(vector_covariance, expected, rtol=1e-12, atol=1e-12)
 
 
 def test_compute_cl_matrix_covariance_numba_matches_numpy():
