@@ -8,8 +8,14 @@ from corrtracers.grids import Grids
 from corrtracers.integrate import Limber
 from corrtracers.model import Cl, Model
 from corrtracers.params import path_names, select
-from corrtracers.terms import Density, Lensing, Term
-from corrtracers.tracers import CMBLensing, NumberCounts, Tracer
+from corrtracers.terms import PNG, RSD, Density, Lensing, Magnification, Term, Velocity
+from corrtracers.tracers import (
+    CMBLensing,
+    NumberCounts,
+    PeculiarVelocity,
+    Tracer,
+    WeakLensing,
+)
 
 __all__ = [
     "CMBLensing",
@@ -23,11 +29,17 @@ __all__ = [
     "Lensing",
     "Limber",
     "Model",
+    "Magnification",
     "NumberCounts",
     "PLANCK18",
+    "PNG",
+    "PeculiarVelocity",
+    "RSD",
     "Term",
     "Tracer",
     "Transfer",
+    "Velocity",
+    "WeakLensing",
     "beam",
     "bias",
     "fisher",
