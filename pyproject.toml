@@ -1,19 +1,17 @@
 [project]
 name = "corrtracers"
-version = "0.1.0"
+version = "1.0.0.dev0"
 description = "Cross-correlating tracers of our cosmological history"
 authors = [{ name = "binado", email = "bernardopveronese@gmail.com" }]
 requires-python = ">=3.11"
 dependencies = [
-    "camb>=1.6.5,<2",
-    "fftloggin>=0.4.0,<0.5",
-    "h5py>=3.14.0,<4",
-    "matplotlib>=3.10.9",
-    "numba>=0.62.1,<0.63",
-    "numpy>=2,<2.4",
-    "pydantic-settings>=2.9.1,<3",
-    "tomli>=2.2.1,<3",
+    "fftloggin",
+    "jax>=0.10",
+    "numpy>=2",
 ]
+
+[project.optional-dependencies]
+emulator = ["cosmopower-jax"]
 
 [build-system]
 requires = ["hatchling"]
@@ -21,6 +19,10 @@ build-backend = "hatchling.build"
 
 [tool.uv]
 default-groups = ["dev"]
+
+[tool.uv.sources]
+# Pinned until fftloggin>=0.6 (Plan, PowerLaw, lowring_log_kr) is released.
+fftloggin = { git = "https://github.com/binado/fftloggin", rev = "06d5c1d" }
 
 [tool.ruff]
 lint.select = ["E", "F", "I"]
@@ -43,6 +45,8 @@ dev = [
     "ty>=0.0.13,<0.0.14",
 ]
 notebooks = [
+    "camb>=1.6.5,<2",
+    "matplotlib>=3.10.9",
     "getdist>=1.7.7",
     "ipython>=9.13.0",
     "jupytext>=1.19.1,<2",

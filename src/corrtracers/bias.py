@@ -1,32 +1,34 @@
-from typing import Literal
+"""Galaxy-bias models."""
 
-import numpy as np
-import numpy.typing as npt
+from __future__ import annotations
 
-BiasType = Literal["constant", "power_law"]
+from dataclasses import dataclass
+from typing import Protocol
 
+import jax.numpy as jnp
+from jax import Array
+from jax.tree_util import register_dataclass
 
-def _constant_bias(redshift: npt.NDArray, const: float) -> npt.NDArray:
-    return const * np.ones_like(redshift)
-
-
-def _power_law_bias(
-    redshift: npt.NDArray, const: float, exponent: float
-) -> npt.NDArray:
-    return const * (1 + redshift) ** exponent
+from corrtracers.cosmology.state import CosmoState
 
 
-def get_bias(
-    redshift: npt.NDArray,
-    bias_type: BiasType,
-    const: float,
-    exponent: float = 0,
-) -> npt.NDArray:
-    if bias_type == "constant":
-        return _constant_bias(redshift, const)
-    elif bias_type == "power_law":
-        return _power_law_bias(redshift, const, exponent=exponent)
-    else:
-        raise ValueError(
-            f"Unexpected bias type {bias_type}. Implemented types: constant and power_law."
-        )
+class Bias(Protocol):
+    """Bias model ``b(z)``; parameters live in the tracer's ``p`` dict."""
+
+    def default_params(self) -> dict[str, float]: ...
+
+    def __call__(self, z: Array, state: CosmoState, p: dict) -> Array: ...
+
+
+@register_dataclass
+@dataclass(frozen=True)
+class Linear:
+    """Scale- and redshift-independent bias with free amplitude ``p["b"]``."""
+
+    b0: float = 1.0
+
+    def default_params(self) -> dict[str, float]:
+        return {"b": self.b0}
+
+    def __call__(self, z: Array, state: CosmoState, p: dict) -> Array:
+        return p["b"] * jnp.ones_like(z)
