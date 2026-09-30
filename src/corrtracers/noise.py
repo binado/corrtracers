@@ -8,6 +8,7 @@ from typing import Protocol
 import jax.numpy as jnp
 from jax import Array
 from jax.tree_util import register_dataclass
+from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
 
@@ -91,8 +92,9 @@ class VelocityShot:
     alpha: float = 0.2
 
     def __call__(
-        self, ells: Array, state: CosmoState, p: dict, *, z: Array, nz: Array
+        self, ells: Array, state: CosmoState, p: dict, *, z: ArrayLike, nz: ArrayLike
     ) -> Array:
+        z, nz = jnp.asarray(z), jnp.asarray(nz)
         chi_mean = jnp.trapezoid(nz * state.chi(z), z)
         noise = (self.alpha * state.H0 * chi_mean) ** 2 / self.n_bar
         return jnp.full(jnp.shape(ells), noise)

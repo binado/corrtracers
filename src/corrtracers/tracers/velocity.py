@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from jax import Array
 from jax.tree_util import register_dataclass
+from jax.typing import ArrayLike
 
 from corrtracers.beam import Beam
 from corrtracers.cosmology.state import CosmoState
@@ -35,8 +36,8 @@ class PeculiarVelocity(Tracer):
         ``n(z)`` and the current cosmology. ``None`` means no noise.
     """
 
-    z: Array
-    nz: Array
+    z: ArrayLike
+    nz: ArrayLike
     terms: tuple[Term, ...] = field(default_factory=lambda: (Velocity(),))
     noise: VelocityShot | None = None
     beam: Beam | None = None

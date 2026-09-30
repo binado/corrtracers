@@ -1,0 +1,24 @@
+# Changelog
+
+## 1.0.0.dev0 — JAX rewrite
+
+Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
+
+### Added
+- `Model.cl(params)`: a pure, jit/grad/vmap-safe function returning `Cl`.
+- Flat-ΛCDM background and growth in JAX; `EisensteinHu`, `Tabulated` and `CosmoPowerJAX` (extra `emulator`) power spectra.
+- Terms `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`; tracers `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`; `noise` and `beam` modules.
+- `Limber` and `FFTLog` (via `fftloggin`) integrators.
+- `ct.fisher`: Fisher matrices from `jax.jacfwd`, with `GaussianCovariance` and `FisherResult` (`marginalize`, `fix`, `add_prior`, `.npz` I/O).
+
+### Changed (convention differences from v0)
+- **PNG** uses the standard scale-dependent bias `Δb = 2δ_c(b−p) f_NL · 3Ω_m H0² / (2k² T(k) D_md(z))` instead of v0's Weyl-potential proxy.
+- **Magnification** follows CCL/CAMB: `−(5s−2) ℓ(ℓ+1) ∫ (g/χ) Ψ_W`.
+- **RSD** carries `f(z)` through the velocity transfer; the Kaiser term is `−f D T_δ j''`.
+- Velocity transfer is `a H f D T_δ / k` from continuity (differs from CAMB's Newtonian-gauge velocity on horizon scales).
+- θ-dependent noise is differentiated by default (`differentiate_noise=True`).
+- Cosmology basis is emulator-native: `omega_b, omega_cdm, h, n_s, ln10As, fNL`.
+- Limber rejects Bessel-derivative terms (`RSD`, `Velocity`); use `FFTLog`.
+
+### Removed
+- numba kernels, CAMB/CLASS backends, `Kernel`/`Observable`/`Parameter`, survey loaders, `camb`/`numba`/`pydantic-settings`/`tomli`/`h5py` runtime dependencies, and the v0 test suite (to be rebuilt).

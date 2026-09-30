@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from jax import Array
 from jax.tree_util import register_dataclass
+from jax.typing import ArrayLike
 
 from corrtracers.beam import Beam
 from corrtracers.cosmology.state import CosmoState
@@ -44,8 +45,8 @@ class WeakLensing(Tracer):
         Typically :class:`~corrtracers.noise.Shape`.
     """
 
-    z: Array
-    nz: Array
+    z: ArrayLike
+    nz: ArrayLike
     terms: tuple[Term, ...] = field(
         default_factory=lambda: (Lensing(source="galaxies"),)
     )
