@@ -5,7 +5,7 @@ description = "Cross-correlating tracers of our cosmological history"
 authors = [{ name = "binado", email = "bernardopveronese@gmail.com" }]
 requires-python = ">=3.11"
 dependencies = [
-    "fftloggin",
+    "fftloggin>=0.6",
     "jax>=0.10",
     "numpy>=2",
 ]
@@ -19,10 +19,6 @@ build-backend = "hatchling.build"
 
 [tool.uv]
 default-groups = ["dev"]
-
-[tool.uv.sources]
-# Pinned until fftloggin>=0.6 (Plan, PowerLaw, lowring_log_kr) is released.
-fftloggin = { git = "https://github.com/binado/fftloggin", rev = "06d5c1d" }
 
 [tool.ruff]
 lint.select = ["E", "F", "I"]
