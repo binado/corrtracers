@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable, Protocol, Sequence
 
-import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.typing import ArrayLike
 
@@ -36,7 +36,7 @@ class Integrator(Protocol):
         win: ArrayLike,
         terms: Sequence[Term],
         state: CosmoState,
-        ells: np.ndarray,
+        ells: npt.ArrayLike,
         grids: Grids,
     ) -> tuple[SourceFn, float]:
         r"""Per-:math:`\ell` source function and the :math:`\ln k` step.
@@ -54,7 +54,10 @@ class Integrator(Protocol):
         state
             Cosmological state for the current parameters.
         ells
-            All multipoles of the model (static).
+            All multipoles of the model. Static: host-side setup may need concrete
+            values (FFTLog places its bias inside the Mellin strip at the smallest
+            :math:`\ell`), so they are never traced; the traced multipole is the
+            argument of ``source_at``.
         grids
             The model's fixed grids.
 

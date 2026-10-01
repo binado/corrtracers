@@ -222,8 +222,7 @@ class Model:
         slot_obs = jnp.asarray(self.slot_obs)
         n_obs = len(self.labels)
 
-        def one_ell(args: tuple[Array, Array]) -> Array:
-            ell, pref = args
+        def one_ell(ell: Array, pref: Array) -> Array:
             src, k = source_at(ell)  # (n_slots, n_k), (n_k,)
             # Sum each tracer's terms before squaring: the k integral is bilinear,
             # so this equals mixing the slot x slot spectra, at O(n_obs^2) per ell.
@@ -240,7 +239,7 @@ class Model:
 
         # Only the (n_obs, n_obs) spectra leave the map, never the sources.
         signal = jax.lax.map(
-            one_ell,
+            lambda xs: one_ell(*xs),  # lax.map passes the slice as one pytree
             (ells, jnp.asarray(self._ell_pref)),
             batch_size=min(self.ell_batch_size, len(self.ells)),
         )

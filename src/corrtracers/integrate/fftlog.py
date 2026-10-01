@@ -10,6 +10,7 @@ import fftloggin as fl
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.typing import ArrayLike
 
@@ -98,7 +99,7 @@ class FFTLog:
         win: ArrayLike,
         terms: Sequence[Term],
         state: CosmoState,
-        ells: np.ndarray,
+        ells: npt.ArrayLike,
         grids: Grids,
     ) -> tuple[SourceFn, float]:
         r"""Per-:math:`\ell` FFTLog sources on the paired k grid; see :class:`~corrtracers.integrate.Integrator`."""
@@ -113,7 +114,8 @@ class FFTLog:
             groups[(term.derivative_order, term.fftlog_shift)].append(s)
         order_of_slots = np.concatenate([idx for idx in groups.values()])
         inverse = np.argsort(order_of_slots)
-        biases = {key: self.bias_for(float(ells.min()), *key) for key in groups}
+        ell_min = float(np.min(ells))  # static: ells are never traced
+        biases = {key: self.bias_for(ell_min, *key) for key in groups}
 
         kinds = sorted({t.transfer for t in terms}, key=lambda kind: kind.value)
         k_part_fns = {kind: state.transfer_factors(kind)[0] for kind in kinds}

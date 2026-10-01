@@ -8,6 +8,7 @@ from typing import Sequence
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.typing import ArrayLike
 
@@ -57,7 +58,7 @@ class Limber:
         win: ArrayLike,
         terms: Sequence[Term],
         state: CosmoState,
-        ells: np.ndarray,
+        ells: npt.ArrayLike,
         grids: Grids,
     ) -> tuple[SourceFn, float]:
         r"""Per-:math:`\ell` Limber sources on the fixed k grid; see :class:`~corrtracers.integrate.Integrator`."""
