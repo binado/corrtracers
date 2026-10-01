@@ -119,7 +119,7 @@ def run_v1(out: Path) -> None:
                 s.dn_dz,
                 (ct.Density(), ct.PNG(1.0)),
                 ct.bias.Linear(s.bias),
-                noise=ct.noise.Shot(s.n_bar / (4 * np.pi * F_SKY_LSST)),
+                noise=ct.noise.Shot(s.n_bar),
             )
             for s in bins["g"]
         ],
@@ -127,7 +127,7 @@ def run_v1(out: Path) -> None:
             ct.WeakLensing(
                 Z,
                 s.dn_dz,
-                noise=ct.noise.Shape(SHAPE_NOISE, s.n_bar / (4 * np.pi * F_SKY_LSST)),
+                noise=ct.noise.Shape(SHAPE_NOISE, s.n_bar),
             )
             for s in bins["wl"]
         ],
@@ -137,7 +137,7 @@ def run_v1(out: Path) -> None:
                 s.dn_dz,
                 (ct.Density(), ct.PNG(1.0)),
                 ct.bias.Linear(s.bias),
-                noise=ct.noise.Shot(s.n_bar / (4 * np.pi)),
+                noise=ct.noise.Shot(s.n_bar),
             )
             for s in bins["bbh"]
         ],
@@ -261,7 +261,8 @@ def run_v0(out: Path) -> None:
     sky = {"g": 4 * np.pi * F_SKY_LSST, "wl": 4 * np.pi * F_SKY_LSST, "bbh": 4 * np.pi}
 
     def survey(name: str, s: BinSpec, group: str) -> NumberCountsSurvey:
-        return NumberCountsSurvey(name, Z, s.dn_dz, sky[group])
+        # v0 takes total counts per unit redshift and divides by the sky area.
+        return NumberCountsSurvey(name, Z, s.dn_dz * sky[group], sky[group])
 
     b_g = [
         Parameter(
