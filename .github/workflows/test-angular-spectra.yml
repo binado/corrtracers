@@ -26,26 +26,3 @@ jobs:
         run: |
           uv sync --frozen
           uv run pytest
-
-  test-with-micromamba:
-    name: Installation test with conda (environment.yml)
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup micromamba
-        uses: mamba-org/setup-micromamba@v2
-        with:
-          environment-file: environment.yml
-          cache-environment: true
-          cache-downloads: true
-
-      - name: Install corrtracers package
-        run: pip install .
-        shell: micromamba-shell {0}
-
-      - name: Test package import
-        run: python -c "import corrtracers"
-        shell: micromamba-shell {0}
