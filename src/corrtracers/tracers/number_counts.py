@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from jax import Array
 from jax.tree_util import register_dataclass
+from jax.typing import ArrayLike
 
 from corrtracers.beam import Beam
 from corrtracers.bias import Bias
@@ -41,8 +42,8 @@ class NumberCounts(Tracer):
         Optional noise spectrum (zeros if ``None``) and signal beam.
     """
 
-    z: Array
-    nz: Array
+    z: ArrayLike
+    nz: ArrayLike
     terms: tuple[Term, ...]
     bias: Bias
     noise: Noise | None = None

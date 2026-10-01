@@ -31,37 +31,19 @@
 # %%
 from __future__ import annotations
 
-# ruff: noqa: E402
-import os
-
-for _var in (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "BLAS_NUM_THREADS",
-):
-    os.environ.setdefault(_var, "1")
-os.environ.setdefault("NUMBA_THREADING_LAYER", "workqueue")
-os.environ.setdefault("NUMBA_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "1"))
-
-import argparse
-import hashlib
-import json
 import logging
-import subprocess
-import tomllib
+import os
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Callable, Iterator, Sequence, cast
 
-import h5py
 import matplotlib.pyplot as plt
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from IPython.display import display
 from scipy.interpolate import CubicSpline
 from scipy.special import erf
 
@@ -95,6 +77,15 @@ from corrtracers.surveys import NumberCountsSurvey
 from corrtracers.utils import configure_logging
 
 # %config InlineBackend.figure_format = "retina"
+
+
+for _var in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLAS_NUM_THREADS",
+):
+    os.environ.setdefault(_var, "1")
 
 
 configure_logging()
@@ -161,16 +152,11 @@ def get_current_dir() -> Path:
         return Path.cwd()
 
 
-ROOT_DIR = get_current_dir().parent
+ROOT_DIR = get_current_dir().parent.parent
 
 
-class NotebookSettings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="BBHPNG_",
-        env_nested_delimiter="__",
-        extra="forbid",
-    )
-
+@dataclass(frozen=True)
+class NotebookSettings:
     output_dir: Path = ROOT_DIR / "outputs/euclid_bbh"
     zmin: float = 1.0e-3
     zmax: float = 8.0
@@ -196,68 +182,25 @@ class NotebookSettings(BaseSettings):
     universality_relation_p: float = 1.0
     ell_min_gal: int | None = None
     inversion_method: MatrixInversionMethod = "inv"
-    h: float = 0.674
-    Omega_b_h2: float = 0.02237
-    Omega_c_h2: float = 0.1200
-    A_s: float = 2.10e-9
-    n_s: float = 0.965
-    N_eff: float = 3.046
-    m_nu: float = 0.06
-    Omega_k: float = 0.0
-    w0: float = -1.0
-    wa: float = 0.0
-    config_file: Path | None = None
-    active_cosmology_parameters: tuple[str, ...] = (
-        "h",
-        "Omega_b",
-        "Omega_c",
-        "A_s",
-        "n_s",
-    )
-    cosmology_derivative_relative_step: float = 1e-3
 
     @property
     def euclid_sky_area_sr(self) -> float:
         return self.euclid_sky_area_deg2 * (np.pi / 180.0) ** 2
 
-    @classmethod
-    def from_toml(cls, path: str | Path) -> "NotebookSettings":
-        with Path(path).open("rb") as f:
-            data = tomllib.load(f)
-        return cls.model_validate(data).model_copy(
-            update={"config_file": Path(path).resolve()}
-        )
 
-    @classmethod
-    def from_cli(cls, args: Sequence[str] | None = None) -> "NotebookSettings":
-        parser = argparse.ArgumentParser(add_help=False)
-        parser.add_argument(
-            "--config",
-            type=Path,
-            default=ROOT_DIR / "config" / "bbhpng_simulate_write.toml",
-            help="Path to TOML config file.",
-        )
-        parsed, _ = parser.parse_known_args(args=args)
-        if parsed.config.exists():
-            logger.info("Loading settings from %s", parsed.config)
-            return cls.from_toml(parsed.config)
-        logger.info("Config file %s not found. Using default settings.", parsed.config)
-        return cls()
-
-
-settings = NotebookSettings.from_cli()
+settings = NotebookSettings(
+    include_fnl_png=True,
+    include_rsd=True,
+    include_galaxy_lensing=True,
+    ell_min_gal=None,
+    observation_time_years=5.0,
+    universality_relation_p=1.0,
+    inversion_method="pinv",
+    output_dir=ROOT_DIR / "outputs/euclid_bbh_rsd_lensingv2",
+)
 settings.output_dir.mkdir(parents=True, exist_ok=True)
 
 angular_cl_integration_method = "fftlog" if settings.include_rsd else "limber"
-
-settings_json = json.dumps(
-    settings.model_dump(mode="json", exclude={"config_file"}),
-    indent=2,
-    sort_keys=True,
-)
-config_hash = hashlib.sha256(settings_json.encode("utf-8")).hexdigest()[:12]
-run_id = f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}_{config_hash}"
-(settings.output_dir / "config.json").write_text(settings_json + "\n")
 
 GW_BIAS_A = 1.20
 GW_BIAS_GAMMA = 0.59
@@ -269,23 +212,21 @@ GW_BIAS_GAMMA = 0.59
 # %%
 cosmology_params = CosmologyParams.from_dict(
     {
-        "h": settings.h,
-        "Omega_b_h2": settings.Omega_b_h2,
-        "Omega_c_h2": settings.Omega_c_h2,
-        "A_s": settings.A_s,
-        "n_s": settings.n_s,
-        "N_eff": settings.N_eff,
-        "m_nu": settings.m_nu,
-        "Omega_k": settings.Omega_k,
-        "w0": settings.w0,
-        "wa": settings.wa,
+        "h": 0.674,
+        "Omega_b_h2": 0.02237,
+        "Omega_c_h2": 0.1200,
+        "A_s": 2.10e-9,
+        "n_s": 0.965,
+        "N_eff": 3.046,
+        "m_nu": 0.06,
+        "Omega_k": 0.0,
+        "w0": -1.0,
+        "wa": 0.0,
     }
 )
 
-_cosmology_parameter_name_aliases = {"N_eff": "Neff"}
-for param_name in settings.active_cosmology_parameters:
-    canonical_param_name = _cosmology_parameter_name_aliases.get(param_name, param_name)
-    getattr(cosmology_params, canonical_param_name).is_active = True
+for param_name in ("h", "Omega_b", "Omega_c", "A_s", "n_s"):
+    getattr(cosmology_params, param_name).is_active = True
 
 cosmology = CAMBCosmology.from_params(
     cosmology_params,
@@ -305,23 +246,12 @@ as_param = Parameter(
     is_active=True,
 )
 
-cosmology_parameters_by_name = {
-    "h": cosmology_params.h,
-    "Omega_b": cosmology_params.Omega_b,
-    "Omega_c": cosmology_params.Omega_c,
-    "A_s": as_param,
-    "n_s": cosmology_params.n_s,
-    "Neff": cosmology_params.Neff,
-    "m_nu": cosmology_params.m_nu,
-    "Omega_k": cosmology_params.Omega_k,
-    "w0": cosmology_params.w0,
-    "wa": cosmology_params.wa,
-}
 active_cosmology_params = [
-    cosmology_parameters_by_name[
-        _cosmology_parameter_name_aliases.get(param_name, param_name)
-    ]
-    for param_name in settings.active_cosmology_parameters
+    cosmology_params.h,
+    cosmology_params.Omega_b,
+    cosmology_params.Omega_c,
+    as_param,
+    cosmology_params.n_s,
 ]
 
 f_nl_param = Parameter(
@@ -381,6 +311,7 @@ galaxy_clustering_df["n_z"] = (
 )
 total_galaxies = galaxy_clustering_df["n_z"].sum()
 print(f"Total galaxies after conversion: {total_galaxies:.2e}")
+galaxy_clustering_df.style.format(precision=2)
 
 
 # %%
@@ -408,6 +339,8 @@ def plot_galazy_nz_and_bias(
     if output_file is not None:
         fig.savefig(output_file, dpi=300)
 
+
+plot_galazy_nz_and_bias(galaxy_clustering_df)
 
 # %% [markdown]
 # The first and last data points are artificially set to zero to help with interpolating the quantities onto larger redshift grids.
@@ -570,6 +503,8 @@ if not binning_df["is_galaxy_bin"].any():
 if not binning_df["is_gw_bin"].any():
     raise ValueError("No GW bins were marked in binning_df.")
 
+binning_df.style.format(precision=2)
+
 # %% [markdown]
 # #### Assigning values of $\ell_\mathrm{min}$ for each redshift and distance bin
 
@@ -584,6 +519,7 @@ if settings.ell_min_gal is not None:
     binning_df["ell_min_gal"] = settings.ell_min_gal
 else:
     binning_df["ell_min_gal"] = binning_df["ell_min"]
+binning_df.style.format(precision=2)
 
 # %% [markdown]
 # #### GW distance uncertainty
@@ -613,6 +549,9 @@ if z_gal[-1] < _galaxy_binning_df["z_max"].max():
     raise ValueError("z_gal grid does not cover the maximum galaxy bin edge.")
 if z_gw[-1] < _gw_binning_df["z_max"].max():
     raise ValueError("z_gw grid does not cover the maximum GW bin edge.")
+
+binning_df.style.format(precision=3)
+
 
 # %% [markdown]
 # ### EUCLID redshift binning
@@ -945,47 +884,42 @@ galaxy_bin_diagnostic_df = pd.DataFrame(
             "bin": bin.index + 1,
             "z_min": bin.z_min,
             "z_max": bin.z_max,
-            "expected_count": float(galaxy_clustering_df.iloc[bin.index + 1]["n_z"]),
+            "expected_count": float(galaxy_clustering_df.iloc[bin.index]["n_z"]),
             "actual_count": float(obs.survey.total_number),
             "count_ratio": float(
-                obs.survey.total_number
-                / galaxy_clustering_df.iloc[bin.index + 1]["n_z"]
+                obs.survey.total_number / galaxy_clustering_df.iloc[bin.index]["n_z"]
             ),
             "expected_shot_noise": float(
                 settings.euclid_sky_area_sr
-                / galaxy_clustering_df.iloc[bin.index + 1]["n_z"]
+                / galaxy_clustering_df.iloc[bin.index]["n_z"]
             ),
             "actual_shot_noise": float(obs.shot_noise),
             "shot_noise_ratio": float(
                 obs.shot_noise
                 / (
                     settings.euclid_sky_area_sr
-                    / galaxy_clustering_df.iloc[bin.index + 1]["n_z"]
+                    / galaxy_clustering_df.iloc[bin.index]["n_z"]
                 )
             ),
         }
         for bin, obs in zip(bins_galaxy, observables_galaxy, strict=True)
     ]
 )
-galaxy_bin_diagnostic_df.to_csv(
-    settings.output_dir / "galaxy_bin_diagnostics.csv", index=False
-)
-logger.info("Wrote galaxy diagnostics to %s", settings.output_dir)
+galaxy_bin_diagnostic_df
 
 if np.any(galaxy_bin_diagnostic_df["shot_noise_ratio"] > 1.2):
     print("Galaxy bins with noticeably elevated shot noise:")
-    galaxy_bin_diagnostic_df.loc[
-        galaxy_bin_diagnostic_df["shot_noise_ratio"] > 1.2,
-        [
-            "bin",
-            "z_min",
-            "z_max",
-            "count_ratio",
-            "shot_noise_ratio",
-        ],
-    ].to_csv(
-        settings.output_dir / "galaxy_bin_shot_noise_warnings.csv",
-        index=False,
+    display(
+        galaxy_bin_diagnostic_df.loc[
+            galaxy_bin_diagnostic_df["shot_noise_ratio"] > 1.2,
+            [
+                "bin",
+                "z_min",
+                "z_max",
+                "count_ratio",
+                "shot_noise_ratio",
+            ],
+        ]
     )
 
 
@@ -1296,7 +1230,6 @@ bins_bbh, bias_parameters_bbh, observables_bbh = create_binary_black_hole_observ
 
 _total_number_gw_sources = number_density_bbh.total_number_of_sources(z_gw, cosmology)
 print(f"Total number of GW sources: {_total_number_gw_sources:.3e}")
-logger.info("Created %d BBH observables", len(observables_bbh))
 
 
 # %% [markdown]
@@ -1375,6 +1308,15 @@ def plot_survey_bins(
     print(f"Galaxy windowed sources: {ngal_window:.3e}")
 
 
+plot_survey_bins(
+    z_gal=z_gal,
+    z_gw=z_gw,
+    galaxy_bins=bins_galaxy,
+    gw_bins=bins_bbh,
+    cosmology=cosmology,
+)
+
+
 # %%
 def get_number_of_sources_per_bin(
     galaxy_bins: Sequence[GalaxyBin], z: np.ndarray
@@ -1402,22 +1344,15 @@ def get_number_of_sources_per_bin(
 
 
 _galaxy_bin_numbers_df = get_number_of_sources_per_bin(bins_galaxy, z_gal)
-_galaxy_bin_numbers_df.to_csv(settings.output_dir / "galaxy_bin_numbers.csv")
-logger.info("Wrote galaxy bin numbers to %s", settings.output_dir)
+_galaxy_bin_numbers_df.style.format(
+    {"number_of_sources": "{:.2e}", "shot_noise": "{:.2e}", "z_center": "{:.2f}"}
+)
 
 # %% [markdown]
 # ## Angular power spectra
 
 # %%
 observables = observables_galaxy + observables_bbh
-logger.info(
-    "Computing angular power spectra for %d observables, %d ells, %d k samples "
-    "with %s integration",
-    len(observables),
-    len(ells),
-    len(k),
-    angular_cl_integration_method,
-)
 if angular_cl_integration_method == "fftlog":
     kernel_integrator = FFTLogSourceTermIntegrator(
         bias=0.1, lowring=True, padding_factor=3
@@ -1438,7 +1373,6 @@ covariance_full = cl_matrix_covariance(
 covariance_full_no_noise = cl_matrix_covariance(
     cl_matrix_full_no_noise, ells, f_sky_per_observable=f_sky_per_observable
 )
-logger.info("Finished angular power spectra and covariance matrices")
 
 
 # %% [markdown]
@@ -1597,6 +1531,23 @@ def plot_cells(
         fig.savefig(outfile, dpi=300)
 
 
+# %%
+_i_gal = 9
+_j_gw = _i_gal + len(observables_galaxy)
+plot_cells(
+    cl_matrix_full_no_noise,
+    cl_kernel_matrix_full_no_noise,
+    covariance_full,
+    ells,
+    _i_gal,
+    _j_gw,
+    f"Auto and cross angular power spectra for bin {_i_gal} (galaxy) and bin {_j_gw} (GW)",
+    kernels=angular_cl_integrator.kernels,
+    kernel_to_observable_mapping=angular_cl_integrator.kernel_to_observable_mapping,
+    ell_max=300,
+    output_dir=settings.output_dir,
+)
+
 # %% [markdown]
 # ## SNR plot
 
@@ -1748,6 +1699,12 @@ def plot_per_bin_snr(
 # %%
 _snr_squared = compute_per_bin_snr_squared(cl_matrix_full_no_noise, covariance_full)
 _snr_squared_summed = sum_snr_multipoles(_snr_squared, binning_df, ells)
+plot_per_bin_snr(
+    snr_squared=_snr_squared_summed,
+    ells=ells,
+    binning_df=binning_df,
+    cosmology=cosmology,
+)
 
 
 # %% [markdown]
@@ -1798,24 +1755,17 @@ multitracer_parameters = (
     + fnl_parameters
 )
 
-logger.info(
-    "Computing derivatives for parameters: %s",
-    ", ".join(parameter.name for parameter in multitracer_parameters),
-)
 _, multitracer_cl_derivatives = angular_cl_derivatives(
     multitracer_parameters,
     integrator=angular_cl_integrator,
     cosmology_context=cosmology_context,
-    delta=settings.cosmology_derivative_relative_step,
 )
-logger.info("Finished angular power spectrum derivatives")
 
 galaxy_indices = tuple(range(len(observables_galaxy)))
 bbh_indices = tuple(
     range(len(observables_galaxy), len(observables_galaxy) + len(observables_bbh))
 )
 
-logger.info("Computing multitracer Fisher matrices")
 multitracer_matrices = parameter_multitracer_fisher_matrices(
     cl_matrix_full,
     multitracer_cl_derivatives,
@@ -1825,7 +1775,6 @@ multitracer_matrices = parameter_multitracer_fisher_matrices(
     observables=observables,
     singular="pinv",
 )
-logger.info("Finished multitracer Fisher matrices")
 
 multitracer_analyses = {
     "AA": FisherResult(
@@ -1868,7 +1817,6 @@ fisher_inversions = {
 multitracer_inversion_df = pd.DataFrame(
     [
         {
-            "run_id": run_id,
             "matrix": label,
             "method": settings.inversion_method,
             "n_parameters": result.n_params,
@@ -1884,20 +1832,125 @@ multitracer_inversion_df.to_csv(
 )
 
 
+# %% [markdown]
+# ### Visualizing Fisher matrices
+
+
+# %%
+def plot_fisher_matrix(
+    matrix: npt.NDArray, parameters: Sequence[Parameter]
+) -> pd.DataFrame:
+    labels = [param.escaped_latex_label() for param in parameters]
+    diagonals = np.diag(matrix)
+    data = []
+    for param, diag in zip(parameters, diagonals):
+        data.append(
+            {
+                "Parameter": param.name,
+                "Fisher Diagonal": diag,
+            }
+        )
+    denominator = np.sqrt(np.outer(diagonals, diagonals))
+    normalized = np.divide(
+        matrix,
+        denominator,
+        out=np.zeros_like(matrix, dtype=float),
+        where=denominator != 0.0,
+    )
+    nparams = len(parameters)
+    fig, ax = plt.subplots(figsize=(0.5 * nparams, 0.5 * nparams))
+    im = ax.imshow(normalized, cmap="seismic", origin="lower")
+    fig.colorbar(im, ax=ax)
+    ax.set_title("Normalized Fisher Matrix")
+    ax.set_xticks(range(len(labels)))
+    ax.set_yticks(range(len(labels)))
+    ax.set_xticklabels(labels, rotation=45, ha="right")
+    ax.set_yticklabels(labels)
+    fig.tight_layout()
+
+    return pd.DataFrame(
+        data,
+        columns=["Parameter", "Fisher Diagonal"],
+    )
+
+
+# %% [markdown]
+# Multitracer analyses:
+
+# %%
+for analysis_label, analysis in multitracer_analyses.items():
+    _df = plot_fisher_matrix(analysis.matrix, analysis.parameters)
+    display(_df.style.format({"Fisher Diagonal": "{:.3e}"}))
+
+
+# %%
+
+
+# %%
+def plot_correlation_matrix(
+    covariance: np.ndarray,
+    parameters: Sequence[Parameter],
+    *,
+    title: str = "Correlation matrix",
+) -> None:
+    labels = [param.escaped_latex_label() for param in parameters]
+    diagonals = np.diag(covariance)
+    denominator = np.sqrt(np.outer(diagonals, diagonals))
+    normalized = np.divide(
+        covariance,
+        denominator,
+        out=np.zeros_like(covariance, dtype=float),
+        where=denominator != 0.0,
+    )
+    nparams = len(parameters)
+    fig, ax = plt.subplots(figsize=(0.5 * nparams, 0.5 * nparams))
+    im = ax.imshow(normalized, cmap="seismic", origin="lower")
+    fig.colorbar(im, ax=ax)
+    ax.set_title(title)
+    ax.set_xticks(range(len(labels)))
+    ax.set_yticks(range(len(labels)))
+    ax.set_xticklabels(labels, rotation=45, ha="right")
+    ax.set_yticklabels(labels)
+    fig.tight_layout()
+
+
+_aa_covariance = fisher_inversions["AA"].inverse
+plot_correlation_matrix(
+    _aa_covariance,
+    multitracer_analyses["AA"].parameters,
+    title="AA covariance matrix",
+)
+
+# %%
+eigs, _ = np.linalg.eig(_aa_covariance)
+pd.DataFrame(eigs)
+
+# %%
+_joint_covariance = fisher_inversions["joint"].inverse
+plot_correlation_matrix(
+    _joint_covariance,
+    multitracer_analyses["joint"].parameters,
+    title="Joint covariance matrix",
+)
+
+# %% [markdown]
+# ### Marginalized one-sigma errors
+
+
 # %%
 def uncertainties_table(
     label: str,
     fisher_result: FisherResult,
     covariance: np.ndarray,
 ) -> pd.DataFrame:
+    params = fisher_result.parameters
     with np.errstate(divide="ignore", invalid="ignore"):
         fixed_sigma = np.sqrt(1.0 / np.diag(fisher_result.matrix))
         marg_sigma = np.sqrt(np.diag(covariance))
-
-    return pd.DataFrame(
-        [
+    table_data = []
+    for i, param in enumerate(params):
+        table_data.append(
             {
-                "run_id": run_id,
                 "matrix": label,
                 "parameter": param.name,
                 "value": param.value,
@@ -1905,38 +1958,11 @@ def uncertainties_table(
                 "marginalized_uncertainty": marg_sigma[i],
                 "inversion_method": settings.inversion_method,
             }
-            for i, param in enumerate(fisher_result.parameters)
-        ],
-        index=None,
-    )
-
-
-def correlation_from_covariance(covariance: np.ndarray) -> np.ndarray:
-    diagonals = np.diag(covariance)
-    denominator = np.sqrt(np.outer(diagonals, diagonals))
-    return np.divide(
-        covariance,
-        denominator,
-        out=np.zeros_like(covariance, dtype=float),
-        where=denominator != 0.0,
-    )
-
-
-def git_output(*args: str) -> str | None:
-    try:
-        completed = subprocess.run(
-            ["git", *args],
-            cwd=ROOT_DIR,
-            capture_output=True,
-            check=True,
-            text=True,
-            timeout=5,
         )
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        return None
-    return completed.stdout.strip()
+    return pd.DataFrame(table_data, index=None)
 
 
+# %%
 multitracer_uncertainties_df = pd.concat(
     [
         uncertainties_table(label, result, fisher_inversions[label].inverse)
@@ -1944,55 +1970,240 @@ multitracer_uncertainties_df = pd.concat(
     ],
     ignore_index=True,
 )
+
 multitracer_uncertainties_df.to_csv(
     settings.output_dir / "multitracer_uncertainties.csv", index=False
 )
 
 for analysis_label, analysis in multitracer_analyses.items():
     analysis.to_file(settings.output_dir / f"analysis_{analysis_label}.hdf5")
-logger.info("Wrote Fisher analysis HDF5 files")
 
-parameter_json = json.dumps(
-    [parameter.to_dict() for parameter in multitracer_parameters],
-    sort_keys=True,
+# %% [markdown]
+# #### Multitracer inversion diagnostics
+
+# %%
+multitracer_inversion_df.style.format(
+    {"condition_number": "{:.3e}", "residual": "{:.3e}"}
 )
-with h5py.File(settings.output_dir / "matrices.h5", "w") as f:
-    f.attrs["run_id"] = run_id
-    f.attrs["config_hash"] = config_hash
-    f.attrs["parameters_json"] = parameter_json
-    f.create_dataset("ells", data=ells)
-    f.create_dataset("cl_matrix_with_noise", data=cl_matrix_full)
-    f.create_dataset("cl_matrix_no_noise", data=cl_matrix_full_no_noise)
-    f.create_dataset("snr_squared_summed", data=_snr_squared_summed)
-    for label, result in multitracer_analyses.items():
-        group = f.create_group(label)
-        covariance = fisher_inversions[label].inverse
-        group.create_dataset("fisher", data=result.matrix)
-        group.create_dataset("covariance", data=covariance)
-        group.create_dataset(
-            "correlation", data=correlation_from_covariance(covariance)
+
+# %% [markdown]
+# #### Multitracer uncertainties
+
+# %%
+multitracer_uncertainties_df.style.format(precision=3)
+
+
+# %% [markdown]
+# ### Bias-marginalized corner plot
+
+
+# %%
+def plot_corner(
+    fisher_results: list[FisherResult],
+    labels: list[str],
+    *,
+    output_file: Path | None = None,
+    num_samples: int = 32_768,
+) -> None:
+    from getdist import plots
+    from getdist.mcsamples import MCSamples
+
+    if len(fisher_results) != len(labels):
+        raise ValueError("Number of Fisher results and labels must match.")
+
+    rng = np.random.default_rng()
+    samples_to_plot = []
+    for result, label in zip(fisher_results, labels, strict=True):
+        cov = covariance_matrix(result)
+        cov = 0.5 * (cov + cov.T)
+        # eigvals, eigvecs = np.linalg.eigh(cov)
+        # cov = eigvecs @ np.diag(np.clip(eigvals, 0.0, None)) @ eigvecs.T
+        # mean = np.asarray([param.value for param in result.parameters], dtype=float)
+        # samples_array = rng.multivariate_normal(mean, cov, size=(num_samples,))
+        mean = np.asarray([param.value for param in result.parameters], dtype=float)
+        samples_array = rng.multivariate_normal(
+            mean, cov, size=(num_samples,), method="svd"
         )
-        group.attrs["inversion_method"] = settings.inversion_method
-        group.attrs["condition_number"] = fisher_inversions[label].condition_number
-        group.attrs["residual"] = fisher_inversions[label].residual
-logger.info("Wrote matrix HDF5 file")
+        samples_to_plot.append(
+            MCSamples(
+                samples=samples_array,
+                names=[param.name for param in result.parameters],
+                labels=[param.latex_label for param in result.parameters],
+                label=label,
+            )
+        )
 
-git_commit = git_output("rev-parse", "HEAD")
-git_status = git_output("status", "--porcelain")
-metadata = {
-    "run_id": run_id,
-    "created_at": datetime.now(UTC).isoformat(),
-    "config_hash": config_hash,
-    "config_file": str(settings.config_file) if settings.config_file else None,
-    "output_dir": str(settings.output_dir),
-    "angular_cl_integration_method": angular_cl_integration_method,
-    "git_commit": git_commit,
-    "git_dirty": bool(git_status),
-    "parameter_order": [parameter.name for parameter in multitracer_parameters],
-    "matrix_labels": list(multitracer_analyses),
-}
-(settings.output_dir / "metadata.json").write_text(
-    json.dumps(metadata, indent=2, sort_keys=True) + "\n"
+    plotter = plots.get_subplot_plotter()
+    plotter.triangle_plot(
+        samples_to_plot,
+        filled=True,
+        legend_labels=list(labels),
+        legend_loc="upper right",
+        title_limit=1,
+    )
+    if output_file is not None:
+        plotter.export(fname=str(output_file), dpi=300)
+
+
+# %%
+def marginalize_bias_parameters_with_config(
+    fisher_result: FisherResult,
+) -> FisherResult:
+    keep = tuple(
+        i
+        for i, parameter in enumerate(fisher_result.parameters)
+        if not parameter.is_bias_parameter
+    )
+    if not keep:
+        raise ValueError("Cannot marginalize over all parameters.")
+
+    cov = covariance_matrix(fisher_result)
+    reduced_covariance = cov[np.ix_(keep, keep)]
+    reduced_matrix = invert_matrix(
+        reduced_covariance,
+        method=settings.inversion_method,
+    ).inverse
+    return FisherResult(
+        matrix=reduced_matrix,
+        parameters=tuple(fisher_result.parameters[i] for i in keep),
+        ells=np.array(fisher_result.ells, copy=True),
+    )
+
+
+aa_no_bias = marginalize_bias_parameters_with_config(multitracer_analyses["AA"])
+bb_no_bias = marginalize_bias_parameters_with_config(multitracer_analyses["BB"])
+joint_no_bias = marginalize_bias_parameters_with_config(multitracer_analyses["joint"])
+
+
+# %% [markdown]
+# ### Schur-Complement Diagnostic
+
+
+# %%
+def covariance_subblock_for_cosmology(
+    fisher_result: FisherResult,
+) -> tuple[tuple[Parameter, ...], np.ndarray]:
+    keep = tuple(
+        i
+        for i, param in enumerate(fisher_result.parameters)
+        if param.is_cosmological_parameter or param.parameter_type == "fnl"
+    )
+    if not keep:
+        raise ValueError("No cosmological/f_NL parameters found in FisherResult.")
+
+    cov_full = covariance_matrix(fisher_result)
+    cov_subblock = cov_full[np.ix_(keep, keep)]
+    params = tuple(fisher_result.parameters[i] for i in keep)
+    return params, cov_subblock
+
+
+def schur_complement_diagnostic(
+    fisher_result: FisherResult,
+    label: str,
+) -> tuple[pd.DataFrame, dict[str, float]]:
+    schur = fisher_result.marginalize_bias_parameters(method="schur")
+    cov_params, cov_subblock = covariance_subblock_for_cosmology(fisher_result)
+
+    schur_names = [param.name for param in schur.parameters]
+    cov_names = [param.name for param in cov_params]
+    if schur_names != cov_names:
+        raise ValueError(
+            f"Parameter ordering mismatch for {label}: {schur_names} != {cov_names}"
+        )
+
+    cov_schur = covariance_matrix(schur)
+    cov_diff = cov_schur - cov_subblock
+    rel_cov_diff = np.abs(cov_diff) / np.maximum(
+        np.abs(cov_subblock), np.finfo(np.float64).tiny
+    )
+
+    rows = []
+    sigma_schur = np.sqrt(np.diag(cov_schur))
+    sigma_cov = np.sqrt(np.diag(cov_subblock))
+    for param, schur_sigma, cov_sigma in zip(
+        schur.parameters, sigma_schur, sigma_cov, strict=True
+    ):
+        rows.append(
+            {
+                "analysis": label,
+                "parameter": param.name,
+                "sigma_schur": schur_sigma,
+                "sigma_cov_subblock": cov_sigma,
+                "rel_sigma_diff_pct": 100.0
+                * abs(schur_sigma - cov_sigma)
+                / max(abs(cov_sigma), np.finfo(np.float64).tiny),
+            }
+        )
+
+    summary = {
+        "analysis": label,
+        "cond_full_fisher": float(np.linalg.cond(fisher_result.matrix)),
+        "cond_schur_fisher": float(np.linalg.cond(schur.matrix)),
+        "cond_cov_subblock": float(np.linalg.cond(cov_subblock)),
+        "max_abs_cov_diff": float(np.max(np.abs(cov_diff))),
+        "max_rel_cov_diff": float(np.max(rel_cov_diff)),
+    }
+    return pd.DataFrame(rows), summary
+
+
+# %%
+schur_tables = {}
+schur_summary_rows = []
+for analysis_label, result in multitracer_analyses.items():
+    table, summary = schur_complement_diagnostic(result, analysis_label)
+    schur_tables[analysis_label] = table
+    schur_summary_rows.append(summary)
+
+schur_summary_df = pd.DataFrame(schur_summary_rows)
+schur_parameter_df = pd.concat(schur_tables.values(), ignore_index=True)
+
+display(
+    schur_summary_df.style.format(
+        {
+            "cond_full_fisher": "{:.3e}",
+            "cond_schur_fisher": "{:.3e}",
+            "cond_cov_subblock": "{:.3e}",
+            "max_abs_cov_diff": "{:.3e}",
+            "max_rel_cov_diff": "{:.3e}",
+        }
+    )
+)
+display(
+    schur_parameter_df.style.format(
+        {
+            "sigma_schur": "{:.6e}",
+            "sigma_cov_subblock": "{:.6e}",
+            "rel_sigma_diff_pct": "{:.3e}",
+        }
+    )
 )
 
-print(f"Wrote BBH PNG simulation run {run_id} to {settings.output_dir}")
+schur_summary_df.to_csv(
+    settings.output_dir / "schur_complement_summary.csv", index=False
+)
+schur_parameter_df.to_csv(
+    settings.output_dir / "schur_complement_parameter_comparison.csv",
+    index=False,
+)
+
+
+# %%
+plot_corner(
+    [aa_no_bias],
+    ["AA"],
+    output_file=settings.output_dir / "corner_AA.png",
+)
+
+# %%
+plot_corner(
+    [bb_no_bias],
+    ["BB"],
+    output_file=settings.output_dir / "corner_BB.png",
+)
+
+# %%
+plot_corner(
+    [aa_no_bias, joint_no_bias],
+    ["AA", "joint"],
+    output_file=settings.output_dir / "corner_AA_vs_joint.png",
+)

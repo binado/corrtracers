@@ -5,7 +5,7 @@
 # every config a UNIQUE `output_dir` to avoid clobbering each other's results.
 #
 # Submit with:
-#     scripts/submit_euclid_bbh_array.sh -d config/euclid-bbh-sweep
+#     scripts/legacy/submit_euclid_bbh_array.sh -d config/euclid-bbh-sweep
 
 output_dir = "outputs/euclid_bbh_sweep/baseline"
 

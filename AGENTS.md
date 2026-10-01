@@ -4,26 +4,29 @@ This file provides comprehensive guidance for AI coding agents working with the 
 
 ## Project Overview
 
-**corrtracers** implements calculations from [Giani et al. 2023 (arXiv:2301.08381)](https://arxiv.org/abs/2301.08381) using modern tracer-based APIs. The package supports multiple cosmology backends (CAMB, CLASS) and integration methods (Limber approximation, FFTLog for exact non-Limber integration).
+**corrtracers** (v1) is a JAX package for differentiable angular cross-spectra of CMB lensing, galaxy clustering, weak lensing, peculiar velocity and binary black hole clustering, following [Giani et al. 2023 (arXiv:2301.08381)](https://arxiv.org/abs/2301.08381). C_ℓ come from `Model.cl(params)`, a pure function; Fisher matrices from `jax.jacfwd` (`ct.fisher`). Integrators: Limber and FFTLog. Power spectra: Eisenstein–Hu, tabulated, CosmoPower-JAX.
 
-See the [README](README.md) for detailed installation instructions, usage examples, and documentation.
+See [README](README.md), [CHANGELOG](CHANGELOG.md) and [docs/jax-api.md](docs/jax-api.md). The v0 code (numba, CAMB/CLASS) is the `v0-final` tag.
+
+### Conventions
+
+- `jax_enable_x64` is checked by `Model`, never set by the package.
+- Anything that decides shapes (terms, ℓ, grids, FFTLog plans) is static and fixed at construction; only θ is traced. `Model` is closed over, not a pytree.
+- Value objects (tracers, terms, bias, noise, beam, `Cl`) are frozen dataclasses registered with `jax.tree_util.register_dataclass`.
+- Units: χ in Mpc, k and H in 1/Mpc (c = 1 internally).
+- Transfers are rank-1, `T(k, z) = k_part(k) · z_part(z)`; the z-part goes into the window before the FFTLog.
+- Validate C_ℓ against pyccl in `notebooks/pyccl_comparison.py`.
 
 ### Package Management
 
-The project uses **uv** for environments and dependency locking. Alternative conda installation is supported via `environment.yml`.
-
-**Important**: Run Python and tooling through uv so the project `.venv` and lockfile stay in sync, for example `uv run <command>` after `uv sync`.
-
-Common commands:
+The project uses **uv**. Run Python and tooling through uv so the `.venv` and lockfile stay in sync.
 
 ```bash
-# Create/update .venv from the lockfile (includes dev group by default)
-uv sync
+uv sync                       # runtime + dev group
+uv sync --extra emulator      # CosmoPower-JAX
+uv sync --group notebooks     # pyccl, camb, jupytext, ...
 
-# Run full test suite
-uv run pytest
-
-# Lint, format, and type-check locally
+# Lint, format, and type-check
 uv run ruff format
 uv run ruff check --fix
 uv run ty check
@@ -31,7 +34,4 @@ uv run ty check
 
 ### Testing
 
-```bash
-# Run a specific test file
-uv run pytest tests/test_surveys.py
-```
+The pytest suite is being rebuilt for v1 (`uv run pytest`).

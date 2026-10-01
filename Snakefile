@@ -76,5 +76,5 @@ rule run_euclid_bbh:
         # this analysis imports (pandas and the rest). Under --no-sync it is
         # not installed on the fly, so the venv must already include it
         # (`uv sync --group notebooks`).
-        $NANNY uv run --active --no-sync --group notebooks python notebooks/run_euclid_bbh_analysis.py --config {input:q}
+        $NANNY uv run --active --no-sync --group notebooks python notebooks/legacy/run_euclid_bbh_analysis.py --config {input:q}
         """

@@ -6,7 +6,7 @@
 # Each array task picks one config from a frozen manifest (so adding/removing
 # configs after submission cannot reshuffle a running array) and runs:
 #
-#     uv run python notebooks/run_euclid_bbh_analysis.py --config <that.toml>
+#     uv run python notebooks/legacy/run_euclid_bbh_analysis.py --config <that.toml>
 #
 # The output location of each run is controlled by `output_dir` *inside* the
 # TOML, so make sure your configs write to distinct directories.
@@ -15,7 +15,7 @@
 # #SBATCH directives in the job body below — edit them there for your cluster.
 #
 # Usage:
-#     scripts/submit_euclid_bbh_array.sh [CONFIG_DIR] [options]
+#     scripts/legacy/submit_euclid_bbh_array.sh [CONFIG_DIR] [options]
 #
 # Options:
 #     -d, --config-dir DIR   Directory to scan for *.toml configs (default: config/euclid_bbh)
@@ -24,14 +24,14 @@
 #     -h, --help             Show this help
 #
 # Examples:
-#     scripts/submit_euclid_bbh_array.sh config/euclid_bbh
-#     scripts/submit_euclid_bbh_array.sh -d config/scan --dry-run
+#     scripts/legacy/submit_euclid_bbh_array.sh config/euclid_bbh
+#     scripts/legacy/submit_euclid_bbh_array.sh -d config/scan --dry-run
 
 set -euo pipefail
 
 # --- Resolve repo root from this script's location -------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 # --- Defaults --------------------------------------------------------------
 CONFIG_DIR="config/euclid_bbh"
@@ -129,7 +129,7 @@ if [[ -z "\$CONFIG" ]]; then
 fi
 
 echo "[\$(date -Is)] task \$SLURM_ARRAY_TASK_ID -> \$CONFIG"
-job-nanny uv run --group notebooks python notebooks/run_euclid_bbh_analysis.py --config "\$CONFIG"
+job-nanny uv run --group notebooks python notebooks/legacy/run_euclid_bbh_analysis.py --config "\$CONFIG"
 echo "[\$(date -Is)] task \$SLURM_ARRAY_TASK_ID done"
 EOF
 

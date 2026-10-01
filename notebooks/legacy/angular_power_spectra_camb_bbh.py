@@ -110,6 +110,8 @@ def get_repo_root() -> Path:
         return cwd
     if (cwd.parent / "inputs").exists():
         return cwd.parent
+    if (cwd.parent.parent / "inputs").exists():
+        return cwd.parent.parent
     return cwd
 
 

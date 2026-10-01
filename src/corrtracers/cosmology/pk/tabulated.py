@@ -12,7 +12,7 @@ from jax import Array
 from jax.tree_util import register_dataclass
 
 
-@partial(register_dataclass, data_fields=["k", "pk"], meta_fields=["k_range"])
+@partial(register_dataclass, data_fields=["k", "pk"], meta_fields=["bounds"])
 @dataclass(frozen=True)
 class Tabulated:
     """Interpolate a fixed ``P(k, z=0)`` table in log-log space.
@@ -27,21 +27,26 @@ class Tabulated:
         Increasing wavenumbers in 1/Mpc.
     pk
         ``P_lin(k, z=0)`` in Mpc³.
-    k_range
+    bounds
         Trusted ``(k_min, k_max)``; defaults to the table ends.
     """
 
     k: Array
     pk: Array
-    k_range: tuple[float, float] | None = None
+    bounds: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
         if np.ndim(self.k) != 1 or np.shape(self.k) != np.shape(self.pk):
             raise ValueError("k and pk must be one-dimensional arrays of equal length")
-        if self.k_range is None:
+        if self.bounds is None:
             # Static metadata: fixed at construction so it survives tracing.
             k = np.asarray(self.k)
-            object.__setattr__(self, "k_range", (float(k[0]), float(k[-1])))
+            object.__setattr__(self, "bounds", (float(k[0]), float(k[-1])))
+
+    @property
+    def k_range(self) -> tuple[float, float]:
+        assert self.bounds is not None
+        return self.bounds
 
     @classmethod
     def from_ccl(cls, cosmo, k: np.ndarray) -> Tabulated:

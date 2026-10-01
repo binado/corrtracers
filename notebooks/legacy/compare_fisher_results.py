@@ -49,6 +49,8 @@ def get_current_dir() -> Path:
 
 def get_project_root() -> Path:
     current_dir = get_current_dir()
+    if current_dir.name == "legacy":
+        current_dir = current_dir.parent
     if current_dir.name == "notebooks":
         return current_dir.parent
     return current_dir
