@@ -61,24 +61,13 @@ import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from scipy.interpolate import CubicSpline
-from scipy.special import erf
-
 from corrtracers.correlations import (
     AngularClIntegrator,
     FFTLogSourceTermIntegrator,
     LimberSourceTermIntegrator,
 )
-from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.covariance import cl_matrix_covariance
 from corrtracers.derivatives import angular_cl_derivatives
-from corrtracers.fisher import (
-    FisherResult,
-    MatrixInversionMethod,
-    invert_matrix,
-    parameter_multitracer_fisher_matrices,
-)
 from corrtracers.kernel import (
     DensityKernel,
     DensityPNGKernel,
@@ -90,8 +79,19 @@ from corrtracers.observables import (
     BinaryBlackHoleClustering,
     GalaxyClustering,
 )
-from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import NumberCountsSurvey
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from scipy.interpolate import CubicSpline
+from scipy.special import erf
+
+from corrtracers.cosmology import BaseCosmology, CAMBCosmology
+from corrtracers.fisher import (
+    FisherResult,
+    MatrixInversionMethod,
+    invert_matrix,
+    parameter_multitracer_fisher_matrices,
+)
+from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.utils import configure_logging
 
 # %config InlineBackend.figure_format = "retina"

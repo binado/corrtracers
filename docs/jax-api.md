@@ -80,32 +80,40 @@ import jax.numpy as jnp
 import corrtracers as ct
 
 # ---- data prep: caller's responsibility (numpy) -----------------------------
-z_lsst, nz_lsst = ...      # nz_lsst: (n_bins, n_z), e.g. erf bin-probability selection
-z_gw, nz_gw     = ...
-ell_n, nl_kk    = ...      # CMB lensing noise table
+z_lsst, nz_lsst = ...  # nz_lsst: (n_bins, n_z), e.g. erf bin-probability selection
+z_gw, nz_gw = ...
+ell_n, nl_kk = ...  # CMB lensing noise table
+
 
 def bins(z, nz_bins, **kw):
     return [ct.NumberCounts(z, nz_i, **kw) for nz_i in nz_bins]
 
+
 tracers = {
-    "g":     bins(z_lsst, nz_lsst,
-                  terms=(ct.Density(), ct.RSD(), ct.PNG()),
-                  bias=ct.bias.Linear(1.2),
-                  noise=ct.noise.Shot(n_bar=...)),
-    "bbh":   bins(z_gw, nz_gw,
-                  terms=(ct.Density(), ct.PNG(p=1.0)),
-                  bias=ct.bias.Linear(2.0),
-                  beam=ct.beam.SkyLocalization(area_deg2=...)),
+    "g": bins(
+        z_lsst,
+        nz_lsst,
+        terms=(ct.Density(), ct.RSD(), ct.PNG()),
+        bias=ct.bias.Linear(1.2),
+        noise=ct.noise.Shot(n_bar=...),
+    ),
+    "bbh": bins(
+        z_gw,
+        nz_gw,
+        terms=(ct.Density(), ct.PNG(p=1.0)),
+        bias=ct.bias.Linear(2.0),
+        beam=ct.beam.SkyLocalization(area_deg2=...),
+    ),
     "kappa": [ct.CMBLensing(noise=ct.noise.Table(ell_n, nl_kk))],
-    "v":     [ct.PeculiarVelocity(z_pv, nz_pv, noise=ct.noise.VelocityShot(n_pv))],
+    "v": [ct.PeculiarVelocity(z_pv, nz_pv, noise=ct.noise.VelocityShot(n_pv))],
 }
 
 model = ct.Model(
     tracers,
     ells=jnp.arange(1, 501),
-    cosmology=ct.Cosmology(pk=ct.pk.CosmoPowerJAX()),     # or ct.pk.EisensteinHu()
+    cosmology=ct.Cosmology(pk=ct.pk.CosmoPowerJAX()),  # or ct.pk.EisensteinHu()
     integrator=ct.FFTLog(n_chi=2048, ell_batch_size=32),  # or ct.Limber()
-    fiducial=ct.PLANCK18,                                  # fixes grids only
+    fiducial=ct.PLANCK18,  # fixes grids only
 )
 
 params = model.default_params()
@@ -115,9 +123,9 @@ params = model.default_params()
 #  'kappa': [{}],
 #  'v':     [{}]}
 
-cl = jax.jit(model.cl)(params)      # ct.Cl
-cl.total.shape                      # (n_ell, n_obs, n_obs)
-cl["g[2]", "kappa[0]"]              # label lookup (host-side)
+cl = jax.jit(model.cl)(params)  # ct.Cl
+cl.total.shape  # (n_ell, n_obs, n_obs)
+cl["g[2]", "kappa[0]"]  # label lookup (host-side)
 ```
 
 ### Fisher with shared parameters
@@ -126,17 +134,20 @@ cl["g[2]", "kappa[0]"]              # label lookup (host-side)
 def reparam(theta):
     p = model.default_params()
     p["cosmo"] = {**p["cosmo"], **theta["cosmo"]}
-    p["g"]   = [{"b": b} for b in theta["b_g"]]            # per-bin
-    p["bbh"] = [{"b": theta["b_bbh"]}] * len(p["bbh"])     # shared across bins
+    p["g"] = [{"b": b} for b in theta["b_g"]]  # per-bin
+    p["bbh"] = [{"b": theta["b_bbh"]}] * len(p["bbh"])  # shared across bins
     return p
+
 
 theta = {
     "cosmo": {"omega_cdm": 0.12, "h": 0.67, "fNL": 0.0},
-    "b_g":   jnp.full(5, 1.2),
+    "b_g": jnp.full(5, 1.2),
     "b_bbh": 2.0,
 }
-cov = ct.GaussianCovariance(f_sky={"g": 0.4, "bbh": 1.0, "kappa": 0.4, "v": 0.4},
-                            ell_ranges={"kappa": (8, 500), "bbh": (2, 100)})
+cov = ct.GaussianCovariance(
+    f_sky={"g": 0.4, "bbh": 1.0, "kappa": 0.4, "v": 0.4},
+    ell_ranges={"kappa": (8, 500), "bbh": (2, 100)},
+)
 
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
 F.marginalize("b_*").errors()["cosmo.fNL"]
@@ -158,16 +169,16 @@ One tracer = one field on the sky = one row/column of the C_ℓ matrix.
 @register_dataclass
 @dataclass(frozen=True)
 class NumberCounts(Tracer):
-    z: Array                       # leaf
-    nz: Array                      # leaf, normalised to ∫ nz dz = 1 at construction
-    terms: tuple[Term, ...]        # static structure, leaves inside terms
+    z: Array  # leaf
+    nz: Array  # leaf, normalised to ∫ nz dz = 1 at construction
+    terms: tuple[Term, ...]  # static structure, leaves inside terms
     bias: Bias
     noise: Noise | None = None
     beam: Beam | None = None
 
-    def default_params(self) -> dict: ...                       # e.g. {"b": 1.2}
+    def default_params(self) -> dict: ...  # e.g. {"b": 1.2}
     def windows(self, chi, state: CosmoState, p) -> Array: ...  # (n_terms, n_chi)
-    def noise_spectrum(self, ells, state, p) -> Array: ...      # (n_ell,)
+    def noise_spectrum(self, ells, state, p) -> Array: ...  # (n_ell,)
 ```
 
 - `nz` is interpolated **at evaluation time** onto `z(χ; θ)`:
@@ -183,8 +194,8 @@ A term is one physical contribution to a tracer's kernel (what `Kernel` is in v0
 
 ```python
 class Term:
-    transfer: ClassVar[Transfer]          # DENSITY | WEYL | VELOCITY
-    derivative_order: ClassVar[int] = 0   # j_ℓ^{(n)}
+    transfer: ClassVar[Transfer]  # DENSITY | WEYL | VELOCITY
+    derivative_order: ClassVar[int] = 0  # j_ℓ^{(n)}
     fftlog_shift: ClassVar[int] = 0
 
     def window(self, chi, state, sel, p) -> Array: ...
@@ -215,12 +226,16 @@ replaces the analytic gradients.
 ### 5.4 Cosmology and CosmoState
 
 ```python
-cosmology = ct.Cosmology(pk=ct.pk.CosmoPowerJAX())     # static configuration
-state = cosmology(params["cosmo"], grids)             # CosmoState pytree, once per call
+cosmology = ct.Cosmology(pk=ct.pk.CosmoPowerJAX())  # static configuration
+state = cosmology(params["cosmo"], grids)  # CosmoState pytree, once per call
 
-state.chi(z); state.z_of_chi(chi); state.H(z)
-state.D(z); state.f(z); state.chi_star
-state.primordial(k)                                   # Δ²_ℛ(k)
+state.chi(z)
+state.z_of_chi(chi)
+state.H(z)
+state.D(z)
+state.f(z)
+state.chi_star
+state.primordial(k)  # Δ²_ℛ(k)
 state.transfer(Transfer.WEYL, k, z)
 ```
 
@@ -280,10 +295,10 @@ bookkeeping.
 @dataclass(frozen=True)
 class Model:
     tracers: dict[str, list[Tracer]]
-    ells: Array                    # static
+    ells: Array  # static
     cosmology: Cosmology
     integrator: Integrator
-    grids: Grids                   # built from `fiducial` in the constructor
+    grids: Grids  # built from `fiducial` in the constructor
 
     def default_params(self) -> Params: ...
     def cl(self, params) -> Cl: ...
@@ -309,10 +324,10 @@ declaring them as meta fields.
 @register_dataclass
 @dataclass(frozen=True)
 class Cl:
-    signal: Array                  # (n_ell, n_obs, n_obs)
-    noise: Array                   # (n_ell, n_obs), diagonal
+    signal: Array  # (n_ell, n_obs, n_obs)
+    noise: Array  # (n_ell, n_obs), diagonal
     ells: Array
-    labels: tuple[str, ...]        # static
+    labels: tuple[str, ...]  # static
 
     @property
     def total(self) -> Array: ...

@@ -25,10 +25,7 @@ from typing import Literal, Sequence, TypeAlias, cast
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from scipy.special import erf
-
 from corrtracers.correlations import AngularClIntegrator
-from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.covariance import cl_matrix_covariance
 from corrtracers.integrator import FFTLogSourceTermIntegrator
 from corrtracers.kernel import (
@@ -43,12 +40,15 @@ from corrtracers.observables import (
     CMBLensing,
     PeculiarVelocity,
 )
-from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import (
     CMBLensingNoiseData,
     CMBLensingSurvey,
     NumberCountsSurvey,
 )
+from scipy.special import erf
+
+from corrtracers.cosmology import BaseCosmology, CAMBCosmology
+from corrtracers.params import CosmologyParams, Parameter
 
 # %config InlineBackend.figure_format = 'retina'
 

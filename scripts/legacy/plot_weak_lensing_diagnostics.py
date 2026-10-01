@@ -6,13 +6,13 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-
 from corrtracers.correlations import AngularClIntegrator
-from corrtracers.cosmology import CAMBCosmology
 from corrtracers.integrator import LimberSourceTermIntegrator
 from corrtracers.observables import WeakLensing
-from corrtracers.params import CosmologyParams
 from corrtracers.surveys import NumberCountsSurvey
+
+from corrtracers.cosmology import CAMBCosmology
+from corrtracers.params import CosmologyParams
 
 
 def gaussian_dndz(

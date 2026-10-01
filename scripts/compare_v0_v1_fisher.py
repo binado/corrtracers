@@ -197,9 +197,7 @@ def run_v1(out: Path) -> None:
 # -- v0 ---------------------------------------------------------------------
 def run_v0(out: Path) -> None:
     from corrtracers.correlations import AngularClIntegrator
-    from corrtracers.cosmology import CAMBCosmology
     from corrtracers.derivatives import angular_cl_derivatives
-    from corrtracers.fisher import FisherResult
     from corrtracers.integrator import LimberSourceTermIntegrator
     from corrtracers.kernel import DensityKernel, DensityPNGKernel, WeakLensingKernel
     from corrtracers.observables import (
@@ -207,8 +205,11 @@ def run_v0(out: Path) -> None:
         GalaxyClustering,
         WeakLensing,
     )
-    from corrtracers.params import CosmologyParams, Parameter
     from corrtracers.surveys import NumberCountsSurvey
+
+    from corrtracers.cosmology import CAMBCosmology
+    from corrtracers.fisher import FisherResult
+    from corrtracers.params import CosmologyParams, Parameter
 
     bins = build_bins()
     cp = CosmologyParams.from_dict(
