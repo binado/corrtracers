@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import jax.numpy as jnp
+import numpy as np
 from jax import Array
 
 from corrtracers.cosmology.state import CosmoState
@@ -59,3 +60,27 @@ class Tracer:
         if self.beam is None:
             return jnp.ones_like(ells)
         return self.beam(ells)
+
+
+def normalise_nz(z, nz) -> tuple[np.ndarray, np.ndarray]:
+    """Host-side check and ``∫ n dz = 1`` normalisation of a redshift distribution."""
+    z = np.asarray(z, dtype=float)
+    nz = np.asarray(nz, dtype=float)
+    if z.ndim != 1 or z.shape != nz.shape:
+        raise ValueError("z and nz must be one-dimensional arrays of equal length")
+    norm = np.trapezoid(nz, z)
+    if not norm > 0:
+        raise ValueError("nz must have a positive integral")
+    return z, nz / norm
+
+
+def nz_support_max(z, nz) -> float:
+    """Largest redshift where ``nz > 0``."""
+    support = np.nonzero(np.asarray(nz) > 0)[0]
+    return float(np.asarray(z)[support[-1]])
+
+
+def nz_selection(z_grid, nz_grid, z: Array, state: CosmoState) -> Array:
+    """``dN/dχ = n(z(χ)) H(z(χ))`` with ``n`` interpolated at the current ``z(χ)``."""
+    nz = jnp.interp(z, jnp.asarray(z_grid), jnp.asarray(nz_grid), left=0.0, right=0.0)
+    return nz * state.H(z)

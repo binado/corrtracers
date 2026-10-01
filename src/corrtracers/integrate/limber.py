@@ -24,6 +24,9 @@ class Limber:
     ell_prefactor``, which reproduces the usual ``2π² / ((ℓ+½) k²)`` Limber
     weight.
 
+    Terms with Bessel derivatives (``RSD``, ``Velocity``) have no simple Limber
+    form and raise :class:`NotImplementedError`; use FFTLog for them.
+
     Parameters
     ----------
     n_k, k_min, k_max
@@ -53,6 +56,12 @@ class Limber:
         """Return ``(sources, k, dlnk)`` with shapes ``(n_ell, n_slots, n_k)``,
         ``(n_ell, n_k)`` and a float."""
         assert grids.chi is not None and grids.k is not None
+        unsupported = sorted({type(t).__name__ for t in terms if t.derivative_order})
+        if unsupported:
+            raise NotImplementedError(
+                f"Limber does not support Bessel-derivative terms ({', '.join(unsupported)}); "
+                "use the FFTLog integrator."
+            )
         chi = jnp.asarray(grids.chi)
         k = jnp.asarray(grids.k)
         ell_h = jnp.asarray(ells + 0.5)[:, None]
