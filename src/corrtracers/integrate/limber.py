@@ -1,0 +1,77 @@
+"""Limber approximation on a fixed k grid."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from jax import Array
+
+from corrtracers.cosmology.state import CosmoState
+from corrtracers.grids import Grids
+from corrtracers.terms import Term
+
+
+@dataclass(frozen=True)
+class Limber:
+    """Limber approximation, ``χ = (ℓ + ½)/k``.
+
+    With the shared ``4π ∫ d ln k Δ²_R S_a S_b`` convention, the source is
+    ``S = sqrt(π / (2(ℓ+½))) / k · W(χ_ℓk) · z_part · k_part · k_prefactor ·
+    ell_prefactor``, which reproduces the usual ``2π² / ((ℓ+½) k²)`` Limber
+    weight.
+
+    Parameters
+    ----------
+    n_k, k_min, k_max
+        Size and range (1/Mpc) of the log-spaced k grid.
+    """
+
+    n_k: int = 1024
+    k_min: float = 1e-4
+    k_max: float = 100.0
+
+    is_limber = True
+
+    def k_grid(self) -> np.ndarray:
+        return np.geomspace(self.k_min, self.k_max, self.n_k)
+
+    def prepare(self, grids: Grids) -> Grids:
+        return grids.with_k(self.k_grid())
+
+    def sources(
+        self,
+        win: Array,
+        terms: Sequence[Term],
+        state: CosmoState,
+        ells: np.ndarray,
+        grids: Grids,
+    ) -> tuple[Array, Array, float]:
+        """Return ``(sources, k, dlnk)`` with shapes ``(n_ell, n_slots, n_k)``,
+        ``(n_ell, n_k)`` and a float."""
+        assert grids.chi is not None and grids.k is not None
+        chi = jnp.asarray(grids.chi)
+        k = jnp.asarray(grids.k)
+        ell_h = jnp.asarray(ells + 0.5)[:, None]
+        chi_lk = ell_h / k[None, :]  # (n_ell, n_k)
+        k_b = jnp.broadcast_to(k, chi_lk.shape)
+
+        # Windows interpolated onto χ_ℓk; zero outside the tabulated range.
+        w_lk = jax.vmap(lambda w: jnp.interp(chi_lk, chi, w, left=0.0, right=0.0))(win)
+        w_lk = jnp.moveaxis(w_lk, 0, 1)  # (n_ell, n_slots, n_k)
+
+        norm = jnp.sqrt(jnp.pi / (2.0 * ell_h)) / k[None, :]
+        k_parts: dict = {}
+        out = []
+        for s, term in enumerate(terms):
+            if term.transfer not in k_parts:
+                k_parts[term.transfer] = state.transfer_factors(term.transfer)[0](k)
+            amp = norm * k_parts[term.transfer][None, :]
+            amp = amp * term.k_prefactor(k_b, state)
+            amp = amp * jnp.asarray(term.ell_prefactor(ells))[:, None]
+            out.append(w_lk[:, s, :] * amp)
+        dlnk = float(np.log(self.k_max / self.k_min) / (self.n_k - 1))
+        return jnp.stack(out, axis=1), k_b, dlnk

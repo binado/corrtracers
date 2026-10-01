@@ -1,0 +1,55 @@
+"""Constant power-spectrum tables, for validation against CAMB/CCL."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import partial
+from typing import Mapping
+
+import jax.numpy as jnp
+import numpy as np
+from jax import Array
+from jax.tree_util import register_dataclass
+
+
+@partial(register_dataclass, data_fields=["k", "pk"], meta_fields=["k_range"])
+@dataclass(frozen=True)
+class Tabulated:
+    """Interpolate a fixed ``P(k, z=0)`` table in log-log space.
+
+    The table does not depend on the cosmological parameters, so derivatives of
+    the spectrum with respect to them vanish. Build it host-side with
+    :meth:`from_ccl` or pass arrays from CAMB directly.
+
+    Parameters
+    ----------
+    k
+        Increasing wavenumbers in 1/Mpc.
+    pk
+        ``P_lin(k, z=0)`` in Mpc³.
+    k_range
+        Trusted ``(k_min, k_max)``; defaults to the table ends.
+    """
+
+    k: Array
+    pk: Array
+    k_range: tuple[float, float] | None = None
+
+    def __post_init__(self) -> None:
+        if np.ndim(self.k) != 1 or np.shape(self.k) != np.shape(self.pk):
+            raise ValueError("k and pk must be one-dimensional arrays of equal length")
+        if self.k_range is None:
+            # Static metadata: fixed at construction so it survives tracing.
+            k = np.asarray(self.k)
+            object.__setattr__(self, "k_range", (float(k[0]), float(k[-1])))
+
+    @classmethod
+    def from_ccl(cls, cosmo, k: np.ndarray) -> Tabulated:
+        """Tabulate ``pyccl`` linear P(k) at ``z = 0`` (``k`` in 1/Mpc)."""
+        k = np.asarray(k, dtype=float)
+        return cls(k=jnp.asarray(k), pk=jnp.asarray(cosmo.linear_power(k, 1.0)))
+
+    def __call__(self, cosmo: Mapping[str, Array], k: Array) -> Array:
+        del cosmo
+        lnp = jnp.interp(jnp.log(k), jnp.log(self.k), jnp.log(self.pk))
+        return jnp.exp(lnp)

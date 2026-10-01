@@ -1,25 +1,18 @@
 """
-Redshift window functions for tomographic binning.
+Host-side (NumPy) helpers for redshift binning.
 
-This module provides window function classes that can be applied to
-number density distributions n(z) for tomographic binning in angular
-power spectrum calculations.
+Window functions select or weight sources in redshift space for tomographic
+binning; ``get_distribution_bins`` and ``lognormal_bin_probability`` build
+equal-probability bins and photo-z/distance-error bin selections. They run
+before a :class:`~corrtracers.Model` is constructed and are not traced by JAX.
 
 Examples
 --------
-Create a top-hat binned kernel:
-
->>> from corrtracers.windows import TopHatWindow
->>> from corrtracers.kernel import DensityKernel
+>>> import numpy as np
+>>> from corrtracers.utils.windows import TopHatWindow
+>>> z = np.linspace(0, 0.2, 100)
 >>> window = TopHatWindow(z_center=0.1, z_width=0.05)
->>> kernel = DensityKernel.from_survey(survey, bias=1.5)
->>> binned_kernel = kernel.apply_window(window)
-
-Create Gaussian-smoothed tomographic bins:
-
->>> from corrtracers.windows import GaussianWindow
->>> bins = [GaussianWindow(z_center=z, sigma=0.02) for z in [0.05, 0.10, 0.15]]
->>> binned_kernels = [kernel.apply_window(w) for w in bins]
+>>> nz_bin = window(z)
 """
 
 from __future__ import annotations
@@ -29,6 +22,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
+from scipy.special import erf
 
 
 @dataclass
@@ -274,3 +268,19 @@ def get_distribution_bins(
 
     # Invert the CDF at evenly spaced probability levels via linear interpolation.
     return np.interp(np.linspace(0.0, 1.0, n_bins + 1), cdf, z_block)
+
+
+def lognormal_bin_probability(
+    x: npt.ArrayLike, xmin: float, xmax: float, sigma_relative: float
+) -> npt.NDArray:
+    """Probability that a source at true ``x`` is measured inside ``[xmin, xmax]``.
+
+    Log-normal measurement error with relative width ``sigma_relative``
+    (Eq. 2.17 of Giani et al. 2023), i.e. the erf bin-selection used for
+    photometric-redshift or luminosity-distance bins.
+    """
+    x = np.asarray(x, dtype=float)
+    scale = sigma_relative * np.sqrt(2.0)
+    u_hi = (np.log(xmax) - np.log(x)) / scale
+    u_lo = (np.log(xmin) - np.log(x)) / scale
+    return 0.5 * (erf(u_hi) - erf(u_lo))
