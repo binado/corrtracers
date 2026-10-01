@@ -8,7 +8,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - `Model.cl(params)`: a pure, jit/grad/vmap-safe function returning `Cl`.
 - Flat-ΛCDM background and growth in JAX; `EisensteinHu`, `Tabulated` and `CosmoPowerJAX` (extra `emulator`) power spectra.
 - Terms `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`; tracers `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`; `noise` and `beam` modules.
-- `Limber` and `FFTLog` (via `fftloggin`) integrators.
+- `Limber` and `FFTLog` (via `fftloggin>=0.6`, whose `Padding` extends the log-χ grid) integrators.
 - `ct.fisher`: Fisher matrices from `jax.jacfwd`, with `GaussianCovariance` and `FisherResult` (`marginalize`, `fix`, `add_prior`, `.npz` I/O).
 
 ### Changed (convention differences from v0)

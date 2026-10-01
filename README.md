@@ -14,8 +14,6 @@ uv sync --extra emulator         # CosmoPower-JAX power-spectrum backend
 uv sync --group notebooks        # pyccl, camb, jupytext, ... for validation notebooks
 ```
 
-`fftloggin` is currently installed from git (see `[tool.uv.sources]` in `pyproject.toml`) until `fftloggin>=0.6` is released.
-
 ## Quick start
 
 ```python
