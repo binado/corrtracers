@@ -25,17 +25,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from matplotlib.axes import Axes
-from pydantic import BaseModel, Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from scipy.special import erf
-
 from corrtracers.correlations import AngularClIntegrator
-from corrtracers.cosmology import CAMBCosmology
 from corrtracers.cosmology.base import BaseCosmology
 from corrtracers.covariance import cl_matrix_covariance
 from corrtracers.derivatives import angular_cl_derivatives
-from corrtracers.fisher import FisherResult
 from corrtracers.integrator import (
     FFTLogSourceTermIntegrator,
     LimberSourceTermIntegrator,
@@ -54,10 +47,17 @@ from corrtracers.observables import (
     GalaxyClustering,
     WeakLensing,
 )
-from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import CMBLensingSurvey, NumberCountsSurvey
-from corrtracers.utils import configure_logging
 from corrtracers.windows import get_distribution_bins
+from matplotlib.axes import Axes
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from scipy.special import erf
+
+from corrtracers.cosmology import CAMBCosmology
+from corrtracers.fisher import FisherResult
+from corrtracers.params import CosmologyParams, Parameter
+from corrtracers.utils import configure_logging
 
 # %config InlineBackend.figure_format = "retina"
 
@@ -112,9 +112,13 @@ def get_current_dir() -> Path:
 
 
 class PathsSettings(BaseModel):
-    input_dir: Path = Field(default_factory=lambda: get_current_dir().parent.parent / "inputs")
+    input_dir: Path = Field(
+        default_factory=lambda: get_current_dir().parent.parent / "inputs"
+    )
     output_dir: Path = Field(
-        default_factory=lambda: (get_current_dir().parent.parent / "outputs_3x2pt_bbh_fnl")
+        default_factory=lambda: (
+            get_current_dir().parent.parent / "outputs_3x2pt_bbh_fnl"
+        )
     )
 
 
@@ -187,7 +191,9 @@ class NotebookSettings(BaseSettings):
         env_prefix="FISHER_3X2PT_BBH_FNL_",
         env_nested_delimiter="__",
         extra="ignore",
-        toml_file=get_current_dir().parent.parent / "config" / "fisher_3x2pt_bbh_fnl.toml",
+        toml_file=get_current_dir().parent.parent
+        / "config"
+        / "fisher_3x2pt_bbh_fnl.toml",
     )
 
     paths: PathsSettings = Field(default_factory=PathsSettings)
@@ -210,7 +216,9 @@ class NotebookSettings(BaseSettings):
         parser.add_argument(
             "--config",
             type=Path,
-            default=get_current_dir().parent.parent / "config" / "fisher_3x2pt_bbh_fnl.toml",
+            default=get_current_dir().parent.parent
+            / "config"
+            / "fisher_3x2pt_bbh_fnl.toml",
             help="Path to TOML config file.",
         )
         parsed, _ = parser.parse_known_args(args=args)
@@ -222,7 +230,9 @@ class NotebookSettings(BaseSettings):
 
 
 settings = NotebookSettings(
-    paths=PathsSettings(output_dir=get_current_dir().parent.parent / "fnl/test-spectroscopic"),
+    paths=PathsSettings(
+        output_dir=get_current_dir().parent.parent / "fnl/test-spectroscopic"
+    ),
     survey=SurveySettings(ell_min=None, include_relativistic_counts=False),
     cosmology=CosmologySettings(
         matter_power_spectrum="linear", universality_relation_p=1.0

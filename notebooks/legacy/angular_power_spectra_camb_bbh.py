@@ -25,9 +25,7 @@ from typing import Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
-
 from corrtracers.correlations import AngularClIntegrator
-from corrtracers.cosmology import CAMBCosmology, TransferFunction
 from corrtracers.covariance import cl_matrix_covariance
 from corrtracers.kernel import DensityKernel
 from corrtracers.observables import (
@@ -36,12 +34,14 @@ from corrtracers.observables import (
     GalaxyClustering,
     PeculiarVelocity,
 )
-from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import (
     CMBLensingNoiseData,
     CMBLensingSurvey,
     NumberCountsSurvey,
 )
+
+from corrtracers.cosmology import CAMBCosmology, TransferFunction
+from corrtracers.params import CosmologyParams, Parameter
 
 # %config InlineBackend.figure_format = 'retina'
 

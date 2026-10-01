@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import numpy as np
-from numpy.testing import assert_allclose
-
 from corrtracers.correlations import AngularClIntegrator
-from corrtracers.cosmology import CAMBCosmology
 from corrtracers.kernel import DensityKernel
 from corrtracers.observables import GalaxyClustering
-from corrtracers.params import CosmologyParams
 from corrtracers.surveys import NumberCountsSurvey
+from numpy.testing import assert_allclose
+
+from corrtracers.cosmology import CAMBCosmology
+from corrtracers.params import CosmologyParams
 
 
 def main() -> None:

@@ -1,13 +1,13 @@
 import matplotlib.pyplot as plt
 import numpy as np
-
 from corrtracers.correlations import (
     AngularClIntegrator,
 )
-from corrtracers.cosmology import CAMBCosmology
 from corrtracers.observables import CMBLensing
-from corrtracers.params import CosmologyParams
 from corrtracers.surveys import CMBLensingSurvey
+
+from corrtracers.cosmology import CAMBCosmology
+from corrtracers.params import CosmologyParams
 
 
 def main():

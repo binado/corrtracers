@@ -99,6 +99,7 @@ def make_inputs(case: BenchmarkCase):
 def make_callable(case: BenchmarkCase, surface: Surface, method: Method):
     """Prepare a zero-argument Fisher call for one benchmark row."""
     from corrtracers.covariance import cl_matrix_to_vector
+
     from corrtracers.fisher import (
         compute_fisher_matrix,
         compute_fisher_matrix_cl_covariance,

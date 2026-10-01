@@ -57,21 +57,21 @@ import numpy as np
 import pandas as pd
 import pyccl as ccl
 from camb.sources import SplinedSourceWindow
-from pydantic import Field, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from scipy.interpolate import CubicSpline
-from scipy.special import erf
-
 from corrtracers.correlations import AngularClIntegrator
-from corrtracers.cosmology import CAMBCosmology
 from corrtracers.integrator import (
     FFTLogSourceTermIntegrator,
     LimberSourceTermIntegrator,
 )
 from corrtracers.kernel import DensityKernel, GalaxyLensingKernel, Kernel, RSDKernel
 from corrtracers.observables import GalaxyClustering
-from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import NumberCountsSurvey
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from scipy.interpolate import CubicSpline
+from scipy.special import erf
+
+from corrtracers.cosmology import CAMBCosmology
+from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.utils import configure_logging
 
 # %config InlineBackend.figure_format = "retina"

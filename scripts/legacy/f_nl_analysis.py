@@ -11,10 +11,8 @@ import logging
 
 import matplotlib.pyplot as plt
 import numpy as np
-
 from corrtracers.config import AppSettings
 from corrtracers.correlations import AngularClIntegrator
-from corrtracers.cosmology import CAMBCosmology
 from corrtracers.kernel import (
     DensityKernel,
     DensityPNGKernel,
@@ -24,11 +22,13 @@ from corrtracers.observables import (
     BinaryBlackHoleClustering,
     CMBLensing,
 )
-from corrtracers.params import CosmologyParams
 from corrtracers.surveys import (
     CMBLensingSurvey,
     GWSurvey,
 )
+
+from corrtracers.cosmology import CAMBCosmology
+from corrtracers.params import CosmologyParams
 from corrtracers.utils import configure_logging
 
 configure_logging()

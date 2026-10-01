@@ -18,7 +18,10 @@ uv sync --group notebooks        # pyccl, camb, jupytext, ... for validation not
 
 ```python
 import jax
-jax.config.update("jax_enable_x64", True)   # required; checked, never set, by the package
+
+jax.config.update(
+    "jax_enable_x64", True
+)  # required; checked, never set, by the package
 import numpy as np
 import corrtracers as ct
 
@@ -26,20 +29,27 @@ z = np.linspace(0, 3, 300)
 nz = np.exp(-0.5 * ((z - 0.8) / 0.2) ** 2)
 
 tracers = {
-    "g": [ct.NumberCounts(z, nz, terms=(ct.Density(), ct.RSD(), ct.PNG()),
-                          bias=ct.bias.Linear(1.2), noise=ct.noise.Shot(n_bar=1e7))],
+    "g": [
+        ct.NumberCounts(
+            z,
+            nz,
+            terms=(ct.Density(), ct.RSD(), ct.PNG()),
+            bias=ct.bias.Linear(1.2),
+            noise=ct.noise.Shot(n_bar=1e7),
+        )
+    ],
     "kappa": [ct.CMBLensing()],
 }
 model = ct.Model(
     tracers,
     ells=np.arange(2, 501),
-    cosmology=ct.Cosmology(pk=ct.pk.EisensteinHu()),   # or ct.pk.CosmoPowerJAX()
+    cosmology=ct.Cosmology(pk=ct.pk.EisensteinHu()),  # or ct.pk.CosmoPowerJAX()
     integrator=ct.FFTLog(n_chi=2048, ell_batch_size=32),  # or ct.Limber()
 )
 
-params = model.default_params()      # {"cosmo": {...}, "g": [{"b": 1.2}], "kappa": [{}]}
-cl = jax.jit(model.cl)(params)       # ct.Cl
-cl["g[0]", "kappa[0]"]               # label lookup
+params = model.default_params()  # {"cosmo": {...}, "g": [{"b": 1.2}], "kappa": [{}]}
+cl = jax.jit(model.cl)(params)  # ct.Cl
+cl["g[0]", "kappa[0]"]  # label lookup
 ```
 
 ### Fisher forecasts
@@ -53,8 +63,11 @@ def reparam(theta):
     p["g"] = [{"b": theta["b_g"]}]
     return p
 
+
 theta = {"cosmo": {"omega_cdm": 0.12, "h": 0.6736, "fNL": 0.0}, "b_g": 1.2}
-cov = ct.GaussianCovariance(f_sky={"g": 0.4, "kappa": 0.4}, ell_ranges={"kappa": (8, 500)})
+cov = ct.GaussianCovariance(
+    f_sky={"g": 0.4, "kappa": 0.4}, ell_ranges={"kappa": (8, 500)}
+)
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
 F.marginalize("b_*").errors()["cosmo.fNL"]
 ```

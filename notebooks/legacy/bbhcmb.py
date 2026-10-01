@@ -47,17 +47,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from IPython.display import display
-from scipy.special import erf
-
 from corrtracers.correlations import (
     AngularClIntegrator,
     FFTLogSourceTermIntegrator,
 )
-from corrtracers.cosmology import BaseCosmology, CAMBCosmology
 from corrtracers.covariance import cl_matrix_covariance
 from corrtracers.derivatives import angular_cl_derivatives
-from corrtracers.fisher import FisherResult, parameter_multitracer_fisher_matrices
 from corrtracers.kernel import (
     CMBLensingKernel,
     DensityKernel,
@@ -70,12 +65,17 @@ from corrtracers.observables import (
     CMBLensing,
     Observable,
 )
-from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.surveys import (
     CMBLensingNoiseData,
     CMBLensingSurvey,
     NumberCountsSurvey,
 )
+from IPython.display import display
+from scipy.special import erf
+
+from corrtracers.cosmology import BaseCosmology, CAMBCosmology
+from corrtracers.fisher import FisherResult, parameter_multitracer_fisher_matrices
+from corrtracers.params import CosmologyParams, Parameter
 from corrtracers.utils import configure_logging
 
 # %config InlineBackend.figure_format = "retina"
