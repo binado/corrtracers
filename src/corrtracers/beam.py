@@ -18,14 +18,15 @@ class Beam(Protocol):
 @register_dataclass
 @dataclass(frozen=True)
 class SkyLocalization:
-    """Gaussian smoothing from a finite sky-localisation area.
+    r"""Gaussian smoothing from a finite sky-localisation area.
 
-    ``B_ℓ = exp(-ℓ(ℓ+1)/ℓ_d²)`` with ``ℓ_d = π^{3/4} / sqrt(ΔΩ)``.
+    :math:`B_\ell = \exp(-\ell(\ell+1)/\ell_d^2)` with
+    :math:`\ell_d = \pi^{3/4}/\sqrt{\Delta\Omega}`.
 
     Parameters
     ----------
     area_deg2
-        Typical localisation area ΔΩ in square degrees.
+        Typical localisation area :math:`\Delta\Omega` in square degrees.
     """
 
     area_deg2: float

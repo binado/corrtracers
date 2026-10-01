@@ -1,4 +1,4 @@
-"""Flat-ΛCDM background on a fixed ``ln a`` grid.
+r"""Flat-:math:`\Lambda`CDM background on a fixed ``ln a`` grid.
 
 Units: distances in Mpc, wavenumbers in 1/Mpc and ``H`` in 1/Mpc (``c = 1``).
 """
@@ -37,13 +37,13 @@ def cumulative_simpson(y: Array, dx: Array | float) -> Array:
 
 
 def omega_radiation(h: Array, t_cmb: float, n_eff: float) -> Array:
-    """Photons plus ``n_eff`` massless neutrino species, Ω_r."""
+    r"""Photons plus ``n_eff`` massless neutrino species, :math:`\Omega_r`."""
     omega_gamma_h2 = _OMEGA_GAMMA_H2_REF * (t_cmb / _T_CMB_REF) ** 4
     return omega_gamma_h2 * (1.0 + _NEUTRINO_FACTOR * n_eff) / h**2
 
 
 def omega_matter(omega_b: Array, omega_cdm: Array, h: Array, m_nu: float) -> Array:
-    """Ω_m including the fixed-mass neutrinos, which are treated as matter."""
+    r""":math:`\Omega_m` including the fixed-mass neutrinos, which are treated as matter."""
     return (omega_b + omega_cdm + m_nu / _EV_PER_OMEGA_NU_H2) / h**2
 
 
@@ -92,7 +92,7 @@ class Background:
         return self.h / SPEED_OF_LIGHT * 100.0
 
     def E(self, z: Array) -> Array:
-        """Dimensionless expansion rate ``H(z) / H0`` for flat ΛCDM + radiation."""
+        r"""Dimensionless expansion rate ``H(z) / H0`` for flat :math:`\Lambda`CDM + radiation."""
         return self._E_of_a(1.0 / (1.0 + z))
 
     def H(self, z: Array) -> Array:

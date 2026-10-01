@@ -14,7 +14,7 @@ from corrtracers.cosmology.state import CosmoState
 
 
 class Noise(Protocol):
-    """Noise spectrum ``N_ℓ`` as a function of ℓ, state and tracer params."""
+    r"""Noise spectrum :math:`N_\ell` as a function of :math:`\ell`, state and tracer params."""
 
     def __call__(self, ells: Array, state: CosmoState, p: dict) -> Array: ...
 
@@ -22,7 +22,7 @@ class Noise(Protocol):
 @register_dataclass
 @dataclass(frozen=True)
 class Shot:
-    """Poisson shot noise ``1 / n̄_Ω``.
+    r"""Poisson shot noise :math:`1 / \bar{n}_\Omega`.
 
     Parameters
     ----------
@@ -39,7 +39,7 @@ class Shot:
 @register_dataclass
 @dataclass(frozen=True)
 class Table:
-    """Tabulated noise ``N_ℓ`` interpolated linearly at the requested ℓ.
+    r"""Tabulated noise :math:`N_\ell` interpolated linearly at the requested :math:`\ell`.
 
     Smoothing, if wanted, is the caller's job.
     """
@@ -54,7 +54,7 @@ class Table:
 @register_dataclass
 @dataclass(frozen=True)
 class Shape:
-    """Shape noise ``σ_e² / n̄`` of a weak-lensing sample.
+    r"""Shape noise :math:`\sigma_e^2 / \bar{n}` of a weak-lensing sample.
 
     Parameters
     ----------
@@ -74,11 +74,12 @@ class Shape:
 @register_dataclass
 @dataclass(frozen=True)
 class VelocityShot:
-    """Peculiar-velocity shot noise ``[α H0 ⟨χ⟩]² / n̄``.
+    r"""Peculiar-velocity shot noise :math:`[\alpha H_0 \langle\chi\rangle]^2 / \bar{n}`.
 
-    ``⟨χ⟩ = ∫ n(z) χ(z) dz`` is evaluated with the current cosmology, so the
-    noise depends on θ. Used by :class:`~corrtracers.tracers.PeculiarVelocity`,
-    which supplies its redshift distribution.
+    :math:`\langle\chi\rangle = \int n(z)\, \chi(z)\, dz` is evaluated with the current
+    cosmology, so the noise depends on :math:`\theta`. Used by
+    :class:`~corrtracers.tracers.PeculiarVelocity`, which supplies its redshift
+    distribution.
 
     Parameters
     ----------

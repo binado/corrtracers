@@ -1,4 +1,4 @@
-"""Non-Limber integration with FFTLog on a fixed log-χ grid."""
+r"""Non-Limber integration with FFTLog on a fixed log-:math:`\chi` grid."""
 
 from __future__ import annotations
 
@@ -22,12 +22,13 @@ _STRIP_MARGIN = 0.3
 
 @dataclass(frozen=True)
 class FFTLog:
-    """Exact projection ``∫ dχ W(χ) T(k, z(χ)) j_ℓ(kχ)`` via FFTLog.
+    r"""Exact projection :math:`\int d\chi\, W(\chi)\, T(k, z(\chi))\, j_\ell(k\chi)` via FFTLog.
 
-    The transform acts on the windows tabulated on the model's fixed log-χ grid
-    and returns sources on the paired k grid
-    ``k = exp(log_kr) / χ[::-1]`` with ``log_kr = ln(ℓ + ½) + log_kr_offset``, so
-    the centre of the grids sits at the peak of ``j_ℓ``. One transform plan is
+    The transform acts on the windows tabulated on the model's fixed
+    log-:math:`\chi` grid and returns sources on the paired k grid
+    :math:`k = \exp(\mathrm{log\_kr}) / \chi[::-1]` with
+    :math:`\mathrm{log\_kr} = \ln(\ell + 1/2) + \mathrm{log\_kr\_offset}`, so
+    the centre of the grids sits at the peak of :math:`j_\ell`. One transform plan is
     built per distinct ``(derivative_order, fftlog_shift)`` and shared by all
     slots with that pair. Multipoles are processed with ``jax.lax.map`` in
     batches of ``ell_batch_size`` to bound memory under ``jacfwd``.
@@ -35,19 +36,19 @@ class FFTLog:
     Parameters
     ----------
     n_chi
-        Number of points of the log-χ grid.
+        Number of points of the log-:math:`\chi` grid.
     ell_batch_size
         Multipoles transformed at once.
     bias
         FFTLog power-law bias for every kernel. ``None`` (default) picks 0, or
-        −0.3 for kernels with a negative shift (lensing), whose windows do not
-        decay at small χ and need damping there. Either way the value is moved
+        :math:`-0.3` for kernels with a negative shift (lensing), whose windows do not
+        decay at small :math:`\chi` and need damping there. Either way the value is moved
         inside the Mellin strip of each kernel at the smallest multipole.
     log_kr_offset
-        Shift of ``log_kr`` away from ``ln(ℓ + ½)``.
+        Shift of ``log_kr`` away from :math:`\ln(\ell + 1/2)`.
     pad
-        Fraction of ``n_chi`` added on each side of the log-χ grid, at constant
-        ``dlnχ``, to avoid edge ringing from windows that are nonzero there.
+        Fraction of ``n_chi`` added on each side of the log-:math:`\chi` grid, at constant
+        :math:`d\ln\chi`, to avoid edge ringing from windows that are nonzero there.
     """
 
     n_chi: int = 2048
@@ -59,7 +60,7 @@ class FFTLog:
     is_limber = False
 
     def prepare(self, grids: Grids) -> Grids:
-        """Pad the log-χ grid on both sides, at constant ``dlnχ``.
+        r"""Pad the log-:math:`\chi` grid on both sides, at constant :math:`d\ln\chi`.
 
         The transform treats the window as periodic, so a window that is
         nonzero at a grid edge (e.g. a number-count bin at the end of its

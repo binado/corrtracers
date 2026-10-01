@@ -58,7 +58,7 @@ class GaussianCovariance:
         return np.minimum(f[:, None], f[None, :])
 
     def pair_mask(self, ells: Array, labels: tuple[str, ...]) -> Array:
-        """Boolean ``(n_ell, n_obs, n_obs)``: both observables active at ℓ."""
+        r"""Boolean ``(n_ell, n_obs, n_obs)``: both observables active at :math:`\ell`."""
         ells = jnp.asarray(ells)
         active = []
         for lbl in labels:
@@ -79,7 +79,7 @@ class FisherResult:
         return np.linalg.inv(self.matrix)
 
     def errors(self) -> dict[str, float]:
-        """Marginalised 1σ errors."""
+        r"""Marginalised :math:`1\sigma` errors."""
         return dict(zip(self.names, np.sqrt(np.diag(self.covariance()))))
 
     def _subset(self, keep: np.ndarray) -> tuple[np.ndarray, tuple[str, ...]]:
@@ -98,7 +98,7 @@ class FisherResult:
         return FisherResult(self.matrix[np.ix_(idx, idx)], names)
 
     def add_prior(self, sigmas: Mapping[str, float]) -> FisherResult:
-        """Add independent Gaussian priors ``{name: σ}``."""
+        r"""Add independent Gaussian priors mapping names to :math:`\sigma`."""
         matrix = self.matrix.copy()
         for name, sigma in sigmas.items():
             matrix[self.names.index(name), self.names.index(name)] += 1.0 / sigma**2
@@ -120,14 +120,19 @@ def fisher(
     *,
     differentiate_noise: bool = True,
 ) -> FisherResult:
-    """Fisher matrix ``F_ab = Σ_ℓ (ℓ+½) Σ_rc f_rc (C⁻¹∂_aC)_rc (C⁻¹∂_bC)_cr``.
+    r"""Fisher matrix
+
+    .. math::
+
+        F_{ab} = \sum_\ell (\ell+1/2) \sum_{rc} f_{rc}
+            (C^{-1}\partial_a C)_{rc}\, (C^{-1}\partial_b C)_{cr}.
 
     The free parameters are exactly the leaves of ``theta``; everything else is a
     constant closed over by ``cl_fn``. Derivatives come from one ``jax.jacfwd``
     and the whole computation is a single ``jax.jit``.
 
-    Observables outside their ℓ range are removed by identity padding of ``C``
-    and zero padding of ``∂C`` so that shapes stay fixed.
+    Observables outside their :math:`\ell` range are removed by identity padding of ``C``
+    and zero padding of :math:`\partial C` so that shapes stay fixed.
 
     Parameters
     ----------

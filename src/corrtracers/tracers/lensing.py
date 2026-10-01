@@ -23,7 +23,7 @@ from corrtracers.tracers.base import (
 @register_dataclass
 @dataclass(frozen=True)
 class CMBLensing(Tracer):
-    """CMB lensing convergence κ with the source plane at last scattering."""
+    r"""CMB lensing convergence :math:`\kappa` with the source plane at last scattering."""
 
     terms: tuple[Term, ...] = field(default_factory=lambda: (Lensing(),))
     noise: Noise | None = None

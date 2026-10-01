@@ -17,12 +17,17 @@ from corrtracers.terms import Term
 
 @dataclass(frozen=True)
 class Limber:
-    """Limber approximation, ``χ = (ℓ + ½)/k``.
+    r"""Limber approximation, :math:`\chi = (\ell + 1/2)/k`.
 
-    With the shared ``4π ∫ d ln k Δ²_R S_a S_b`` convention, the source is
-    ``S = sqrt(π / (2(ℓ+½))) / k · W(χ_ℓk) · z_part · k_part · k_prefactor ·
-    ell_prefactor``, which reproduces the usual ``2π² / ((ℓ+½) k²)`` Limber
-    weight.
+    With the shared :math:`4\pi \int d\ln k\, \Delta^2_R S_a S_b` convention, the source is
+
+    .. math::
+
+        S = \sqrt{\frac{\pi}{2(\ell+1/2)}}\,\frac{1}{k}\,
+            W(\chi_{\ell k})\, z_{\mathrm{part}}\, k_{\mathrm{part}}\,
+            k_{\mathrm{prefactor}}\, \ell_{\mathrm{prefactor}},
+
+    which reproduces the usual :math:`2\pi^2 / ((\ell+1/2) k^2)` Limber weight.
 
     Terms with Bessel derivatives (``RSD``, ``Velocity``) have no simple Limber
     form and raise :class:`NotImplementedError`; use FFTLog for them.

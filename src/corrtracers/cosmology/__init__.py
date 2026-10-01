@@ -1,4 +1,4 @@
-"""Cosmological background, growth, power spectra and the per-θ state."""
+r"""Cosmological background, growth, power spectra and the per-:math:`\theta` state."""
 
 from corrtracers.cosmology import pk
 from corrtracers.cosmology.background import Background

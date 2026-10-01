@@ -1,4 +1,4 @@
-"""Cosmological state: background, growth and transfer functions for one θ."""
+r"""Cosmological state: background, growth and transfer functions for one :math:`\theta`."""
 
 from __future__ import annotations
 
@@ -43,10 +43,10 @@ class Transfer(Enum):
 )
 @dataclass(frozen=True)
 class CosmoState:
-    """Everything the tracers and integrators need for one parameter vector.
+    r"""Everything the tracers and integrators need for one parameter vector.
 
-    Transfers are rank-1 (``T(k, z) = k_part(k) · z_part(z)``) so that the
-    z-dependence can be folded into the radial windows before the FFTLog.
+    Transfers are rank-1 (:math:`T(k, z) = k_{\mathrm{part}}(k) \cdot z_{\mathrm{part}}(z)`)
+    so that the z-dependence can be folded into the radial windows before the FFTLog.
     """
 
     background: Background
@@ -102,7 +102,7 @@ class CosmoState:
 
     # -- primordial and transfer -------------------------------------------
     def primordial(self, k: Array) -> Array:
-        """Dimensionless primordial curvature spectrum Δ²_R(k)."""
+        r"""Dimensionless primordial curvature spectrum :math:`\Delta^2_R(k)`."""
         return self.A_s * (k / self.k_pivot) ** (self.n_s - 1.0)
 
     def _T_delta_raw(self, k: Array) -> Array:
@@ -110,10 +110,10 @@ class CosmoState:
         return jnp.sqrt(k**3 * pk / (2.0 * jnp.pi**2 * self.primordial(k)))
 
     def T_delta(self, k: Array) -> Array:
-        """Density transfer ``T_δ(k) = [k³ P(k,0) / (2π² Δ²_R)]^{1/2}``.
+        r"""Density transfer :math:`T_\delta(k) = [k^3 P(k,0) / (2\pi^2 \Delta^2_R)]^{1/2}`.
 
-        Below the backend's ``k_range`` the shape ``T_δ/k²`` is held constant
-        (primordial slope); above it ``T_δ`` is extrapolated as a power law in
+        Below the backend's ``k_range`` the shape :math:`T_\delta/k^2` is held constant
+        (primordial slope); above it :math:`T_\delta` is extrapolated as a power law in
         ``k`` using the local log-log slope.
         """
         k_lo, k_hi = self.pk.k_range
@@ -127,7 +127,7 @@ class CosmoState:
         return jnp.where(k > k_hi, t_hi * (k / k_hi) ** slope, low)
 
     def T_shape(self, k: Array) -> Array:
-        """``T_δ(k) / k²`` normalised to 1 at the backend's lowest wavenumber."""
+        r""":math:`T_\delta(k) / k^2` normalised to 1 at the backend's lowest wavenumber."""
         k_lo = self.pk.k_range[0]
         ref = self._T_delta_raw(jnp.asarray(k_lo)) / k_lo**2
         return self.T_delta(k) / k**2 / ref
@@ -135,7 +135,7 @@ class CosmoState:
     def transfer_factors(
         self, kind: Transfer
     ) -> tuple[Callable[[Array], Array], Callable[[Array], Array]]:
-        """Return ``(k_part, z_part)`` with ``T_kind(k, z) = k_part(k) · z_part(z)``."""
+        r"""Return ``(k_part, z_part)`` with :math:`T_{\mathrm{kind}}(k, z) = k_{\mathrm{part}}(k) \cdot z_{\mathrm{part}}(z)`."""
         if kind is Transfer.DENSITY:
             return self.T_delta, self.D
         if kind is Transfer.WEYL:

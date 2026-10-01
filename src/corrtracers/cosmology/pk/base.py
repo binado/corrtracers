@@ -24,5 +24,5 @@ class PowerSpectrum(Protocol):
     k_range: tuple[float, float]
 
     def __call__(self, cosmo: Mapping[str, Array], k: Array) -> Array:
-        """Return ``P_lin(k, z=0)`` in Mpc³ for wavenumbers ``k`` in 1/Mpc."""
+        r"""Return ``P_lin(k, z=0)`` in :math:`\mathrm{Mpc}^3` for wavenumbers ``k`` in 1/Mpc."""
         ...

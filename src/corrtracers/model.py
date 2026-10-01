@@ -49,16 +49,16 @@ class Cl:
         return self.signal + self.noise[:, :, None] * jnp.eye(self.signal.shape[-1])
 
     def __getitem__(self, pair: tuple[str, str]) -> Array:
-        """Total spectrum ``C_ℓ^{ab}`` by label (host-side lookup)."""
+        r"""Total spectrum :math:`C_\ell^{ab}` by label (host-side lookup)."""
         a, b = pair
         return self.total[:, self.labels.index(a), self.labels.index(b)]
 
 
 class Model:
-    """Angular-spectrum model over a set of tracers.
+    r"""Angular-spectrum model over a set of tracers.
 
     ``Model`` holds structure and constants only and is not a pytree: close over
-    it (``jax.jit(model.cl)``). Everything that depends on θ enters through
+    it (``jax.jit(model.cl)``). Everything that depends on :math:`\theta` enters through
     ``params``.
 
     Parameters
@@ -75,7 +75,7 @@ class Model:
     fiducial
         Cosmological parameters fixing the quadrature grids only.
     n_chi, n_lna
-        Sizes of the χ and ``ln a`` grids; ``n_chi`` defaults to the integrator's.
+        Sizes of the :math:`\chi` and ``ln a`` grids; ``n_chi`` defaults to the integrator's.
     """
 
     def __init__(

@@ -23,7 +23,7 @@ from corrtracers.tracers.base import (
 @register_dataclass
 @dataclass(frozen=True)
 class PeculiarVelocity(Tracer):
-    """Radial peculiar velocities of sources with redshift distribution ``n(z)``.
+    r"""Radial peculiar velocities of sources with redshift distribution ``n(z)``.
 
     Parameters
     ----------
@@ -32,7 +32,7 @@ class PeculiarVelocity(Tracer):
     terms
         Defaults to :class:`~corrtracers.terms.Velocity`.
     noise
-        :class:`~corrtracers.noise.VelocityShot`; its ``⟨χ⟩`` uses this tracer's
+        :class:`~corrtracers.noise.VelocityShot`; its :math:`\langle\chi\rangle` uses this tracer's
         ``n(z)`` and the current cosmology. ``None`` means no noise.
     """
 
