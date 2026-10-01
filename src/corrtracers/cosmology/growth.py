@@ -1,12 +1,13 @@
-"""Linear growth of matter perturbations in flat ΛCDM.
+r"""Linear growth of matter perturbations in flat :math:`\Lambda`CDM.
 
-D(a) ∝ H(a) ∫₀^a da' / (a' H(a'))³ is evaluated by a cumulative integral on the
-same ``ln a`` grid as the background, starting from the analytic matter-era
-value at ``a_min``.
+:math:`D(a) \propto H(a) \int_0^a da' / (a' H(a'))^3` is evaluated by a cumulative
+integral on the same ``ln a`` grid as the background, starting from the analytic
+matter-era value at ``a_min``.
 
-Radiation is neglected in the growth integral: ``H`` here is the matter + Λ
-expansion rate with ``Ω_Λ = 1 - Ω_m``. The error is negligible for ``a ≫ a_eq``
-and the normalisations below absorb the constant offset.
+Radiation is neglected in the growth integral: ``H`` here is the matter +
+:math:`\Lambda` expansion rate with :math:`\Omega_\Lambda = 1 - \Omega_m`. The error is
+negligible for :math:`a \gg a_{\mathrm{eq}}` and the normalisations below absorb the
+constant offset.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ def _E_growth(a: Array, omega_m: Array) -> Array:
 
 
 def growth_md(lna: Array, omega_m: Array) -> tuple[Array, Array]:
-    """Return ``(D_md, f)`` on the grid, with D_md → a in matter domination."""
+    r"""Return ``(D_md, f)`` on the grid, with :math:`D_{\mathrm{md}} \to a` in matter domination."""
     a = jnp.exp(lna)
     E = _E_growth(a, omega_m)
     # ∫ da'/(a'E)³ = ∫ d ln a' / (a'² E³); matter-era start (2/5) a^{5/2} Ω_m^{-3/2}.

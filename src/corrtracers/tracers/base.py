@@ -1,4 +1,4 @@
-"""Tracer base class: one field on the sky, one row/column of the C_ℓ matrix."""
+r"""Tracer base class: one field on the sky, one row/column of the :math:`C_\ell` matrix."""
 
 from __future__ import annotations
 
@@ -31,14 +31,14 @@ class Tracer:
         return {}
 
     def selection(self, chi: Array, z: Array, state: CosmoState) -> Array:
-        """``dN/dχ`` on the χ grid; ones for tracers without a selection."""
+        r""":math:`dN/d\chi` on the :math:`\chi` grid; ones for tracers without a selection."""
         return jnp.ones_like(chi)
 
     def bias_at(self, z: Array, state: CosmoState, p: dict) -> Array:
         return jnp.ones_like(z)
 
     def windows(self, chi: Array, state: CosmoState, p: dict, *, limber: bool) -> Array:
-        """Effective windows ``W(χ) · z_part(z(χ))`` of shape ``(n_terms, n_chi)``."""
+        r"""Effective windows :math:`W(\chi) \cdot z_{\mathrm{part}}(z(\chi))` of shape ``(n_terms, n_chi)``."""
         z = state.z_of_chi(chi)
         sel = self.selection(chi, z, state)
         bias = self.bias_at(z, state, p)
@@ -50,20 +50,20 @@ class Tracer:
         return jnp.stack(rows)
 
     def noise_spectrum(self, ells: Array, state: CosmoState, p: dict) -> Array:
-        """Noise power ``N_ℓ`` of shape ``(n_ell,)``; zeros when ``noise`` is None."""
+        r"""Noise power :math:`N_\ell` of shape ``(n_ell,)``; zeros when ``noise`` is None."""
         if self.noise is None:
             return jnp.zeros_like(ells)
         return self.noise(ells, state, p)
 
     def beam_at(self, ells: Array) -> Array:
-        """Beam ``B_ℓ`` multiplying the signal; ones when ``beam`` is None."""
+        r"""Beam :math:`B_\ell` multiplying the signal; ones when ``beam`` is None."""
         if self.beam is None:
             return jnp.ones_like(ells)
         return self.beam(ells)
 
 
 def normalise_nz(z, nz) -> tuple[np.ndarray, np.ndarray]:
-    """Host-side check and ``∫ n dz = 1`` normalisation of a redshift distribution."""
+    r"""Host-side check and :math:`\int n\, dz = 1` normalisation of a redshift distribution."""
     z = np.asarray(z, dtype=float)
     nz = np.asarray(nz, dtype=float)
     if z.ndim != 1 or z.shape != nz.shape:
@@ -81,6 +81,6 @@ def nz_support_max(z, nz) -> float:
 
 
 def nz_selection(z_grid, nz_grid, z: Array, state: CosmoState) -> Array:
-    """``dN/dχ = n(z(χ)) H(z(χ))`` with ``n`` interpolated at the current ``z(χ)``."""
+    r""":math:`dN/d\chi = n(z(\chi)) H(z(\chi))` with ``n`` interpolated at the current :math:`z(\chi)`."""
     nz = jnp.interp(z, jnp.asarray(z_grid), jnp.asarray(nz_grid), left=0.0, right=0.0)
     return nz * state.H(z)

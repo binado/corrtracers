@@ -24,11 +24,11 @@ from corrtracers.tracers.base import (
 @register_dataclass
 @dataclass(frozen=True)
 class NumberCounts(Tracer):
-    """Clustered sources with redshift distribution ``n(z)``.
+    r"""Clustered sources with redshift distribution ``n(z)``.
 
-    ``nz`` is normalised to ``∫ n dz = 1`` on construction (host side) and
-    interpolated at evaluation time onto ``z(χ; θ)``, so the window follows the
-    current cosmology instead of freezing χ(z) at the fiducial one.
+    ``nz`` is normalised to :math:`\int n\, dz = 1` on construction (host side) and
+    interpolated at evaluation time onto :math:`z(\chi; \theta)`, so the window follows the
+    current cosmology instead of freezing :math:`\chi(z)` at the fiducial one.
 
     Parameters
     ----------

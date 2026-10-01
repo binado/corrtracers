@@ -12,10 +12,10 @@ Z_MIN = 1e-3
 
 @dataclass(frozen=True)
 class Grids:
-    """Quadrature grids fixed at :class:`~corrtracers.Model` construction.
+    r"""Quadrature grids fixed at :class:`~corrtracers.Model` construction.
 
     Plain NumPy constants built from the fiducial cosmology; they close over
-    ``Model.cl`` and never move with θ, so all shapes stay static.
+    ``Model.cl`` and never move with :math:`\theta`, so all shapes stay static.
 
     Attributes
     ----------
@@ -25,7 +25,7 @@ class Grids:
         Log-spaced comoving distances in Mpc on which windows are evaluated.
     k
         Log-spaced wavenumbers in 1/Mpc for integrators with a fixed k grid
-        (``None`` for FFTLog, whose k grid depends on ℓ).
+        (``None`` for FFTLog, whose k grid depends on :math:`\ell`).
     """
 
     lna: np.ndarray

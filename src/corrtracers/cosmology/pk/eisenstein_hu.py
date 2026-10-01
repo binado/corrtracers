@@ -30,16 +30,16 @@ def _t0(q: Array, alpha: ArrayLike, beta: ArrayLike) -> Array:
 def eh98_transfer(
     k: Array, omega_b: Array, omega_m_h2: Array, t_cmb: float = 2.7255
 ) -> Array:
-    """Matter transfer function ``T(k)`` of EH98 (→ 1 as k → 0).
+    r"""Matter transfer function ``T(k)`` of EH98 (:math:`\to 1` as :math:`k \to 0`).
 
     Parameters
     ----------
     k
         Wavenumbers in 1/Mpc.
     omega_b
-        Physical baryon density ``Ω_b h²``.
+        Physical baryon density :math:`\Omega_b h^2`.
     omega_m_h2
-        Physical matter density ``Ω_m h²``.
+        Physical matter density :math:`\Omega_m h^2`.
     t_cmb
         CMB temperature in K.
     """
@@ -99,11 +99,17 @@ def eh98_transfer(
 @partial(register_dataclass, data_fields=[], meta_fields=["t_cmb", "m_nu", "k_range"])
 @dataclass(frozen=True)
 class EisensteinHu:
-    """Analytic linear ``P(k)`` from the EH98 fitting formula.
+    r"""Analytic linear ``P(k)`` from the EH98 fitting formula.
 
-    Normalised through ``A_s``: with ``T_EH → 1`` at low ``k``,
-    ``P = (2π²/k³) Δ²_R(k) [(2/5) k² T_EH D_md(0) / (Ω_m H0²)]²``.
-    Neutrino masses are ignored by the fit; ``m_nu`` only shifts Ω_m.
+    Normalised through ``A_s``: with :math:`T_{\mathrm{EH}} \to 1` at low ``k``,
+
+    .. math::
+
+        P = \frac{2\pi^2}{k^3} \Delta^2_R(k)
+            \left[\frac{2}{5} \frac{k^2 T_{\mathrm{EH}} D_{\mathrm{md}}(0)}
+            {\Omega_m H_0^2}\right]^2.
+
+    Neutrino masses are ignored by the fit; ``m_nu`` only shifts :math:`\Omega_m`.
 
     Parameters
     ----------

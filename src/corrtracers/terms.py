@@ -1,13 +1,13 @@
-"""Terms: individual physical contributions to a tracer's kernel.
+r"""Terms: individual physical contributions to a tracer's kernel.
 
 A term knows which linear transfer function sources it (``transfer``), how many
 derivatives of the spherical Bessel function it needs (``derivative_order``),
 the FFTLog power-law shift of its window (``fftlog_shift``), and three pieces of
 amplitude:
 
-* ``window`` — radial function of χ, *before* the z-part of the transfer;
+* ``window`` — radial function of :math:`\chi`, *before* the z-part of the transfer;
 * ``k_prefactor`` — extra k dependence applied after the radial transform;
-* ``ell_prefactor`` — extra ℓ dependence (static, NumPy).
+* ``ell_prefactor`` — extra :math:`\ell` dependence (static, NumPy).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ class Term:
     def window(
         self, chi: Array, state: CosmoState, sel: Array, bias: Array, *, limber: bool
     ) -> Array:
-        """Radial window on the χ grid, in the Limber convention.
+        r"""Radial window on the :math:`\chi` grid, in the Limber convention.
 
         Parameters
         ----------
@@ -44,12 +44,12 @@ class Term:
         state
             Cosmological state for the current parameters.
         sel
-            Tracer selection ``dN/dχ`` on ``chi`` (ones for tracers without one).
+            Tracer selection :math:`dN/d\chi` on ``chi`` (ones for tracers without one).
         bias
-            Tracer bias ``b(z(χ))`` on ``chi`` (ones for tracers without one).
+            Tracer bias :math:`b(z(\chi))` on ``chi`` (ones for tracers without one).
         limber
             ``True`` for the Limber integrator. Terms whose window diverges as
-            ``1/χ`` differ from the FFTLog form by a factor of χ.
+            :math:`1/\chi` differ from the FFTLog form by a factor of :math:`\chi`.
         """
         raise NotImplementedError
 
@@ -63,7 +63,7 @@ class Term:
 @register_dataclass
 @dataclass(frozen=True)
 class Density(Term):
-    """Intrinsic clustering: ``W = b(z) dN/dχ`` with the density transfer."""
+    r"""Intrinsic clustering: :math:`W = b(z)\, dN/d\chi` with the density transfer."""
 
     transfer: ClassVar[Transfer] = Transfer.DENSITY
 
@@ -72,10 +72,11 @@ class Density(Term):
 
 
 def lensing_efficiency(chi: Array, sel: Array) -> Array:
-    """Lensing efficiency ``g(χ) = ∫_χ n(χ')(1 - χ/χ') dχ'`` of a source population.
+    r"""Lensing efficiency :math:`g(\chi) = \int_\chi n(\chi')(1 - \chi/\chi')\, d\chi'` of a source population.
 
-    Computed as ``N_≥(χ) - χ M_≥(χ)`` from two reverse cumulative trapezoid sums
-    on the fixed χ grid (O(n_χ)), with ``n = sel`` (``dN/dχ``) and ``M_≥ = ∫_χ n/χ'``.
+    Computed as :math:`N_{\ge}(\chi) - \chi M_{\ge}(\chi)` from two reverse cumulative trapezoid sums
+    on the fixed :math:`\chi` grid (:math:`O(n_\chi)`), with :math:`n = \mathrm{sel}`
+    (:math:`dN/d\chi`) and :math:`M_{\ge} = \int_\chi n/\chi'`.
     """
     dchi = jnp.diff(chi)
 
@@ -90,10 +91,10 @@ def lensing_efficiency(chi: Array, sel: Array) -> Array:
 @register_dataclass
 @dataclass(frozen=True)
 class RSD(Term):
-    """Kaiser redshift-space distortions, ``-f D T_δ(k) j''_ℓ(kχ)``.
+    r"""Kaiser redshift-space distortions, :math:`-f D T_\delta(k)\, j''_\ell(k\chi)`.
 
-    The window ``dN/dχ / (aH)`` times the velocity transfer ``a H f D`` leaves the
-    growth rate ``f``; ``k_prefactor = k`` restores ``T_δ`` from ``T_δ/k``.
+    The window :math:`dN/d\chi / (aH)` times the velocity transfer :math:`a H f D` leaves the
+    growth rate :math:`f`; ``k_prefactor = k`` restores :math:`T_\delta` from :math:`T_\delta/k`.
     """
 
     transfer: ClassVar[Transfer] = Transfer.VELOCITY
@@ -113,11 +114,12 @@ class RSD(Term):
 @register_dataclass
 @dataclass(frozen=True)
 class PNG(Term):
-    """Primordial non-Gaussianity through the scale-dependent bias.
+    r"""Primordial non-Gaussianity through the scale-dependent bias.
 
-    ``Δb(k, z) = 2 δ_c (b - p) f_NL · 3 Ω_m H0² / (2 k² T(k) D_md(z))`` with ``T``
-    the transfer function normalised to 1 at low ``k`` and ``D_md → a`` in matter
-    domination. ``f_NL`` is read from the ``cosmo`` parameters.
+    :math:`\Delta b(k, z) = 2 \delta_c (b - p) f_{\mathrm{NL}} \cdot 3 \Omega_m H_0^2 / (2 k^2 T(k) D_{\mathrm{md}}(z))`
+    with :math:`T` the transfer function normalised to 1 at low :math:`k` and
+    :math:`D_{\mathrm{md}} \to a` in matter domination. ``f_NL`` is read from the
+    ``cosmo`` parameters.
 
     Parameters
     ----------
@@ -141,10 +143,10 @@ class PNG(Term):
 @register_dataclass
 @dataclass(frozen=True)
 class Magnification(Term):
-    """Magnification bias ``(5s - 2) κ`` with the tracer's own ``n(z)``.
+    r"""Magnification bias :math:`(5s - 2) \kappa` with the tracer's own ``n(z)``.
 
-    ``ℓ(ℓ+1)`` times the Weyl potential projected with ``g(χ)/χ``, following the
-    CCL/CAMB convention.
+    :math:`\ell(\ell+1)` times the Weyl potential projected with :math:`g(\chi)/\chi`,
+    following the CCL/CAMB convention.
 
     Parameters
     ----------
@@ -169,13 +171,14 @@ class Magnification(Term):
 @partial(register_dataclass, data_fields=[], meta_fields=["source"])
 @dataclass(frozen=True)
 class Lensing(Term):
-    """Weak lensing of a source population.
+    r"""Weak lensing of a source population.
 
-    * ``source="cmb"``: convergence of a single source plane at χ*. The window
-      is ``(χ* - χ)/(χ* χ) Θ(χ* - χ)`` for Limber and ``(χ* - χ)/χ* Θ(χ* - χ)``
-      for FFTLog (shift −1); ``ℓ``-prefactor ``-ℓ(ℓ+1)``.
+    * ``source="cmb"``: convergence of a single source plane at :math:`\chi_*`. The window
+      is :math:`(\chi_* - \chi)/(\chi_* \chi)\, \Theta(\chi_* - \chi)` for Limber and
+      :math:`(\chi_* - \chi)/\chi_*\, \Theta(\chi_* - \chi)` for FFTLog (shift :math:`-1`);
+      :math:`\ell`-prefactor :math:`-\ell(\ell+1)`.
     * ``source="galaxies"``: E-mode shear of the tracer's own ``n(z)``, window
-      ``g(χ)/χ``; ``ℓ``-prefactor ``-sqrt((ℓ+2)!/(ℓ-2)!)``.
+      :math:`g(\chi)/\chi`; :math:`\ell`-prefactor :math:`-\sqrt{(\ell+2)!/(\ell-2)!}`.
     """
 
     source: Literal["cmb", "galaxies"] = "cmb"
@@ -205,7 +208,7 @@ class Lensing(Term):
 @register_dataclass
 @dataclass(frozen=True)
 class Velocity(Term):
-    """Radial peculiar velocity ``(a H f D T_δ / k) j'_ℓ(kχ)`` over ``dN/dχ``."""
+    r"""Radial peculiar velocity :math:`(a H f D T_\delta / k)\, j'_\ell(k\chi)` over :math:`dN/d\chi`."""
 
     transfer: ClassVar[Transfer] = Transfer.VELOCITY
     derivative_order: ClassVar[int] = 1

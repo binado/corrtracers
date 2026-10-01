@@ -15,7 +15,7 @@ from jax.tree_util import register_dataclass
 @partial(register_dataclass, data_fields=["k", "pk"], meta_fields=["bounds"])
 @dataclass(frozen=True)
 class Tabulated:
-    """Interpolate a fixed ``P(k, z=0)`` table in log-log space.
+    r"""Interpolate a fixed ``P(k, z=0)`` table in log-log space.
 
     The table does not depend on the cosmological parameters, so derivatives of
     the spectrum with respect to them vanish. Build it host-side with
@@ -26,7 +26,7 @@ class Tabulated:
     k
         Increasing wavenumbers in 1/Mpc.
     pk
-        ``P_lin(k, z=0)`` in Mpc³.
+        ``P_lin(k, z=0)`` in :math:`\mathrm{Mpc}^3`.
     bounds
         Trusted ``(k_min, k_max)``; defaults to the table ends.
     """
