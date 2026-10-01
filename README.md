@@ -44,7 +44,8 @@ model = ct.Model(
     tracers,
     ells=np.arange(2, 501),
     cosmology=ct.Cosmology(pk=ct.pk.EisensteinHu()),  # or ct.pk.CosmoPowerJAX()
-    integrator=ct.FFTLog(n_chi=2048, ell_batch_size=32),  # or ct.Limber()
+    integrator=ct.FFTLog(n_chi=2048),  # or ct.Limber()
+    ell_batch_size=32,  # multipoles per lax.map step (bounds memory)
 )
 
 params = model.default_params()  # {"cosmo": {...}, "g": [{"b": 1.2}], "kappa": [{}]}
