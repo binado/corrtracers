@@ -112,8 +112,8 @@ SurveyName: TypeAlias = Literal["DESI", "LSST", "4HS"]
 
 @dataclass(frozen=True)
 class NotebookSettings:
-    output_dir: Path = get_current_dir().parent / "outputs_pvcmbbbh"
-    input_dir: Path = get_current_dir().parent / "inputs"
+    output_dir: Path = get_current_dir().parent.parent / "outputs_pvcmbbbh"
+    input_dir: Path = get_current_dir().parent.parent / "inputs"
     zmin: float = 1.0e-3
     zmax: float = 8.0
     zmax_camb: float = 1200.0

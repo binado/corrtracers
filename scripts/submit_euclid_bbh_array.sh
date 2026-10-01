@@ -6,7 +6,7 @@
 # Each array task picks one config from a frozen manifest (so adding/removing
 # configs after submission cannot reshuffle a running array) and runs:
 #
-#     uv run python notebooks/run_euclid_bbh_analysis.py --config <that.toml>
+#     uv run python notebooks/legacy/run_euclid_bbh_analysis.py --config <that.toml>
 #
 # The output location of each run is controlled by `output_dir` *inside* the
 # TOML, so make sure your configs write to distinct directories.
@@ -129,7 +129,7 @@ if [[ -z "\$CONFIG" ]]; then
 fi
 
 echo "[\$(date -Is)] task \$SLURM_ARRAY_TASK_ID -> \$CONFIG"
-job-nanny uv run --group notebooks python notebooks/run_euclid_bbh_analysis.py --config "\$CONFIG"
+job-nanny uv run --group notebooks python notebooks/legacy/run_euclid_bbh_analysis.py --config "\$CONFIG"
 echo "[\$(date -Is)] task \$SLURM_ARRAY_TASK_ID done"
 EOF
 

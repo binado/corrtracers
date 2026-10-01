@@ -149,7 +149,7 @@ def get_current_dir() -> Path:
         return Path.cwd()
 
 
-ROOT_DIR = get_current_dir().parent
+ROOT_DIR = get_current_dir().parent.parent
 
 
 @dataclass(frozen=True)
