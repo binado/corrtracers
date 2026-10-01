@@ -192,6 +192,15 @@ class Cosmology:
     m_nu: float = 0.0
     k_pivot: float = K_PIVOT
 
+    def __post_init__(self) -> None:
+        # Backends that bake in a neutrino mass (e.g. EisensteinHu) expose it as ``m_nu``.
+        pk_m_nu = getattr(self.pk, "m_nu", None)
+        if pk_m_nu is not None and pk_m_nu != self.m_nu:
+            raise ValueError(
+                f"Cosmology.m_nu={self.m_nu} differs from the power-spectrum "
+                f"backend's m_nu={pk_m_nu}"
+            )
+
     def __call__(self, cosmo: Mapping[str, Array], grids: Grids) -> CosmoState:
         lna = jnp.asarray(grids.lna)
         bg = Background.build(

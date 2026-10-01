@@ -42,8 +42,15 @@ class GaussianCovariance:
 
     def f_sky_vector(self, labels: tuple[str, ...]) -> np.ndarray:
         if isinstance(self.f_sky, Mapping):
-            return np.array([self.f_sky[_group(lbl)] for lbl in labels], dtype=float)
-        return np.full(len(labels), float(self.f_sky))
+            missing = sorted({_group(lbl) for lbl in labels} - set(self.f_sky))
+            if missing:
+                raise ValueError(f"f_sky has no entry for group(s) {missing}")
+            f = np.array([self.f_sky[_group(lbl)] for lbl in labels], dtype=float)
+        else:
+            f = np.full(len(labels), float(self.f_sky))
+        if not (np.all(np.isfinite(f)) and np.all((f > 0) & (f <= 1))):
+            raise ValueError(f"f_sky must be finite and in (0, 1], got {f}")
+        return f
 
     def f_sky_matrix(self, labels: tuple[str, ...]) -> np.ndarray:
         """``min(f_i, f_j)`` for every observable pair."""
