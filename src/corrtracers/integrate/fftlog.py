@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Sequence
 
 import fftloggin as fl
@@ -45,17 +45,35 @@ class FFTLog:
         inside the Mellin strip of each kernel at the smallest multipole.
     log_kr_offset
         Shift of ``log_kr`` away from ``ln(ℓ + ½)``.
+    pad
+        Fraction of ``n_chi`` added on each side of the log-χ grid, at constant
+        ``dlnχ``, to avoid edge ringing from windows that are nonzero there.
     """
 
     n_chi: int = 2048
     ell_batch_size: int = 32
     bias: float | None = None
     log_kr_offset: float = 0.0
+    pad: float = 0.15
 
     is_limber = False
 
     def prepare(self, grids: Grids) -> Grids:
-        return grids
+        """Pad the log-χ grid on both sides, at constant ``dlnχ``.
+
+        The transform treats the window as periodic, so a window that is
+        nonzero at a grid edge (e.g. a number-count bin at the end of its
+        support) rings. The padded points lie outside every window's support,
+        where the windows are zero.
+        """
+        assert grids.chi is not None
+        n = grids.chi.shape[0]
+        n_pad = int(np.ceil(self.pad * n))
+        if n_pad == 0:
+            return grids
+        dlog = np.log(grids.chi[-1] / grids.chi[0]) / (n - 1)
+        log_chi = np.log(grids.chi[0]) + dlog * np.arange(-n_pad, n + n_pad)
+        return replace(grids, chi=np.exp(log_chi))
 
     def _kernel(self, ell: Array | float, order: int, shift: int) -> fl.Kernel:
         kernel: fl.Kernel = fl.SphericalBesselJKernel(ell)
