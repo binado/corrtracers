@@ -19,6 +19,9 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - θ-dependent noise is differentiated by default (`differentiate_noise=True`).
 - Cosmology basis is emulator-native: `omega_b, omega_cdm, h, n_s, ln10As, fNL`.
 - Limber rejects Bessel-derivative terms (`RSD`, `Velocity`); use `FFTLog`.
+- `Model.cl` maps over ℓ itself and reduces each multipole to its `(n_obs, n_obs)` spectra inside the `lax.map` (terms summed per tracer before the k integral), so sources are never held for all ℓ; memory under `jacfwd` no longer grows as `n_ell · n_slots · n_k`. `ell_batch_size` moves from `FFTLog` to `Model` and now also applies to `Limber`.
+- Integrators implement `source_fn(...) -> (source_at, dlnk)` (protocol `ct.integrate.Integrator`) instead of returning stacked `sources`.
+- `Model.mixing` is replaced by `slot_obs` and `slot_labels`, derived by flattening the tracer pytree; `ct.params.format_path` formats key paths.
 
 ### Removed
 - numba kernels, CAMB/CLASS backends, `Kernel`/`Observable`/`Parameter`, survey loaders, `camb`/`numba`/`pydantic-settings`/`tomli`/`h5py` runtime dependencies, and the v0 test suite (to be rebuilt).

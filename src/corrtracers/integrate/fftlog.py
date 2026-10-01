@@ -10,11 +10,13 @@ import fftloggin as fl
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
 from corrtracers.grids import Grids
+from corrtracers.integrate.base import SourceFn
 from corrtracers.terms import Term
 
 # Keep the bias this far inside the Mellin strip of the kernel.
@@ -31,15 +33,13 @@ class FFTLog:
     :math:`\mathrm{log\_kr} = \ln(\ell + 1/2) + \mathrm{log\_kr\_offset}`, so
     the centre of the grids sits at the peak of :math:`j_\ell`. One transform plan is
     built per distinct ``(derivative_order, fftlog_shift)`` and shared by all
-    slots with that pair. Multipoles are processed with ``jax.lax.map`` in
-    batches of ``ell_batch_size`` to bound memory under ``jacfwd``.
+    slots with that pair. Sources are produced one multipole at a time; the
+    model maps them over :math:`\ell` in batches.
 
     Parameters
     ----------
     n_chi
         Number of points of the log-:math:`\chi` grid.
-    ell_batch_size
-        Multipoles transformed at once.
     bias
         FFTLog power-law bias for every kernel. ``None`` (default) picks 0, or
         :math:`-0.3` for kernels with a negative shift (lensing), whose windows do not
@@ -53,7 +53,6 @@ class FFTLog:
     """
 
     n_chi: int = 2048
-    ell_batch_size: int = 32
     bias: float | None = None
     log_kr_offset: float = 0.0
     pad: float = 0.15
@@ -95,36 +94,33 @@ class FFTLog:
         preferred = self.bias if self.bias is not None else (-0.3 if shift < 0 else 0.0)
         return float(np.clip(preferred, lo, hi))
 
-    def sources(
+    def source_fn(
         self,
         win: ArrayLike,
         terms: Sequence[Term],
         state: CosmoState,
-        ells: np.ndarray,
+        ells: npt.ArrayLike,
         grids: Grids,
-    ) -> tuple[Array, Array, float]:
-        """Return ``(sources, k, dlnk)`` with shapes ``(n_ell, n_slots, n_chi)``,
-        ``(n_ell, n_chi)`` and a float."""
+    ) -> tuple[SourceFn, float]:
+        r"""Per-:math:`\ell` FFTLog sources on the paired k grid; see :class:`~corrtracers.integrate.Integrator`."""
         assert grids.chi is not None
         chi = jnp.asarray(grids.chi)
         win = jnp.asarray(win)
         n = chi.shape[0]
         dlog = float(np.log(grids.chi[-1] / grids.chi[0]) / (n - 1))
-        n_slots = len(terms)
 
         groups: dict[tuple[int, int], list[int]] = defaultdict(list)
         for s, term in enumerate(terms):
             groups[(term.derivative_order, term.fftlog_shift)].append(s)
         order_of_slots = np.concatenate([idx for idx in groups.values()])
         inverse = np.argsort(order_of_slots)
-        biases = {key: self.bias_for(float(ells.min()), *key) for key in groups}
+        ell_min = float(np.min(ells))  # static: ells are never traced
+        biases = {key: self.bias_for(ell_min, *key) for key in groups}
 
-        ell_pref = jnp.asarray(np.stack([t.ell_prefactor(ells) for t in terms], axis=1))
         kinds = sorted({t.transfer for t in terms}, key=lambda kind: kind.value)
         k_part_fns = {kind: state.transfer_factors(kind)[0] for kind in kinds}
 
-        def one_ell(args: tuple[Array, Array]) -> tuple[Array, Array]:
-            ell, pref = args
+        def source_at(ell: Array) -> tuple[Array, Array]:
             log_kr = jnp.log(ell + 0.5) + self.log_kr_offset
             k = jnp.exp(log_kr) / chi[::-1]
             k_parts = {kind: fn(k) for kind, fn in k_part_fns.items()}
@@ -141,17 +137,8 @@ class FFTLog:
                 blocks.append(res * k ** (-1.0 - shift))
             raw = jnp.concatenate(blocks, axis=0)[inverse]  # (n_slots, n)
             amp = jnp.stack(
-                [
-                    k_parts[term.transfer] * term.k_prefactor(k, state) * pref[s]
-                    for s, term in enumerate(terms)
-                ]
+                [k_parts[term.transfer] * term.k_prefactor(k, state) for term in terms]
             )
             return raw * amp, k
 
-        src, k = jax.lax.map(
-            one_ell,
-            (jnp.asarray(ells, dtype=float), ell_pref),
-            batch_size=self.ell_batch_size,
-        )
-        assert src.shape[1] == n_slots
-        return src, k, dlog
+        return source_at, dlog

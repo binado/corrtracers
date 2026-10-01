@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fnmatch import fnmatchcase
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 from jax.tree_util import (
@@ -27,6 +27,15 @@ def _format_key(key: Any) -> str:
     return f".{key}"
 
 
+def format_path(path: Sequence[Any]) -> str:
+    """Format a pytree key path: dict keys and attributes as ``.key``, indices as ``[i]``.
+
+    Examples: ``.cosmo.fNL``, ``.g[3].b``, ``[3].terms[1]``. A path that starts
+    with a dict key keeps its leading dot.
+    """
+    return "".join(_format_key(k) for k in path)
+
+
 def path_names(tree: Any) -> tuple[str, ...]:
     """Names of the scalar parameters of ``tree``, in ``ravel_pytree`` order.
 
@@ -37,7 +46,7 @@ def path_names(tree: Any) -> tuple[str, ...]:
     leaves, _ = tree_flatten_with_path(tree)
     names: list[str] = []
     for path, leaf in leaves:
-        base = "".join(_format_key(k) for k in path).lstrip(".")
+        base = format_path(path).lstrip(".")
         shape = np.shape(leaf)
         if not shape:
             names.append(base)
@@ -52,4 +61,4 @@ def select(names: tuple[str, ...], *globs: str) -> np.ndarray:
     return np.array([any(fnmatchcase(n, g) for g in globs) for n in names], dtype=bool)
 
 
-__all__ = ["path_names", "select"]
+__all__ = ["format_path", "path_names", "select"]

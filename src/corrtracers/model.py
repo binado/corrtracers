@@ -10,10 +10,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
-from jax.tree_util import register_dataclass
+from jax.tree_util import SequenceKey, register_dataclass, tree_flatten_with_path
 
 from corrtracers.cosmology.state import PLANCK18, Cosmology
 from corrtracers.grids import Z_MIN, Grids
+from corrtracers.integrate.base import Integrator
+from corrtracers.params import format_path
+from corrtracers.terms import Term
 from corrtracers.tracers.base import Tracer
 
 
@@ -54,6 +57,46 @@ class Cl:
         return self.total[:, self.labels.index(a), self.labels.index(b)]
 
 
+def _is_term(node: Any) -> bool:
+    return isinstance(node, Term)
+
+
+def _flatten_slots(
+    tracers: Mapping[str, Sequence[Tracer]],
+) -> tuple[tuple[Term, ...], np.ndarray, tuple[str, ...]]:
+    """Slots (one per tracer term) from the tracer pytree, in observable order.
+
+    Each group is flattened on its own, in insertion order, because
+    ``tree_flatten`` sorts dict keys while observables are labelled in
+    insertion order.
+
+    Returns
+    -------
+    terms
+        The term of each slot.
+    obs
+        Observable index of each slot (sorted).
+    labels
+        Slot labels such as ``"g[3].terms[1]"``.
+    """
+    terms: list[Term] = []
+    obs: list[int] = []
+    labels: list[str] = []
+    offset = 0
+    for group, ts in tracers.items():
+        leaves, _ = tree_flatten_with_path(list(ts), is_leaf=_is_term)
+        for path, leaf in leaves:
+            if not isinstance(leaf, Term):  # z, nz, bias and noise leaves
+                continue
+            key = path[0]
+            assert isinstance(key, SequenceKey)
+            terms.append(leaf)
+            obs.append(offset + key.idx)
+            labels.append(group + format_path(path))
+        offset += len(ts)
+    return tuple(terms), np.asarray(obs, dtype=int), tuple(labels)
+
+
 class Model:
     r"""Angular-spectrum model over a set of tracers.
 
@@ -71,11 +114,17 @@ class Model:
     cosmology
         Static cosmology configuration (power-spectrum backend, ...).
     integrator
-        :class:`~corrtracers.integrate.Limber` (or FFTLog).
+        :class:`~corrtracers.integrate.Limber` or
+        :class:`~corrtracers.integrate.FFTLog`.
     fiducial
         Cosmological parameters fixing the quadrature grids only.
     n_chi, n_lna
         Sizes of the :math:`\chi` and ``ln a`` grids; ``n_chi`` defaults to the integrator's.
+    ell_batch_size
+        Multipoles processed at once. Each :math:`\ell` is reduced to its
+        ``(n_obs, n_obs)`` spectra inside a ``jax.lax.map``, so peak memory scales
+        with ``ell_batch_size * n_slots * n_k`` (times the number of tangents
+        under ``jacfwd``), not with the number of multipoles.
     """
 
     def __init__(
@@ -83,11 +132,12 @@ class Model:
         tracers: Mapping[str, Sequence[Tracer]],
         ells: Any,
         cosmology: Cosmology,
-        integrator: Any,
+        integrator: Integrator,
         fiducial: Mapping[str, float] = PLANCK18,
         *,
         n_chi: int | None = None,
         n_lna: int = 2048,
+        ell_batch_size: int = 32,
     ) -> None:
         if not jax.config.jax_enable_x64:
             raise RuntimeError(
@@ -96,12 +146,15 @@ class Model:
             )
         if "cosmo" in tracers:
             raise ValueError('"cosmo" is reserved and cannot name a tracer group')
+        if ell_batch_size < 1:
+            raise ValueError(f"ell_batch_size must be positive, got {ell_batch_size}")
 
         self.tracers = {g: list(ts) for g, ts in tracers.items()}
         self.ells = np.asarray(ells, dtype=float)
         self.cosmology = cosmology
         self.integrator = integrator
         self.fiducial = dict(fiducial)
+        self.ell_batch_size = int(ell_batch_size)
 
         observables: list[tuple[str, Tracer]] = [
             (f"{g}[{i}]", t) for g, ts in self.tracers.items() for i, t in enumerate(ts)
@@ -111,10 +164,15 @@ class Model:
         self._groups = [g for g, ts in self.tracers.items() for _ in ts]
         self._indices = [i for ts in self.tracers.values() for i in range(len(ts))]
 
-        slot_obs = [i for i, t in enumerate(self._observables) for _ in t.terms]
-        self.slot_terms = tuple(term for t in self._observables for term in t.terms)
-        self.mixing = np.zeros((len(self._observables), len(slot_obs)))
-        self.mixing[slot_obs, np.arange(len(slot_obs))] = 1.0
+        self.slot_terms, self.slot_obs, self.slot_labels = _flatten_slots(self.tracers)
+        # Window rows follow `Tracer.windows`, which iterates `tracer.terms`.
+        window_order = [term for t in self._observables for term in t.terms]
+        assert len(window_order) == len(self.slot_terms) and all(
+            a is b for a, b in zip(window_order, self.slot_terms)
+        )
+        self._ell_pref = np.stack(
+            [t.ell_prefactor(self.ells) for t in self.slot_terms], axis=1
+        )  # (n_ell, n_slots)
 
         self.grids = self._build_grids(n_chi, n_lna)
 
@@ -158,16 +216,33 @@ class Model:
             beams.append(tracer.beam_at(ells))
         win = jnp.concatenate(windows, axis=0)
 
-        src, k, dlnk = self.integrator.sources(
+        source_at, dlnk = self.integrator.source_fn(
             win, self.slot_terms, state, self.ells, self.grids
         )
-        # Trapezoid weights on the uniform ln k grid.
-        w = jnp.full(k.shape[-1], dlnk).at[jnp.array([0, -1])].multiply(0.5)
-        weight = 4.0 * jnp.pi * state.primordial(k) * w
-        pair = jnp.einsum("lak,lbk->lab", src * weight[:, None, :], src)
+        slot_obs = jnp.asarray(self.slot_obs)
+        n_obs = len(self.labels)
 
-        mix = jnp.asarray(self.mixing)
-        signal = jnp.einsum("ia,lab,jb->lij", mix, pair, mix)
+        def one_ell(ell: Array, pref: Array) -> Array:
+            src, k = source_at(ell)  # (n_slots, n_k), (n_k,)
+            # Sum each tracer's terms before squaring: the k integral is bilinear,
+            # so this equals mixing the slot x slot spectra, at O(n_obs^2) per ell.
+            obs = jax.ops.segment_sum(
+                src * pref[:, None],
+                slot_obs,
+                num_segments=n_obs,
+                indices_are_sorted=True,
+            )
+            # Trapezoid weights on the uniform ln k grid.
+            w = jnp.full(k.shape[-1], dlnk).at[jnp.array([0, -1])].multiply(0.5)
+            weight = 4.0 * jnp.pi * state.primordial(k) * w
+            return jnp.einsum("ik,jk->ij", obs * weight, obs)
+
+        # Only the (n_obs, n_obs) spectra leave the map, never the sources.
+        signal = jax.lax.map(
+            lambda xs: one_ell(*xs),  # lax.map passes the slice as one pytree
+            (ells, jnp.asarray(self._ell_pref)),
+            batch_size=min(self.ell_batch_size, len(self.ells)),
+        )
         beam = jnp.stack(beams, axis=1)
         signal = signal * beam[:, :, None] * beam[:, None, :]
         return Cl(

@@ -8,11 +8,13 @@ from typing import Sequence
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
 from corrtracers.grids import Grids
+from corrtracers.integrate.base import SourceFn
 from corrtracers.terms import Term
 
 
@@ -51,16 +53,15 @@ class Limber:
     def prepare(self, grids: Grids) -> Grids:
         return grids.with_k(self.k_grid())
 
-    def sources(
+    def source_fn(
         self,
         win: ArrayLike,
         terms: Sequence[Term],
         state: CosmoState,
-        ells: np.ndarray,
+        ells: npt.ArrayLike,
         grids: Grids,
-    ) -> tuple[Array, Array, float]:
-        """Return ``(sources, k, dlnk)`` with shapes ``(n_ell, n_slots, n_k)``,
-        ``(n_ell, n_k)`` and a float."""
+    ) -> tuple[SourceFn, float]:
+        r"""Per-:math:`\ell` Limber sources on the fixed k grid; see :class:`~corrtracers.integrate.Integrator`."""
         assert grids.chi is not None and grids.k is not None
         unsupported = sorted({type(t).__name__ for t in terms if t.derivative_order})
         if unsupported:
@@ -69,24 +70,25 @@ class Limber:
                 "use the FFTLog integrator."
             )
         chi = jnp.asarray(grids.chi)
+        win = jnp.asarray(win)
         k = jnp.asarray(grids.k)
-        ell_h = jnp.asarray(ells + 0.5)[:, None]
-        chi_lk = ell_h / k[None, :]  # (n_ell, n_k)
-        k_b = jnp.broadcast_to(k, chi_lk.shape)
 
-        # Windows interpolated onto χ_ℓk; zero outside the tabulated range.
-        w_lk = jax.vmap(lambda w: jnp.interp(chi_lk, chi, w, left=0.0, right=0.0))(win)
-        w_lk = jnp.moveaxis(w_lk, 0, 1)  # (n_ell, n_slots, n_k)
+        # θ-dependent but ℓ-independent k amplitudes, computed once.
+        k_parts = {
+            kind: state.transfer_factors(kind)[0](k)
+            for kind in {t.transfer for t in terms}
+        }
+        amp = jnp.stack(
+            [k_parts[term.transfer] * term.k_prefactor(k, state) / k for term in terms]
+        )  # (n_slots, n_k)
 
-        norm = jnp.sqrt(jnp.pi / (2.0 * ell_h)) / k[None, :]
-        k_parts: dict = {}
-        out = []
-        for s, term in enumerate(terms):
-            if term.transfer not in k_parts:
-                k_parts[term.transfer] = state.transfer_factors(term.transfer)[0](k)
-            amp = norm * k_parts[term.transfer][None, :]
-            amp = amp * term.k_prefactor(k_b, state)
-            amp = amp * jnp.asarray(term.ell_prefactor(ells))[:, None]
-            out.append(w_lk[:, s, :] * amp)
+        def source_at(ell: Array) -> tuple[Array, Array]:
+            ell_h = ell + 0.5
+            # Windows interpolated onto χ = (ℓ + ½)/k; zero outside the tabulated range.
+            w = jax.vmap(lambda w: jnp.interp(ell_h / k, chi, w, left=0.0, right=0.0))(
+                win
+            )
+            return jnp.sqrt(jnp.pi / (2.0 * ell_h)) * w * amp, k
+
         dlnk = float(np.log(self.k_max / self.k_min) / (self.n_k - 1))
-        return jnp.stack(out, axis=1), k_b, dlnk
+        return source_at, dlnk
