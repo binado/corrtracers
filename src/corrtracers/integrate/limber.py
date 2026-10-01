@@ -9,6 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
+from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
 from corrtracers.grids import Grids
@@ -52,7 +53,7 @@ class Limber:
 
     def sources(
         self,
-        win: Array,
+        win: ArrayLike,
         terms: Sequence[Term],
         state: CosmoState,
         ells: np.ndarray,

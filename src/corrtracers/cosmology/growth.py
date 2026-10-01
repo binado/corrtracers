@@ -17,16 +17,19 @@ from dataclasses import dataclass
 import jax.numpy as jnp
 from jax import Array
 from jax.tree_util import register_dataclass
+from jax.typing import ArrayLike
 
 from corrtracers.cosmology.background import cumulative_simpson
 
 
-def _E_growth(a: Array, omega_m: Array) -> Array:
+def _E_growth(a: ArrayLike, omega_m: ArrayLike) -> Array:
     return jnp.sqrt(omega_m * a**-3 + (1.0 - omega_m))
 
 
-def growth_md(lna: Array, omega_m: Array) -> tuple[Array, Array]:
+def growth_md(lna: ArrayLike, omega_m: ArrayLike) -> tuple[Array, Array]:
     r"""Return ``(D_md, f)`` on the grid, with :math:`D_{\mathrm{md}} \to a` in matter domination."""
+    lna = jnp.asarray(lna)
+    omega_m = jnp.asarray(omega_m)
     a = jnp.exp(lna)
     E = _E_growth(a, omega_m)
     # ∫ da'/(a'E)³ = ∫ d ln a' / (a'² E³); matter-era start (2/5) a^{5/2} Ω_m^{-3/2}.
@@ -49,21 +52,22 @@ class Growth:
     f_grid: Array
 
     @classmethod
-    def build(cls, lna: Array, omega_m: Array) -> Growth:
+    def build(cls, lna: ArrayLike, omega_m: ArrayLike) -> Growth:
+        lna = jnp.asarray(lna)
         d_md, f = growth_md(lna, omega_m)
         return cls(lna=lna, d_md=d_md, f_grid=f)
 
-    def _at(self, table: Array, z: Array) -> Array:
+    def _at(self, table: ArrayLike, z: ArrayLike) -> Array:
         return jnp.interp(-jnp.log1p(z), self.lna, table)
 
-    def D_md(self, z: Array) -> Array:
+    def D_md(self, z: ArrayLike) -> Array:
         """Growth factor normalised to ``a`` in matter domination."""
         return self._at(self.d_md, z)
 
-    def D(self, z: Array) -> Array:
+    def D(self, z: ArrayLike) -> Array:
         """Growth factor normalised to 1 at ``z = 0``."""
         return self.D_md(z) / self.d_md[-1]
 
-    def f(self, z: Array) -> Array:
+    def f(self, z: ArrayLike) -> Array:
         """Growth rate d ln D / d ln a."""
         return self._at(self.f_grid, z)

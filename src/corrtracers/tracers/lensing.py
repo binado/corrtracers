@@ -63,5 +63,5 @@ class WeakLensing(Tracer):
     def z_max(self) -> float:
         return nz_support_max(self.z, self.nz)
 
-    def selection(self, chi: Array, z: Array, state: CosmoState) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
         return nz_selection(self.z, self.nz, z, state)

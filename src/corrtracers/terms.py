@@ -20,6 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 from jax.tree_util import register_dataclass
+from jax.typing import ArrayLike
 
 from corrtracers.constants import DELTA_C
 from corrtracers.cosmology.state import CosmoState, Transfer
@@ -33,7 +34,13 @@ class Term:
     fftlog_shift: ClassVar[int] = 0
 
     def window(
-        self, chi: Array, state: CosmoState, sel: Array, bias: Array, *, limber: bool
+        self,
+        chi: ArrayLike,
+        state: CosmoState,
+        sel: ArrayLike,
+        bias: ArrayLike,
+        *,
+        limber: bool,
     ) -> Array:
         r"""Radial window on the :math:`\chi` grid, in the Limber convention.
 
@@ -56,7 +63,7 @@ class Term:
     def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
         return np.ones_like(ells, dtype=float)
 
-    def k_prefactor(self, k: Array, state: CosmoState) -> Array | float:
+    def k_prefactor(self, k: ArrayLike, state: CosmoState) -> Array | float:
         return 1.0
 
 
@@ -67,20 +74,31 @@ class Density(Term):
 
     transfer: ClassVar[Transfer] = Transfer.DENSITY
 
-    def window(self, chi, state, sel, bias, *, limber):
-        return bias * sel
+    def window(
+        self,
+        chi: ArrayLike,
+        state: CosmoState,
+        sel: ArrayLike,
+        bias: ArrayLike,
+        *,
+        limber: bool,
+    ) -> Array:
+        return jnp.asarray(bias) * jnp.asarray(sel)
 
 
-def lensing_efficiency(chi: Array, sel: Array) -> Array:
+def lensing_efficiency(chi: ArrayLike, sel: ArrayLike) -> Array:
     r"""Lensing efficiency :math:`g(\chi) = \int_\chi n(\chi')(1 - \chi/\chi')\, d\chi'` of a source population.
 
     Computed as :math:`N_{\ge}(\chi) - \chi M_{\ge}(\chi)` from two reverse cumulative trapezoid sums
     on the fixed :math:`\chi` grid (:math:`O(n_\chi)`), with :math:`n = \mathrm{sel}`
     (:math:`dN/d\chi`) and :math:`M_{\ge} = \int_\chi n/\chi'`.
     """
+    chi = jnp.asarray(chi)
+    sel = jnp.asarray(sel)
     dchi = jnp.diff(chi)
 
-    def reverse_cumulative(f: Array) -> Array:
+    def reverse_cumulative(f: ArrayLike) -> Array:
+        f = jnp.asarray(f)
         area = 0.5 * (f[1:] + f[:-1]) * dchi
         tail = jnp.cumsum(area[::-1])[::-1]
         return jnp.concatenate([tail, jnp.zeros(1)])
@@ -100,15 +118,23 @@ class RSD(Term):
     transfer: ClassVar[Transfer] = Transfer.VELOCITY
     derivative_order: ClassVar[int] = 2
 
-    def window(self, chi, state, sel, bias, *, limber):
+    def window(
+        self,
+        chi: ArrayLike,
+        state: CosmoState,
+        sel: ArrayLike,
+        bias: ArrayLike,
+        *,
+        limber: bool,
+    ) -> Array:
         z = state.z_of_chi(chi)
         return sel * (1.0 + z) / state.H(z)
 
-    def ell_prefactor(self, ells):
+    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
         return -np.ones_like(ells, dtype=float)
 
-    def k_prefactor(self, k, state):
-        return k
+    def k_prefactor(self, k: ArrayLike, state: CosmoState) -> Array | float:
+        return jnp.asarray(k)
 
 
 @register_dataclass
@@ -132,11 +158,19 @@ class PNG(Term):
 
     transfer: ClassVar[Transfer] = Transfer.DENSITY
 
-    def window(self, chi, state, sel, bias, *, limber):
+    def window(
+        self,
+        chi: ArrayLike,
+        state: CosmoState,
+        sel: ArrayLike,
+        bias: ArrayLike,
+        *,
+        limber: bool,
+    ) -> Array:
         z = state.z_of_chi(chi)
         return 2.0 * DELTA_C * (bias - self.p) * sel / state.D_md(z)
 
-    def k_prefactor(self, k, state):
+    def k_prefactor(self, k: ArrayLike, state: CosmoState) -> Array | float:
         return state.fNL * 1.5 * state.omega_m * state.H0**2 / (k**2 * state.T_shape(k))
 
 
@@ -159,11 +193,19 @@ class Magnification(Term):
     transfer: ClassVar[Transfer] = Transfer.WEYL
     fftlog_shift: ClassVar[int] = -1
 
-    def window(self, chi, state, sel, bias, *, limber):
+    def window(
+        self,
+        chi: ArrayLike,
+        state: CosmoState,
+        sel: ArrayLike,
+        bias: ArrayLike,
+        *,
+        limber: bool,
+    ) -> Array:
         g = lensing_efficiency(chi, sel)
         return g / chi if limber else g
 
-    def ell_prefactor(self, ells):
+    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
         ells = np.asarray(ells, dtype=float)
         return -(5.0 * self.s - 2.0) * ells * (ells + 1.0)
 
@@ -186,7 +228,15 @@ class Lensing(Term):
     transfer: ClassVar[Transfer] = Transfer.WEYL
     fftlog_shift: ClassVar[int] = -1
 
-    def window(self, chi, state, sel, bias, *, limber):
+    def window(
+        self,
+        chi: ArrayLike,
+        state: CosmoState,
+        sel: ArrayLike,
+        bias: ArrayLike,
+        *,
+        limber: bool,
+    ) -> Array:
         if self.source == "galaxies":
             efficiency = lensing_efficiency(chi, sel)
         else:
@@ -198,7 +248,7 @@ class Lensing(Term):
             efficiency = efficiency / chi_star
         return efficiency / chi if limber else efficiency
 
-    def ell_prefactor(self, ells):
+    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
         ells = np.asarray(ells, dtype=float)
         if self.source == "galaxies":
             return -np.sqrt((ells + 2.0) * (ells + 1.0) * ells * (ells - 1.0))
@@ -213,5 +263,13 @@ class Velocity(Term):
     transfer: ClassVar[Transfer] = Transfer.VELOCITY
     derivative_order: ClassVar[int] = 1
 
-    def window(self, chi, state, sel, bias, *, limber):
-        return sel
+    def window(
+        self,
+        chi: ArrayLike,
+        state: CosmoState,
+        sel: ArrayLike,
+        bias: ArrayLike,
+        *,
+        limber: bool,
+    ) -> Array:
+        return jnp.asarray(sel)

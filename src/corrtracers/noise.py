@@ -16,7 +16,7 @@ from corrtracers.cosmology.state import CosmoState
 class Noise(Protocol):
     r"""Noise spectrum :math:`N_\ell` as a function of :math:`\ell`, state and tracer params."""
 
-    def __call__(self, ells: Array, state: CosmoState, p: dict) -> Array: ...
+    def __call__(self, ells: ArrayLike, state: CosmoState, p: dict) -> Array: ...
 
 
 @register_dataclass
@@ -32,7 +32,7 @@ class Shot:
 
     n_bar: float
 
-    def __call__(self, ells: Array, state: CosmoState, p: dict) -> Array:
+    def __call__(self, ells: ArrayLike, state: CosmoState, p: dict) -> Array:
         return jnp.full(jnp.shape(ells), 1.0 / self.n_bar)
 
 
@@ -47,7 +47,7 @@ class Table:
     ell: Array
     nl: Array
 
-    def __call__(self, ells: Array, state: CosmoState, p: dict) -> Array:
+    def __call__(self, ells: ArrayLike, state: CosmoState, p: dict) -> Array:
         return jnp.interp(ells, self.ell, self.nl)
 
 
@@ -67,7 +67,7 @@ class Shape:
     sigma_e: float
     n_bar: float
 
-    def __call__(self, ells: Array, state: CosmoState, p: dict) -> Array:
+    def __call__(self, ells: ArrayLike, state: CosmoState, p: dict) -> Array:
         return jnp.full(jnp.shape(ells), self.sigma_e**2 / self.n_bar)
 
 
@@ -93,7 +93,13 @@ class VelocityShot:
     alpha: float = 0.2
 
     def __call__(
-        self, ells: Array, state: CosmoState, p: dict, *, z: ArrayLike, nz: ArrayLike
+        self,
+        ells: ArrayLike,
+        state: CosmoState,
+        p: dict,
+        *,
+        z: ArrayLike,
+        nz: ArrayLike,
     ) -> Array:
         z, nz = jnp.asarray(z), jnp.asarray(nz)
         chi_mean = jnp.trapezoid(nz * state.chi(z), z)

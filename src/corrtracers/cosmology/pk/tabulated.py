@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import partial
-from typing import Mapping
+from typing import Any, Mapping
 
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
 from jax.tree_util import register_dataclass
+from jax.typing import ArrayLike
 
 
 @partial(register_dataclass, data_fields=["k", "pk"], meta_fields=["bounds"])
@@ -49,12 +50,12 @@ class Tabulated:
         return self.bounds
 
     @classmethod
-    def from_ccl(cls, cosmo, k: np.ndarray) -> Tabulated:
+    def from_ccl(cls, cosmo: Any, k: np.ndarray) -> Tabulated:
         """Tabulate ``pyccl`` linear P(k) at ``z = 0`` (``k`` in 1/Mpc)."""
         k = np.asarray(k, dtype=float)
         return cls(k=jnp.asarray(k), pk=jnp.asarray(cosmo.linear_power(k, 1.0)))
 
-    def __call__(self, cosmo: Mapping[str, Array], k: Array) -> Array:
+    def __call__(self, cosmo: Mapping[str, ArrayLike], k: ArrayLike) -> Array:
         del cosmo
         lnp = jnp.interp(jnp.log(k), jnp.log(self.k), jnp.log(self.pk))
         return jnp.exp(lnp)

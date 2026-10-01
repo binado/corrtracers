@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 from jax.tree_util import register_dataclass
+from jax.typing import ArrayLike
 
 
 @lru_cache(maxsize=None)
@@ -55,7 +56,7 @@ class CosmoPowerJAX:
         modes = _modes(self.model)
         return float(modes[0]), float(modes[-1])
 
-    def __call__(self, cosmo: Mapping[str, Array], k: Array) -> Array:
+    def __call__(self, cosmo: Mapping[str, ArrayLike], k: ArrayLike) -> Array:
         emulator = _load(self.model)
         x = jnp.stack(
             [

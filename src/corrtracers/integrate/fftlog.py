@@ -11,6 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
+from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
 from corrtracers.grids import Grids
@@ -76,7 +77,7 @@ class FFTLog:
         log_chi = np.log(grids.chi[0]) + dlog * np.arange(-n_pad, n + n_pad)
         return replace(grids, chi=np.exp(log_chi))
 
-    def _kernel(self, ell: Array | float, order: int, shift: int) -> fl.Kernel:
+    def _kernel(self, ell: ArrayLike, order: int, shift: int) -> fl.Kernel:
         kernel: fl.Kernel = fl.SphericalBesselJKernel(ell)
         transforms: list[fl.Transform] = []
         if order:
@@ -99,7 +100,7 @@ class FFTLog:
 
     def sources(
         self,
-        win: Array,
+        win: ArrayLike,
         terms: Sequence[Term],
         state: CosmoState,
         ells: np.ndarray,
@@ -109,6 +110,7 @@ class FFTLog:
         ``(n_ell, n_chi)`` and a float."""
         assert grids.chi is not None
         chi = jnp.asarray(grids.chi)
+        win = jnp.asarray(win)
         n = chi.shape[0]
         dlog = float(np.log(grids.chi[-1] / grids.chi[0]) / (n - 1))
         n_slots = len(terms)
