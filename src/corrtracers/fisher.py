@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
 from jax.flatten_util import ravel_pytree
+from jax.typing import ArrayLike
 
 from corrtracers.model import Cl
 from corrtracers.params import path_names, select
@@ -57,7 +58,7 @@ class GaussianCovariance:
         f = self.f_sky_vector(labels)
         return np.minimum(f[:, None], f[None, :])
 
-    def pair_mask(self, ells: Array, labels: tuple[str, ...]) -> Array:
+    def pair_mask(self, ells: ArrayLike, labels: tuple[str, ...]) -> Array:
         r"""Boolean ``(n_ell, n_obs, n_obs)``: both observables active at :math:`\ell`."""
         ells = jnp.asarray(ells)
         active = []
@@ -115,7 +116,7 @@ class FisherResult:
 
 def fisher(
     cl_fn: Callable[..., Cl],
-    theta,
+    theta: Any,
     cov: GaussianCovariance,
     *,
     differentiate_noise: bool = True,
@@ -152,7 +153,7 @@ def fisher(
     f_sky = jnp.asarray(cov.f_sky_matrix(labels))
     n_obs = len(labels)
 
-    def total_and_ells(x: Array):
+    def total_and_ells(x: Array) -> tuple[Array, tuple[Array, Array]]:
         cl = cl_fn(unravel(x))
         noise = cl.noise if differentiate_noise else jax.lax.stop_gradient(cl.noise)
         total = cl.signal + noise[:, :, None] * jnp.eye(n_obs)

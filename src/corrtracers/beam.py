@@ -9,10 +9,11 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 from jax.tree_util import register_dataclass
+from jax.typing import ArrayLike
 
 
 class Beam(Protocol):
-    def __call__(self, ells: Array) -> Array: ...
+    def __call__(self, ells: ArrayLike) -> Array: ...
 
 
 @register_dataclass
@@ -31,7 +32,8 @@ class SkyLocalization:
 
     area_deg2: float
 
-    def __call__(self, ells: Array) -> Array:
+    def __call__(self, ells: ArrayLike) -> Array:
+        ells = jnp.asarray(ells)
         area_sr = self.area_deg2 * (np.pi / 180.0) ** 2
         ell_d2 = np.pi**1.5 / area_sr
         return jnp.exp(-ells * (ells + 1.0) / ell_d2)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Mapping, Protocol
 
 from jax import Array
+from jax.typing import ArrayLike
 
 
 class PowerSpectrum(Protocol):
@@ -23,6 +24,6 @@ class PowerSpectrum(Protocol):
 
     k_range: tuple[float, float]
 
-    def __call__(self, cosmo: Mapping[str, Array], k: Array) -> Array:
+    def __call__(self, cosmo: Mapping[str, ArrayLike], k: ArrayLike) -> Array:
         r"""Return ``P_lin(k, z=0)`` in :math:`\mathrm{Mpc}^3` for wavenumbers ``k`` in 1/Mpc."""
         ...

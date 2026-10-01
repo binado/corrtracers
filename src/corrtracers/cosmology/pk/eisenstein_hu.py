@@ -20,7 +20,7 @@ _PIVOT = 0.05  # 1/Mpc
 _LNA_COARSE = np.linspace(np.log(1e-4), 0.0, 512)
 
 
-def _t0(q: Array, alpha: ArrayLike, beta: ArrayLike) -> Array:
+def _t0(q: ArrayLike, alpha: ArrayLike, beta: ArrayLike) -> Array:
     """EH98 Eqs. 19-20."""
     c = 14.2 / alpha + 386.0 / (1.0 + 69.9 * q**1.08)
     lg = jnp.log(jnp.e + 1.8 * beta * q)
@@ -28,7 +28,7 @@ def _t0(q: Array, alpha: ArrayLike, beta: ArrayLike) -> Array:
 
 
 def eh98_transfer(
-    k: Array, omega_b: Array, omega_m_h2: Array, t_cmb: float = 2.7255
+    k: ArrayLike, omega_b: ArrayLike, omega_m_h2: ArrayLike, t_cmb: float = 2.7255
 ) -> Array:
     r"""Matter transfer function ``T(k)`` of EH98 (:math:`\to 1` as :math:`k \to 0`).
 
@@ -54,8 +54,8 @@ def eh98_transfer(
     b2 = 0.238 * wm**0.223
     z_d = 1291.0 * wm**0.251 / (1.0 + 0.659 * wm**0.828) * (1.0 + b1 * wb**b2)
 
-    def r_ratio(z: Array) -> Array:
-        return 31.5 * wb * theta**-4 * (1000.0 / z)
+    def r_ratio(z: ArrayLike) -> Array:
+        return jnp.asarray(31.5 * wb * theta**-4 * (1000.0 / z))
 
     r_d, r_eq = r_ratio(z_d), r_ratio(z_eq)
     s = (
@@ -123,7 +123,7 @@ class EisensteinHu:
     m_nu: float = 0.0
     k_range: tuple[float, float] = (1e-5, 1e3)
 
-    def __call__(self, cosmo: Mapping[str, Array], k: Array) -> Array:
+    def __call__(self, cosmo: Mapping[str, ArrayLike], k: ArrayLike) -> Array:
         omega_b, omega_cdm, h = cosmo["omega_b"], cosmo["omega_cdm"], cosmo["h"]
         n_s, a_s = cosmo["n_s"], jnp.exp(cosmo["ln10As"]) * 1e-10
         omega_m = omega_matter(omega_b, omega_cdm, h, self.m_nu)

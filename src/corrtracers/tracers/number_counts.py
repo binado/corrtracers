@@ -62,8 +62,8 @@ class NumberCounts(Tracer):
     def default_params(self) -> dict:
         return dict(self.bias.default_params())
 
-    def selection(self, chi: Array, z: Array, state: CosmoState) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
         return nz_selection(self.z, self.nz, z, state)
 
-    def bias_at(self, z: Array, state: CosmoState, p: dict) -> Array:
+    def bias_at(self, z: ArrayLike, state: CosmoState, p: dict) -> Array:
         return self.bias(z, state, p)

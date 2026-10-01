@@ -52,10 +52,10 @@ class PeculiarVelocity(Tracer):
     def z_max(self) -> float:
         return nz_support_max(self.z, self.nz)
 
-    def selection(self, chi: Array, z: Array, state: CosmoState) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
         return nz_selection(self.z, self.nz, z, state)
 
-    def noise_spectrum(self, ells: Array, state: CosmoState, p: dict) -> Array:
+    def noise_spectrum(self, ells: ArrayLike, state: CosmoState, p: dict) -> Array:
         if self.noise is None:
             return super().noise_spectrum(ells, state, p)
         return self.noise(ells, state, p, z=self.z, nz=self.nz)
