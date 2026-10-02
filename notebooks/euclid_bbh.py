@@ -937,10 +937,11 @@ uncertainties[~uncertainties["parameter"].str.startswith("b_")]
 # ## Outputs
 #
 # `results.h5` holds the spectra and the SNR, with the settings in its
-# attributes. Each Fisher matrix is its own NetCDF file, `<label>.nc` (a
-# `fimx.dataset` with `fisher` and `fiducials`, diagnostics as attributes), so
-# runs overlay with `fimx-plot --file run_a/AA.nc --file run_b/AA.nc`. `metadata.json` is written last: the Snakefile
-# treats it as the completion marker.
+# attributes. Each Fisher matrix is its own NetCDF file,
+# `<output_dir name>_<label>.nc` (a `fimx.dataset` with `fisher` and
+# `fiducials`, diagnostics as attributes). `fimx-plot` labels overlays by file
+# stem, so the stems are unique across a sweep. `metadata.json` is written last:
+# the Snakefile treats it as the completion marker.
 
 
 # %%
@@ -988,7 +989,10 @@ fiducials = xr.DataArray(
 for label, result in fisher_results.items():
     forecast = fimx.dataset(result, {"fiducials": fiducials.sel(row=result.row)})
     forecast.attrs.update(diagnostics[label])
-    forecast.to_netcdf(settings.output_dir / f"{label}.nc", engine="h5netcdf")
+    forecast.to_netcdf(
+        settings.output_dir / f"{settings.output_dir.name}_{label}.nc",
+        engine="h5netcdf",
+    )
 
 metadata = {
     "run_id": run_id,
