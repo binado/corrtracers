@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import jax
 import jax.numpy as jnp
@@ -17,35 +17,50 @@ from corrtracers.model import Cl
 from corrtracers.params import path_names, select
 
 
-def _group(label: str) -> str:
-    return label.split("[", 1)[0]
+def _is_prefix(key: str, label: str) -> bool:
+    """``key`` is ``label`` or a path prefix of it (``"lsst"`` of ``"lsst.g[0]"``)."""
+    return label == key or label.startswith((key + ".", key + "["))
+
+
+def _best_key(label: str, keys: Iterable[str]) -> str | None:
+    """The longest of ``keys`` that is a path prefix of ``label``, if any."""
+    matches = [key for key in keys if _is_prefix(key, label)]
+    return max(matches, key=len) if matches else None
+
+
+def _parent(key: str) -> str | None:
+    """``key`` without its last path segment (``"lsst.g[5]"`` -> ``"lsst.g"``)."""
+    cut = max(key.rfind("."), key.rfind("["))
+    return key[:cut] if cut > 0 else None
 
 
 @dataclass(frozen=True)
 class GaussianCovariance:
     """Sky fractions and multipole ranges for a Gaussian-covariance Fisher matrix.
 
-    Both are resolved against ``Cl.labels``, whose group is the label's prefix
-    (``"g"`` for ``"g[2]"``).
+    Both are resolved against ``Cl.labels``, which are pytree paths of the
+    tracers (``"g[2]"``, ``"lsst.g[0]"``, ``"cmb"``). A key applies to a label
+    if it is the label or a path prefix of it (``"lsst"`` and ``"lsst.g"`` both
+    cover ``"lsst.g[0]"``); the longest matching key wins.
 
     Parameters
     ----------
     f_sky
-        One value for all observables or a ``{group: f_sky}`` mapping. A pair
+        One value for all observables or a ``{path prefix: f_sky}`` mapping. A pair
         uses the smaller of its two observables' values.
     ell_ranges
         ``{key: (ell_min, ell_max)}``, inclusive, keyed by observable label
-        (``"g[2]"``) or group (``"g"``). An observable uses its label's range,
-        else its group's, else every multipole. Keys of groups absent from
-        ``Cl.labels`` are ignored, so one instance serves spectra sliced to a
-        subset of groups.
+        (``"g[2]"``) or path prefix (``"g"``). An observable uses the range of
+        its longest matching key, else every multipole. Keys under a prefix
+        absent from ``Cl.labels`` are ignored, so one instance serves spectra
+        sliced to a subset of observables.
 
     Raises
     ------
     ValueError
         From :meth:`resolve_ell_ranges` (hence :meth:`pair_mask` and
         :func:`fisher`), if a key names a label that does not exist in a
-        group that does (e.g. ``"g[5]"`` with five galaxy bins).
+        prefix that does (e.g. ``"g[5]"`` with five galaxy bins).
     """
 
     f_sky: float | Mapping[str, float]
@@ -53,10 +68,11 @@ class GaussianCovariance:
 
     def f_sky_vector(self, labels: tuple[str, ...]) -> np.ndarray:
         if isinstance(self.f_sky, Mapping):
-            missing = sorted({_group(lbl) for lbl in labels} - set(self.f_sky))
+            keys = [_best_key(lbl, self.f_sky) for lbl in labels]
+            missing = [lbl for lbl, key in zip(labels, keys) if key is None]
             if missing:
-                raise ValueError(f"f_sky has no entry for group(s) {missing}")
-            f = np.array([self.f_sky[_group(lbl)] for lbl in labels], dtype=float)
+                raise ValueError(f"f_sky has no entry for observable(s) {missing}")
+            f = np.array([self.f_sky[key] for key in keys], dtype=float)
         else:
             f = np.full(len(labels), float(self.f_sky))
         if not (np.all(np.isfinite(f)) and np.all((f > 0) & (f <= 1))):
@@ -69,22 +85,28 @@ class GaussianCovariance:
         return np.minimum(f[:, None], f[None, :])
 
     def resolve_ell_ranges(self, labels: tuple[str, ...]) -> list[tuple[float, float]]:
-        """``(ell_min, ell_max)`` of each observable: by label, else group, else all."""
-        groups = {_group(lbl) for lbl in labels}
+        """``(ell_min, ell_max)`` of each observable: longest matching key, else all."""
+
+        def present(prefix: str | None) -> bool:
+            return prefix is not None and any(_is_prefix(prefix, lbl) for lbl in labels)
+
         unknown = sorted(
             key
             for key in self.ell_ranges
-            if key not in labels and key not in groups and _group(key) in groups
+            if key not in labels
+            and present(_parent(key))
+            and not any(_is_prefix(key, lbl) for lbl in labels)
         )
         if unknown:
             raise ValueError(
                 f"ell_ranges has no observable(s) {unknown}; labels are {labels}"
             )
         everything = (-np.inf, np.inf)
-        return [
-            self.ell_ranges.get(lbl, self.ell_ranges.get(_group(lbl), everything))
-            for lbl in labels
-        ]
+        ranges = []
+        for lbl in labels:
+            key = _best_key(lbl, self.ell_ranges)
+            ranges.append(everything if key is None else self.ell_ranges[key])
+        return ranges
 
     def pair_mask(self, ells: ArrayLike, labels: tuple[str, ...]) -> Array:
         r"""Boolean ``(n_ell, n_obs, n_obs)``: both observables active at :math:`\ell`."""
@@ -234,8 +256,8 @@ def fisher_from_jacobian(
     jac
         Output of :func:`jacobian`.
     cov
-        Sky fractions and multipole ranges. ``f_sky`` needs an entry for every
-        group in the labels, including excluded ones.
+        Sky fractions and multipole ranges. ``f_sky`` needs an entry covering
+        every label, including excluded ones.
     observables
         ``fnmatch`` globs on the labels (``"g*"``); ``None`` keeps all of them.
         Brackets are character classes, so one bin is ``"g[[]0]"``.
