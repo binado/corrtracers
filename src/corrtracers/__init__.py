@@ -8,6 +8,7 @@ from corrtracers.fisher import (
     fisher,
     fisher_from_jacobian,
     jacobian,
+    to_fimx,
 )
 from corrtracers.grids import Grids
 from corrtracers.integrate import FFTLog, Limber
@@ -58,4 +59,5 @@ __all__ = [
     "pk",
     "matching",
     "select",
+    "to_fimx",
 ]

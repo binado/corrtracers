@@ -151,7 +151,9 @@ cov = ct.GaussianCovariance(
 )
 
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
-F = fimx.marginalize(F, ct.matching(F, "b_*"))
+names = ct.path_names(theta)
+F = ct.to_fimx(F, names)                          # optional: labelled fimx matrix
+F = fimx.marginalize(F, ct.matching(names, "b_*"))
 fimx.errors(F).sel(parameter="cosmo.fNL")
 ```
 
@@ -383,7 +385,7 @@ def jacobian(cl_fn, theta, *, differentiate_noise=True):
     J, C = jax.jacfwd(lambda x: total(cl_fn(unravel(x))), has_aux=True)(flat)
     return C, J, ells, labels, names                              # J: (ℓ, i, j, P)
 
-def fisher_from_jacobian(jac, cov: GaussianCovariance, *, observables=None) -> xr.DataArray:  # fimx matrix
+def fisher_from_jacobian(jac, cov: GaussianCovariance, *, observables=None) -> Array:
     C, J, ells, labels, names = jac
     keep = select(labels, *observables)                           # (i,) bool, globs
     m = cov.pair_mask(ells, labels) & keep[:, None] & keep[None]  # (ℓ, i, j) bool
@@ -392,7 +394,7 @@ def fisher_from_jacobian(jac, cov: GaussianCovariance, *, observables=None) -> x
     Cinv = jnp.linalg.inv(C)                                      # plain inverse
     F = ½ Σ_ℓ (2ℓ+1) f_sky[i, j] Tr[C⁻¹ ∂_a C C⁻¹ ∂_b C]          # one einsum
 
-def fisher(cl_fn, theta, cov, *, differentiate_noise=True) -> xr.DataArray:  # fimx matrix
+def fisher(cl_fn, theta, cov, *, differentiate_noise=True) -> Array:
     return fisher_from_jacobian(jacobian(cl_fn, theta, ...), cov)
 ```
 
@@ -403,10 +405,11 @@ auto- and joint forecasts of two surveys:
 ```python
 J = ct.jacobian(lambda th: model.cl(reparam(th)), theta)
 joint = ct.fisher_from_jacobian(J, cov)
-gg = ct.fisher_from_jacobian(J, cov, observables="g*")
-gg = fimx.fix(gg, ct.matching(gg, "b_bbh*"))
-bb = ct.fisher_from_jacobian(J, cov, observables="bbh*")
-bb = fimx.fix(bb, ct.matching(bb, "b_g*"))
+names = J[-1]
+gg = ct.to_fimx(ct.fisher_from_jacobian(J, cov, observables="g*"), names)
+gg = fimx.fix(gg, ct.matching(names, "b_bbh*"))
+bb = ct.to_fimx(ct.fisher_from_jacobian(J, cov, observables="bbh*"), names)
+bb = fimx.fix(bb, ct.matching(names, "b_g*"))
 ```
 
 Slicing `Cl` inside `cl_fn` instead would rerun `jacfwd` through the whole model
@@ -435,11 +438,13 @@ nothing (which raises).
   The assembly is a second, cheap `jax.jit`; observable subsets are masks, so
   shapes stay fixed and it compiles once for all of them.
 - `differentiate_noise=False` wraps the noise in `stop_gradient` to reproduce v0.
-- The Fisher matrix is a [fimx](https://github.com/binado/fimx) matrix: an
-  `xarray.DataArray` with dims `("row", "col")` labelled by the parameter names.
-  Post-processing is `fimx.fix`, `fimx.marginalize`, `fimx.combine` with
-  `fimx.gaussian_prior`, `fimx.inv` and `fimx.errors`; these take explicit names,
-  and `ct.matching(F, *globs)` turns `fnmatch` globs into them. I/O is NetCDF:
+- `fisher` and `fisher_from_jacobian` return a plain `(n_params, n_params)`
+  `jax.Array` in the order of `path_names(theta)` (`jac[-1]`). Labelling and
+  post-processing live outside, in [fimx](https://github.com/binado/fimx)
+  (optional, Python >= 3.12): `ct.to_fimx(F, names)` gives a labelled
+  `xarray.DataArray`; then `fimx.fix`, `fimx.marginalize`, `fimx.combine` with
+  `fimx.gaussian_prior`, `fimx.inv` and `fimx.errors`. These take explicit names;
+  `ct.matching(names, *globs)` resolves `fnmatch` globs. I/O is NetCDF:
   `fimx.dataset(F, {"fiducials": ...}).to_netcdf(path, engine="h5netcdf")`, and
   `fimx-plot --file a.nc --file b.nc` overlays forecasts (it needs `fiducials`).
 
@@ -646,7 +651,7 @@ classDiagram
 
     fisher ..> Cl : jacfwd of cl_fn
     fisher ..> GaussianCovariance
-    fisher ..> fimx_matrix : returns
+    fisher ..> Array : returns
 ```
 
 ### Evaluation flow
@@ -668,7 +673,7 @@ flowchart LR
     pair --> cl["Cl (signal, noise)"]
     cl --> jac["ct.jacobian<br/>jacfwd (once)"]
     jac --> fisher["ct.fisher_from_jacobian<br/>Gaussian trace per subset"]
-    fisher --> F["fimx matrix (DataArray)"]
+    fisher --> F["Array (n_params, n_params)"]
 ```
 
 ## 7. JAX pitfalls to design around

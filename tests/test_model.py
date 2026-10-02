@@ -7,7 +7,7 @@ import jax
 import numpy as np
 import numpy.typing as npt
 import pytest
-import xarray as xr
+from jax import Array
 from jax.flatten_util import ravel_pytree
 
 import corrtracers as ct
@@ -186,15 +186,14 @@ def test_fisher_reversed_group_insertion_same_matrix(
         f_sky={"g": 0.4, "bbh": 1.0}, ell_ranges={"bbh": (2, 15), "g[1]": (5, 20)}
     )
 
-    def fisher(model: ct.Model) -> xr.DataArray:
+    def fisher(model: ct.Model) -> Array:
         return ct.fisher(model.cl, model.default_params(), cov)
 
     reference = fisher(make_model("limber"))
     flipped = fisher(
         make_model("limber", tracers=reversed_groups(make_tracers("limber")))
     )
-    assert flipped.row.values.tolist() == reference.row.values.tolist()
-    np.testing.assert_allclose(flipped.values, reference.values, rtol=1e-12)
+    np.testing.assert_allclose(flipped, reference, rtol=1e-12)
 
 
 def test_cl_jacfwd_bias_derivative_is_finite_and_nonzero(

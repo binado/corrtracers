@@ -9,8 +9,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
-import xarray as xr
-from fimx import matrix as _fisher_matrix
 from jax import Array
 from jax.flatten_util import ravel_pytree
 from jax.typing import ArrayLike
@@ -126,6 +124,38 @@ class GaussianCovariance:
         return act[:, :, None] & act[:, None, :]
 
 
+def to_fimx(F: ArrayLike, names: Sequence[str]) -> Any:
+    """Label a Fisher matrix as a :func:`fimx.matrix` (an :class:`xarray.DataArray`).
+
+    Conversion lives outside :func:`fisher` so the matrix stays a traceable
+    ``jax.Array``; fimx is imported here, so it is only needed by callers of this
+    function.
+
+    Parameters
+    ----------
+    F
+        ``(n_params, n_params)`` Fisher matrix, concrete (not traced).
+    names
+        Parameter names in matrix order: ``path_names(theta)`` for
+        :func:`fisher`, ``jac[-1]`` for :func:`fisher_from_jacobian`.
+
+    Returns
+    -------
+    xarray.DataArray
+        Matrix with dims ``row`` and ``col``, labelled by ``names``.
+
+    Raises
+    ------
+    ImportError
+        If fimx is not installed.
+    ValueError
+        From fimx, if the matrix is not finite, square and symmetric.
+    """
+    from fimx import matrix
+
+    return matrix(np.asarray(F), names)
+
+
 def observable_mask(
     labels: tuple[str, ...], observables: str | Sequence[str] | None
 ) -> npt.NDArray:
@@ -218,7 +248,7 @@ def fisher_from_jacobian(
     cov: GaussianCovariance,
     *,
     observables: str | Sequence[str] | None = None,
-) -> xr.DataArray:
+) -> Array:
     r"""Fisher matrix of a subset of observables from a precomputed :func:`jacobian`
 
     .. math::
@@ -244,10 +274,11 @@ def fisher_from_jacobian(
 
     Returns
     -------
-    xarray.DataArray
-        :func:`fimx.matrix` over every parameter of ``jac`` (dims ``row`` and
-        ``col``, labelled by the parameter names). Parameters that only affect
-        excluded observables have zero rows; drop them with :func:`fimx.fix`.
+    Array
+        ``(n_params, n_params)``, over every parameter of ``jac`` in the order of
+        ``jac[-1]`` (:func:`to_fimx` attaches the names). Parameters that only
+        affect excluded observables have zero rows; drop them with
+        :func:`fimx.fix`.
 
     Raises
     ------
@@ -258,15 +289,16 @@ def fisher_from_jacobian(
     --------
     >>> J = ct.jacobian(cl_fn, theta)
     >>> joint = ct.fisher_from_jacobian(J, cov)
-    >>> gg = ct.fisher_from_jacobian(J, cov, observables="g*")
-    >>> gg = fimx.fix(gg, ct.matching(gg, "b_bbh*"))
+    >>> names = J[-1]
+    >>> gg = ct.to_fimx(ct.fisher_from_jacobian(J, cov, observables="g*"), names)
+    >>> gg = fimx.fix(gg, ct.matching(names, "b_bbh*"))
     """
     total, derivatives, ells, labels, names = jac
     keep = observable_mask(labels, observables)
     mask = cov.pair_mask(ells, labels) & jnp.asarray(keep[:, None] & keep[None, :])
     f_sky = jnp.asarray(cov.f_sky_matrix(labels))
     matrix = _trace_fisher(total, derivatives, ells, mask, f_sky)
-    return _fisher_matrix(np.asarray(matrix), names)
+    return matrix
 
 
 def fisher(
@@ -275,13 +307,13 @@ def fisher(
     cov: GaussianCovariance,
     *,
     differentiate_noise: bool = True,
-) -> xr.DataArray:
+) -> Array:
     r"""Fisher matrix of all observables of ``cl_fn``.
 
     ``fisher_from_jacobian(jacobian(cl_fn, theta, ...), cov)``; see those two to
     reuse one Jacobian for several observable subsets. The free parameters are
     exactly the leaves of ``theta``; everything else is a constant closed over by
-    ``cl_fn``.
+    ``cl_fn``. The rows and columns follow ``path_names(theta)``.
 
     Parameters
     ----------

@@ -10,13 +10,12 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - Terms `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`; tracers `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`; `noise` and `beam` modules.
 - `Limber` and `FFTLog` (via `fftloggin>=0.6`, whose `Padding` extends the log-χ grid) integrators.
 - `Model.cl_slots(params)`: slot-level (per-term) spectra `(n_ell, n_slots, n_slots)` labelled by `slot_labels`, for C_ℓ decompositions; summed per observable they give `Model.cl(params).signal`. Noise excluded.
-- `ct.fisher`: Fisher matrices from `jax.jacfwd`, with `GaussianCovariance`; the result is a [fimx](https://github.com/binado/fimx) matrix (labelled `xarray.DataArray`).
+- `ct.fisher`: Fisher matrices from `jax.jacfwd`, with `GaussianCovariance`; the result is a `jax.Array` (see Changed for fimx labelling).
 - `ct.jacobian` and `ct.fisher_from_jacobian`: compute the C_ℓ Jacobian once and assemble Fisher matrices for several observable subsets selected by glob (`observables="g*"`); `ct.fisher` is built on them.
 - `ct.gaussian_loglike`: Gaussian log-likelihood of the unique-pair spectra with a fixed Knox covariance (`ct.knox_covariance`, per-pair sky fractions with footprint overlap `f_abcd / (f_ab f_cd)`), honouring `GaussianCovariance.ell_ranges` and `observables` globs. Pure and reverse-mode friendly, for gradient-based samplers; `notebooks/nuts_example.py` runs blackjax NUTS on it.
 
 ### Changed (convention differences from v0)
-- **`FisherResult` is removed** in favour of fimx. `ct.fisher` and `ct.fisher_from_jacobian` return a `fimx.matrix`; use `fimx.fix`, `fimx.marginalize`, `fimx.combine` + `fimx.gaussian_prior`, `fimx.inv` and `fimx.errors` (explicit names; `ct.matching(F, *globs)` resolves `fnmatch` globs). Fisher files are NetCDF (`fimx.dataset`, with `fiducials`) rather than `.npz`, and `fimx-plot` overlays runs. `euclid_bbh.py` writes `<matrix>.nc` per forecast instead of Fisher groups in `results.h5`.
-- `fimx[io]` and `xarray` are core dependencies; `requires-python` is now `>=3.12` (fimx's floor).
+- **`FisherResult` is removed.** `ct.fisher` and `ct.fisher_from_jacobian` return a plain `jax.Array` (rows in `path_names(theta)` / `jac[-1]` order), so they stay traceable. Labelled post-processing moves to [fimx](https://github.com/binado/fimx) (optional extra `fimx`, Python >= 3.12): `ct.to_fimx(F, names)` builds the `xarray.DataArray`, then `fimx.fix`, `fimx.marginalize`, `fimx.combine` + `fimx.gaussian_prior`, `fimx.inv`, `fimx.errors`; `ct.matching(names, *globs)` resolves `fnmatch` globs. Fisher files are NetCDF (`fimx.dataset`, with `fiducials`) rather than `.npz`, and `fimx-plot` overlays runs. `euclid_bbh.py` writes `<matrix>.nc` per forecast instead of Fisher groups in `results.h5`.
 - **PNG** uses the standard scale-dependent bias `Δb = 2δ_c(b−p) f_NL · 3Ω_m H0² / (2k² T(k) D_md(z))` instead of v0's Weyl-potential proxy.
 - **Magnification** follows CCL/CAMB: `−(5s−2) ℓ(ℓ+1) ∫ (g/χ) Ψ_W`.
 - **RSD** carries `f(z)` through the velocity transfer; the Kaiser term is `−f D T_δ j''`.

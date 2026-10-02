@@ -63,7 +63,7 @@ def test_gaussian_loglike_uniform_f_sky_hessian_equals_fisher(
     loglike = ct.gaussian_loglike(cl_fn, cl_fn(theta), cov)
     f, x = flat_loglike(loglike, theta)
     np.testing.assert_allclose(
-        -jax.hessian(f)(x), ct.fisher(cl_fn, theta, cov).values, rtol=1e-10
+        -jax.hessian(f)(x), ct.fisher(cl_fn, theta, cov), rtol=1e-10
     )
 
 
@@ -76,9 +76,7 @@ def test_gaussian_loglike_observable_subset_hessian_equals_fisher_from_jacobian(
     loglike = ct.gaussian_loglike(cl_fn, cl_fn(theta), cov, observables=glob)
     f, x = flat_loglike(loglike, theta)
     expected = ct.fisher_from_jacobian(ct.jacobian(cl_fn, theta), cov, observables=glob)
-    np.testing.assert_allclose(
-        -jax.hessian(f)(x), expected.values, rtol=1e-10, atol=1e-12
-    )
+    np.testing.assert_allclose(-jax.hessian(f)(x), expected, rtol=1e-10, atol=1e-12)
 
 
 @pytest.mark.parametrize("ell_ranges", RANGES, ids=RANGE_IDS)

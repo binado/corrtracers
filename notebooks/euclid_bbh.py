@@ -915,7 +915,7 @@ def inversion_diagnostics(F: xr.DataArray) -> dict[str, float]:
 
 def fix_matching(F: xr.DataArray, glob: str) -> xr.DataArray:
     """Hold the parameters matching ``glob`` fixed."""
-    return fimx.fix(F, ct.matching(F, glob))
+    return fimx.fix(F, ct.matching(F.row.values.tolist(), glob))
 
 
 fisher_results: dict[str, xr.DataArray] = {}
@@ -926,14 +926,15 @@ if settings.fisher:
     logger.info(
         "Jacobian (%d parameters) in %.1f s", len(jac[-1]), time.perf_counter() - t0
     )
+
+    def labelled(observables: str | None = None) -> xr.DataArray:
+        F = ct.fisher_from_jacobian(jac, covariance, observables=observables)
+        return ct.to_fimx(F, jac[-1])
+
     fisher_results = {
-        "joint": ct.fisher_from_jacobian(jac, covariance),
-        "AA": fix_matching(
-            ct.fisher_from_jacobian(jac, covariance, observables="g*"), "b_bbh*"
-        ),
-        "BB": fix_matching(
-            ct.fisher_from_jacobian(jac, covariance, observables="bbh*"), "b_g*"
-        ),
+        "joint": labelled(),
+        "AA": fix_matching(labelled("g*"), "b_bbh*"),
+        "BB": fix_matching(labelled("bbh*"), "b_g*"),
     }
 
 fiducial_values = dict(zip(ct.path_names(theta), np.asarray(ravel_pytree(theta)[0])))
