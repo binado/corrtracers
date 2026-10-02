@@ -6,9 +6,10 @@
 # Local dry-run (does not submit):
 #     uv run snakemake -n
 #
-# After the SLURM jobs, `corner_cosmo` runs on the submit host: it overlays the
-# fimx NetCDF Fisher matrices that every job writes in one corner plot of the
-# cosmological parameters (outputs/euclid_bbh_sweep_v1/corner_cosmo.png).
+# After the SLURM jobs, `corner_cosmo` runs on the submit host: for each config
+# other than the baseline it overlays that config's fimx NetCDF Fisher matrix on
+# the baseline's in a corner plot of the cosmological parameters
+# (outputs/euclid_bbh_sweep_v1/corner/<name>_vs_baseline.png).
 
 from pathlib import Path
 import tomllib
@@ -16,6 +17,15 @@ import tomllib
 CONFIG_DIR = Path("config/euclid-bbh-sweep")
 OUTPUT_ROOT = Path("outputs/euclid_bbh_sweep_v1")
 
+# Config every other config is compared against in the corner plots.
+BASELINE = "baseline"
+# Cosmological parameters in the corner plots; the bias parameters are
+# marginalized over. fimx-plot needs each plotted parameter in both files, so a
+# config that fixes one (no-as fixes A_s) overrides the list.
+COSMO_PARAMETERS = ["cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c", "cosmo.A_s", "cosmo.n_s"]
+COSMO_PARAMETERS_OVERRIDE = {
+    "no-as": ["cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c", "cosmo.n_s"],
+}
 # Fisher matrix that goes into the corner plot: joint, AA or BB.
 FISHER_MATRIX = "joint"
 # The corner plot shows the cosmological parameters (`cosmo.<name>`) that every
@@ -53,22 +63,17 @@ if not CONFIGS:
 OUTPUTS = {cfg.stem: output_metadata(cfg) for cfg in CONFIGS}
 
 
-def cosmo_parameters() -> list[str]:
-    active = []
-    for config_path in CONFIGS:
-        with config_path.open("rb") as handle:
-            active.append(tomllib.load(handle)["active_cosmology_parameters"])
-    shared = [name for name in active[0] if all(name in other for other in active)]
-    if not shared:
-        raise SystemExit("The configs share no active cosmological parameter")
-    return [f"cosmo.{name}" for name in shared]
+def fisher_file(name: str) -> str:
+    return str(OUTPUT_ROOT / name / f"{name}_{FISHER_MATRIX}.nc")
 
 
-COSMO_PARAMETERS = cosmo_parameters()
-FISHER_FILES = [
-    str(OUTPUT_ROOT / name / f"{name}_{FISHER_MATRIX}.nc") for name in OUTPUTS
+if BASELINE not in OUTPUTS:
+    raise SystemExit(f"No {BASELINE}.toml in {CONFIG_DIR}")
+
+VARIATIONS = [name for name in OUTPUTS if name != BASELINE]
+CORNER_FIGURES = [
+    str(OUTPUT_ROOT / "corner" / f"{name}_vs_{BASELINE}.png") for name in VARIATIONS
 ]
-CORNER_FIGURE = OUTPUT_ROOT / "corner_cosmo.png"
 
 # Cheap steps that need no SLURM allocation.
 localrules:
@@ -79,7 +84,7 @@ localrules:
 rule all:
     input:
         list(OUTPUTS.values()),
-        str(CORNER_FIGURE),
+        CORNER_FIGURES,
 
 
 rule run_euclid_bbh:
@@ -115,16 +120,19 @@ rule run_euclid_bbh:
 
 
 rule corner_cosmo:
-    """Overlay every config's cosmological constraints in one corner plot."""
+    """Corner plot of one config's cosmological constraints over the baseline's."""
     input:
-        FISHER_FILES,
+        baseline=fisher_file(BASELINE),
+        variation=lambda wildcards: fisher_file(wildcards.name),
     output:
-        str(CORNER_FIGURE),
+        str(OUTPUT_ROOT / "corner" / f"{{name}}_vs_{BASELINE}.png"),
     params:
-        files=lambda wildcards, input: " ".join(f"--file {f}" for f in input),
-        parameters=" ".join(COSMO_PARAMETERS),
+        parameters=lambda wildcards: " ".join(
+            COSMO_PARAMETERS_OVERRIDE.get(wildcards.name, COSMO_PARAMETERS)
+        ),
     shell:
         """
-        uv run --active --no-sync fimx-plot {params.files} \
+        uv run --active --no-sync fimx-plot \
+            --file {input.baseline:q} --file {input.variation:q} \
             --figure-file {output:q} --parameters {params.parameters}
         """
