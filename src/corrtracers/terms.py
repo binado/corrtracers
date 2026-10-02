@@ -18,6 +18,7 @@ from typing import ClassVar, Literal
 
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
@@ -60,7 +61,7 @@ class Term:
         """
         raise NotImplementedError
 
-    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
+    def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         return np.ones_like(ells, dtype=float)
 
     def k_prefactor(self, k: ArrayLike, state: CosmoState) -> Array | float:
@@ -130,7 +131,7 @@ class RSD(Term):
         z = state.z_of_chi(chi)
         return sel * (1.0 + z) / state.H(z)
 
-    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
+    def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         return -np.ones_like(ells, dtype=float)
 
     def k_prefactor(self, k: ArrayLike, state: CosmoState) -> Array | float:
@@ -205,7 +206,7 @@ class Magnification(Term):
         g = lensing_efficiency(chi, sel)
         return g / chi if limber else g
 
-    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
+    def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         ells = np.asarray(ells, dtype=float)
         return -(5.0 * self.s - 2.0) * ells * (ells + 1.0)
 
@@ -248,7 +249,7 @@ class Lensing(Term):
             efficiency = efficiency / chi_star
         return efficiency / chi if limber else efficiency
 
-    def ell_prefactor(self, ells: np.ndarray) -> np.ndarray:
+    def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         ells = np.asarray(ells, dtype=float)
         if self.source == "galaxies":
             return -np.sqrt((ells + 2.0) * (ells + 1.0) * ells * (ells - 1.0))

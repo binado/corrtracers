@@ -6,6 +6,7 @@ from fnmatch import fnmatchcase
 from typing import Any, Sequence
 
 import numpy as np
+import numpy.typing as npt
 from jax.tree_util import (
     DictKey,
     FlattenedIndexKey,
@@ -56,7 +57,7 @@ def path_names(tree: Any) -> tuple[str, ...]:
     return tuple(names)
 
 
-def select(names: tuple[str, ...], *globs: str) -> np.ndarray:
+def select(names: tuple[str, ...], *globs: str) -> npt.NDArray:
     """Boolean mask of the ``names`` matching any of the ``fnmatch`` ``globs``."""
     return np.array([any(fnmatchcase(n, g) for g in globs) for n in names], dtype=bool)
 

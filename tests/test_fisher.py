@@ -2,6 +2,7 @@
 
 import jax
 import numpy as np
+import numpy.typing as npt
 import pytest
 from conftest import F_SKY, LABELS, ClFn
 from jax import Array
@@ -11,8 +12,8 @@ import corrtracers as ct
 
 
 def restricted_fisher(
-    cl_fn: ClFn, theta: dict, cov: ct.GaussianCovariance, ells: np.ndarray
-) -> np.ndarray:
+    cl_fn: ClFn, theta: dict, cov: ct.GaussianCovariance, ells: npt.NDArray
+) -> npt.NDArray:
     """Fisher matrix from the active observables of each multipole, sliced (no padding)."""
     flat, unravel = ravel_pytree(theta)
 
@@ -37,7 +38,7 @@ def restricted_fisher(
     return out
 
 
-def test_pair_mask_label_range_masks_only_that_observable(ells: np.ndarray) -> None:
+def test_pair_mask_label_range_masks_only_that_observable(ells: npt.NDArray) -> None:
     cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g": (5, 20), "g[1]": (8, 12)})
     act = np.stack(
         [
@@ -84,7 +85,7 @@ def test_fisher_group_keys_equal_matching_label_keys(cl_fn: ClFn, theta: dict) -
     ids=["all", "group", "per-label", "disjoint"],
 )
 def test_fisher_padded_ranges_equal_sliced_fisher(
-    cl_fn: ClFn, theta: dict, ells: np.ndarray, ell_ranges: dict
+    cl_fn: ClFn, theta: dict, ells: npt.NDArray, ell_ranges: dict
 ) -> None:
     cov = ct.GaussianCovariance(F_SKY, ell_ranges=ell_ranges)
     np.testing.assert_allclose(
@@ -94,7 +95,7 @@ def test_fisher_padded_ranges_equal_sliced_fisher(
     )
 
 
-def test_pair_mask_unknown_label_in_present_group_raises(ells: np.ndarray) -> None:
+def test_pair_mask_unknown_label_in_present_group_raises(ells: npt.NDArray) -> None:
     cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g[2]": (5, 20)})
     with pytest.raises(ValueError, match=r"g\[2\]"):
         cov.pair_mask(ells, LABELS)
@@ -106,7 +107,7 @@ def test_fisher_unknown_label_in_present_group_raises(cl_fn: ClFn, theta: dict) 
         ct.fisher(cl_fn, theta, cov)
 
 
-def test_pair_mask_keys_of_absent_group_are_ignored(ells: np.ndarray) -> None:
+def test_pair_mask_keys_of_absent_group_are_ignored(ells: npt.NDArray) -> None:
     cov = ct.GaussianCovariance(
         F_SKY, ell_ranges={"kappa": (8, 500), "kappa[0]": (8, 100)}
     )
@@ -180,7 +181,7 @@ RANGE_IDS = ["all", "per-label"]
 
 
 def test_jacobian_shapes_labels_names(
-    cl_fn: ClFn, theta: dict, ells: np.ndarray
+    cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
     total, derivatives, jac_ells, labels, names = ct.jacobian(cl_fn, theta)
     assert total.shape == (len(ells), 3, 3)

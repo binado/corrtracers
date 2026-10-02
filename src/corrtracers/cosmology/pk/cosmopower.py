@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
@@ -26,7 +27,7 @@ def _load(model: str) -> Any:
 
 
 @lru_cache(maxsize=None)
-def _modes(model: str) -> np.ndarray:
+def _modes(model: str) -> npt.NDArray:
     return np.asarray(_load(model).modes, dtype=float)
 
 

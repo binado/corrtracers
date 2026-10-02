@@ -5,6 +5,7 @@ from typing import Callable
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 jax.config.update("jax_enable_x64", True)
@@ -18,7 +19,7 @@ ClFn = Callable[[dict], ct.Cl]
 
 
 @pytest.fixture
-def ells() -> np.ndarray:
+def ells() -> npt.NDArray:
     return np.arange(2, 30)
 
 
@@ -28,7 +29,7 @@ def theta() -> dict:
 
 
 @pytest.fixture
-def cl_fn(ells: np.ndarray) -> ClFn:
+def cl_fn(ells: npt.NDArray) -> ClFn:
     r"""Synthetic spectra :math:`a_i a_j \rho_{ij} / (\ell + 10)^2` plus constant noise."""
     rho = jnp.array([[1.0, 0.6, 0.3], [0.6, 1.0, 0.4], [0.3, 0.4, 1.0]])
     noise = jnp.broadcast_to(jnp.array([1e-3, 2e-3, 5e-3]), (len(ells), len(LABELS)))

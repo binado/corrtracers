@@ -438,7 +438,7 @@ nothing (which raises).
 ### 5.9 Likelihood
 
 ```python
-def knox_covariance(total, ells, f_sky) -> np.ndarray:           # (ℓ, n_pair, n_pair)
+def knox_covariance(total, ells, f_sky) -> npt.NDArray:           # (ℓ, n_pair, n_pair)
     a, b = np.triu_indices(n_obs)                                 # unique pairs a ≤ b
     Cov[ab, cd] = (C[ac] C[bd] + C[ad] C[bc]) / (2ℓ+1) · f_abcd / (f_ab f_cd)
 

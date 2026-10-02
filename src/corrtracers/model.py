@@ -9,6 +9,7 @@ from typing import Any, Mapping, Sequence
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.tree_util import register_dataclass, tree_flatten_with_path
 
@@ -67,7 +68,7 @@ def _is_tracer(node: Any) -> bool:
 
 def _flatten_slots(
     labels: Sequence[str], observables: Sequence[Tracer]
-) -> tuple[tuple[Term, ...], np.ndarray, tuple[str, ...]]:
+) -> tuple[tuple[Term, ...], npt.NDArray, tuple[str, ...]]:
     """Slots (one per tracer term) of the observables, in observable order.
 
     Returns
