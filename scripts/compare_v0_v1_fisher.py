@@ -179,8 +179,8 @@ def run_v1(out: Path) -> None:
             "ln10As": th["ln1e9As"] + np.log(10.0),
             "fNL": th["fNL"],
         }
-        p["g"] = [{"b": b} for b in th["b_g"]]
-        p["bbh"] = [{"b": b} for b in th["b_bbh"]]
+        p["tracers"]["g"] = [{"b": b} for b in th["b_g"]]
+        p["tracers"]["bbh"] = [{"b": b} for b in th["b_bbh"]]
         return p
 
     ranges = {g: bins[g][0].ell_range for g in bins}

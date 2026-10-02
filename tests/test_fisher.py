@@ -146,6 +146,52 @@ def test_pair_mask_keys_of_absent_group_are_ignored(ells: np.ndarray) -> None:
     assert np.asarray(cov.pair_mask(ells, LABELS)).all()
 
 
+NESTED = ("lsst.g[0]", "lsst.g[1]", "lsst.n[0]", "cmb")
+INF = (-np.inf, np.inf)
+
+
+def test_resolve_ell_ranges_prefix_key_covers_nested_labels() -> None:
+    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"lsst": (5, 20)})
+    assert cov.resolve_ell_ranges(NESTED) == [(5, 20)] * 3 + [INF]
+
+
+def test_resolve_ell_ranges_longest_prefix_wins() -> None:
+    cov = ct.GaussianCovariance(
+        F_SKY,
+        ell_ranges={"lsst": (5, 20), "lsst.g": (6, 21), "lsst.g[1]": (7, 22)},
+    )
+    assert cov.resolve_ell_ranges(NESTED) == [(6, 21), (7, 22), (5, 20), INF]
+
+
+def test_resolve_ell_ranges_prefix_is_not_substring() -> None:
+    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"lsst.g": (5, 20), "cm": (1, 2)})
+    assert cov.resolve_ell_ranges(NESTED) == [(5, 20), (5, 20), INF, INF]
+
+
+def test_resolve_ell_ranges_unknown_nested_label_raises() -> None:
+    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"lsst.g[5]": (5, 20)})
+    with pytest.raises(ValueError, match=r"lsst\.g\[5\]"):
+        cov.resolve_ell_ranges(NESTED)
+
+
+def test_resolve_ell_ranges_keys_of_absent_nested_prefix_ignored() -> None:
+    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"des.g[5]": (5, 20)})
+    assert cov.resolve_ell_ranges(NESTED) == [INF] * 4
+
+
+def test_f_sky_vector_prefix_keys_longest_wins() -> None:
+    cov = ct.GaussianCovariance(
+        {"lsst": 0.4, "lsst.g": 0.3, "lsst.g[1]": 0.2, "cmb": 1.0}
+    )
+    np.testing.assert_array_equal(cov.f_sky_vector(NESTED), [0.3, 0.2, 0.4, 1.0])
+
+
+def test_f_sky_vector_missing_prefix_raises() -> None:
+    cov = ct.GaussianCovariance({"lsst": 0.4})
+    with pytest.raises(ValueError, match="cmb"):
+        cov.f_sky_vector(NESTED)
+
+
 def sliced(cl_fn: ClFn, keep: tuple[str, ...]) -> ClFn:
     """``cl_fn`` restricted to the observables ``keep``."""
     idx = np.array([LABELS.index(lbl) for lbl in keep])

@@ -48,7 +48,8 @@ model = ct.Model(
     ell_batch_size=32,  # multipoles per lax.map step (bounds memory)
 )
 
-params = model.default_params()  # {"cosmo": {...}, "g": [{"b": 1.2}], "kappa": [{}]}
+# {"cosmo": {...}, "tracers": {"g": [{"b": 1.2}], "kappa": [{}]}}
+params = model.default_params()
 cl = jax.jit(model.cl)(params)  # ct.Cl
 cl["g[0]", "kappa[0]"]  # label lookup
 ```
@@ -61,7 +62,7 @@ Free parameters are the leaves of `theta`; everything else is closed over by `re
 def reparam(theta):
     p = model.default_params()
     p["cosmo"] = {**p["cosmo"], **theta["cosmo"]}
-    p["g"] = [{"b": theta["b_g"]}]
+    p["tracers"]["g"] = [{"b": theta["b_g"]}]
     return p
 
 
@@ -73,7 +74,7 @@ F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
 F.marginalize("b_*").errors()["cosmo.fNL"]
 ```
 
-Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `g[3].b`), so `fnmatch` globs select parameters for `marginalize`, `fix` and `add_prior`.
+Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g[3].b`), so `fnmatch` globs select parameters for `marginalize`, `fix` and `add_prior`.
 
 ## Design in brief
 

@@ -24,9 +24,10 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - `Model.cl` maps over ℓ itself and reduces each multipole to its `(n_obs, n_obs)` spectra inside the `lax.map` (terms summed per tracer before the k integral), so sources are never held for all ℓ; memory under `jacfwd` no longer grows as `n_ell · n_slots · n_k`. `ell_batch_size` moves from `FFTLog` to `Model` and now also applies to `Limber`.
 - Integrators implement `source_fn(...) -> (source_at, dlnk)` (protocol `ct.integrate.Integrator`) instead of returning stacked `sources`.
 - `Model.mixing` is replaced by `slot_obs` and `slot_labels`, derived by flattening the tracer pytree; `ct.params.format_path` formats key paths.
-- Observables are ordered by sorted group name (the dict-key order of `jax.tree_util`) instead of insertion order, so a tracer dict rebuilt by `jax.tree.map` gives the same layout; bins keep list order.
+- `Model` takes any pytree whose leaves are `Tracer`s instead of `dict[str, list[Tracer]]`. Observable labels are the leaf paths (`g[0]`, `lsst.g[1]`, `cmb`) and the flatten order is the observable order (sorted dict keys, so a tree rebuilt by `jax.tree.map` gives the same layout). A bare `Tracer` or a non-`Tracer` leaf raises.
+- Parameters are `{"cosmo": {...}, "tracers": <tree like tracers>}` (`params["tracers"]["g"][0]["b"]` instead of `params["g"][0]["b"]`); `"cosmo"` is no longer a reserved tracer name, and Fisher names of a full `params` gain a `tracers.` prefix.
 - Tracer `terms` is a `{name: Term}` mapping (`{"density": ct.Density(), "rsd": ct.RSD()}`) instead of a tuple, stored with its names sorted; slot labels name the term (`g[3].terms.rsd` instead of `g[3].terms[1]`). A sequence raises `TypeError`. Defaults: `CMBLensing` `{"lensing": ...}`, `WeakLensing` `{"shear": ...}`, `PeculiarVelocity` `{"velocity": ...}`.
-- `GaussianCovariance.ell_ranges` accepts per-observable keys (`"g[3]"`) that override their group's range (`GaussianCovariance.resolve_ell_ranges`); a label key naming a missing bin of a present group raises `ValueError`.
+- `GaussianCovariance.f_sky` and `ell_ranges` keys are label path prefixes (`"lsst"`, `"lsst.g"`, `"g[3]"`); the longest matching key wins, and a key naming a missing leaf under a present prefix raises `ValueError` (`GaussianCovariance.resolve_ell_ranges`).
 
 ### Removed
 - numba kernels, CAMB/CLASS backends, `Kernel`/`Observable`/`Parameter`, survey loaders, `camb`/`numba`/`pydantic-settings`/`tomli`/`h5py` runtime dependencies, and the v0 test suite (to be rebuilt).
