@@ -702,8 +702,8 @@ def reparam(theta: dict) -> dict:
         "ln10As": jnp.log(10.0 * c["A_s"]),
         "fNL": c["fNL"],
     }
-    params["g"] = [{"b": b} for b in theta["b_g"]]
-    params["bbh"] = [{"b": b} for b in theta["b_bbh"]]
+    params["tracers"]["g"] = [{"b": b} for b in theta["b_g"]]
+    params["tracers"]["bbh"] = [{"b": b} for b in theta["b_bbh"]]
     return params
 
 
