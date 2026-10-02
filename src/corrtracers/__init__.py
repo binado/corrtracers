@@ -12,6 +12,7 @@ from corrtracers.fisher import (
 )
 from corrtracers.grids import Grids
 from corrtracers.integrate import FFTLog, Limber
+from corrtracers.likelihood import gaussian_loglike, knox_covariance
 from corrtracers.model import Cl, Model
 from corrtracers.params import path_names, select
 from corrtracers.terms import PNG, RSD, Density, Lensing, Magnification, Term, Velocity
@@ -51,7 +52,9 @@ __all__ = [
     "bias",
     "fisher",
     "fisher_from_jacobian",
+    "gaussian_loglike",
     "jacobian",
+    "knox_covariance",
     "noise",
     "path_names",
     "pk",

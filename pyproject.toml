@@ -28,7 +28,7 @@ lint.extend-ignore = ["E501"]
 python = ".venv"
 
 [tool.ty.src]
-include = ["src", "notebooks/pyccl_comparison.py", "notebooks/euclid_bbh.py"]
+include = ["src", "notebooks/pyccl_comparison.py", "notebooks/euclid_bbh.py", "notebooks/nuts_example.py"]
 
 [dependency-groups]
 dev = [
@@ -53,4 +53,5 @@ notebooks = [
     "pandas>=3.0.1,<4",
     "pyccl>=3.3.0,<4",
     "pydantic-settings>=2.15.0,<3",
+    "blackjax>=1.6.2",
 ]

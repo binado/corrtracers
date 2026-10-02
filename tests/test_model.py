@@ -6,6 +6,7 @@ from typing import Callable
 import jax
 import numpy as np
 import pytest
+from jax.flatten_util import ravel_pytree
 
 import corrtracers as ct
 
@@ -202,6 +203,26 @@ def test_cl_jacfwd_bias_derivative_is_finite_and_nonzero(
     db = np.asarray(jac["tracers"]["g"][0]["b"])
     assert db.shape == (N_ELL, 3, 3)
     assert np.all(np.isfinite(db)) and np.any(db != 0.0)
+
+
+@pytest.mark.parametrize("integrator", ["limber", "fftlog"])
+def test_cl_reverse_mode_grad_matches_jacfwd(
+    make_model: ModelFactory, integrator: str
+) -> None:
+    """Reverse mode through the checkpointed multipole map equals forward mode."""
+    model = make_model(integrator, ell_batch_size=7)
+    params = model.default_params()
+    weights = np.random.default_rng(0).normal(size=(N_ELL, 3, 3))
+
+    def scalar(p: dict) -> jax.Array:
+        return (model.cl(p).signal * weights).sum()
+
+    grad, _ = ravel_pytree(jax.jit(jax.grad(scalar))(params))
+    fwd, _ = ravel_pytree(jax.jit(jax.jacfwd(scalar))(params))
+    assert np.any(grad != 0.0)
+    np.testing.assert_allclose(
+        grad, fwd, rtol=1e-9, atol=1e-12 * float(np.abs(fwd).max())
+    )
 
 
 @pytest.mark.parametrize("ell_batch_size", [0, -1])
