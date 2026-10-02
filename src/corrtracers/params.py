@@ -62,4 +62,13 @@ def select(names: tuple[str, ...], *globs: str) -> npt.NDArray:
     return np.array([any(fnmatchcase(n, g) for g in globs) for n in names], dtype=bool)
 
 
-__all__ = ["format_path", "path_names", "select"]
+def matching(names: Sequence[str], *globs: str) -> list[str]:
+    """The ``names`` matching any of the ``fnmatch`` ``globs``, in order.
+
+    Meant for :func:`fimx.fix` and :func:`fimx.marginalize`, which take explicit
+    names: ``fimx.fix(F, ct.matching(names, "b_bbh*"))``.
+    """
+    return [n for n, hit in zip(names, select(tuple(names), *globs)) if hit]
+
+
+__all__ = ["format_path", "matching", "path_names", "select"]

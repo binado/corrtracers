@@ -4,17 +4,17 @@ from corrtracers import beam, bias, noise
 from corrtracers.cosmology import pk
 from corrtracers.cosmology.state import PLANCK18, Cosmology, CosmoState, Transfer
 from corrtracers.fisher import (
-    FisherResult,
     GaussianCovariance,
     fisher,
     fisher_from_jacobian,
     jacobian,
+    to_fimx,
 )
 from corrtracers.grids import Grids
 from corrtracers.integrate import FFTLog, Limber
 from corrtracers.likelihood import gaussian_loglike, knox_covariance
 from corrtracers.model import Cl, Model
-from corrtracers.params import path_names, select
+from corrtracers.params import matching, path_names, select
 from corrtracers.terms import PNG, RSD, Density, Lensing, Magnification, Term, Velocity
 from corrtracers.tracers import (
     CMBLensing,
@@ -31,7 +31,6 @@ __all__ = [
     "Cosmology",
     "Density",
     "FFTLog",
-    "FisherResult",
     "GaussianCovariance",
     "Grids",
     "Lensing",
@@ -58,5 +57,7 @@ __all__ = [
     "noise",
     "path_names",
     "pk",
+    "matching",
     "select",
+    "to_fimx",
 ]

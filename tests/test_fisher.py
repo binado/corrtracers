@@ -69,8 +69,8 @@ def test_fisher_group_keys_equal_matching_label_keys(cl_fn: ClFn, theta: dict) -
         F_SKY, ell_ranges={"g[0]": (4, 25), "g[1]": (4, 25)}
     )
     np.testing.assert_array_equal(
-        ct.fisher(cl_fn, theta, by_group).matrix,
-        ct.fisher(cl_fn, theta, by_label).matrix,
+        ct.fisher(cl_fn, theta, by_group),
+        ct.fisher(cl_fn, theta, by_label),
     )
 
 
@@ -89,7 +89,7 @@ def test_fisher_padded_ranges_equal_sliced_fisher(
 ) -> None:
     cov = ct.GaussianCovariance(F_SKY, ell_ranges=ell_ranges)
     np.testing.assert_allclose(
-        ct.fisher(cl_fn, theta, cov).matrix,
+        ct.fisher(cl_fn, theta, cov),
         restricted_fisher(cl_fn, theta, cov, ells),
         rtol=1e-12,
     )
@@ -200,8 +200,8 @@ def test_fisher_from_jacobian_subsets_equal_sliced_fisher(
     jac = ct.jacobian(cl_fn, theta)
     for glob, keep in [("g*", ("g[0]", "g[1]")), ("bbh*", ("bbh[0]",))]:
         np.testing.assert_allclose(
-            ct.fisher_from_jacobian(jac, cov, observables=glob).matrix,
-            ct.fisher(sliced(cl_fn, keep), theta, cov).matrix,
+            ct.fisher_from_jacobian(jac, cov, observables=glob),
+            ct.fisher(sliced(cl_fn, keep), theta, cov),
             rtol=1e-12,
         )
 
@@ -211,9 +211,8 @@ def test_fisher_from_jacobian_excluded_parameter_has_zero_row(
 ) -> None:
     jac = ct.jacobian(cl_fn, theta)
     gg = ct.fisher_from_jacobian(jac, ct.GaussianCovariance(F_SKY), observables="g*")
-    s = gg.names.index("s")  # only scales bbh[0]
-    assert not gg.matrix[s].any() and not gg.matrix[:, s].any()
-    assert gg.fix("s").names == ("a[0]", "a[1]", "a[2]")
+    s = jac[-1].index("s")  # only scales bbh[0]
+    assert not gg[s].any() and not gg[:, s].any()
 
 
 @pytest.mark.parametrize(
@@ -227,8 +226,8 @@ def test_fisher_from_jacobian_equivalent_globs(
     cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g[1]": (8, 12)})
     jac = ct.jacobian(cl_fn, theta)
     np.testing.assert_array_equal(
-        ct.fisher_from_jacobian(jac, cov, observables=a).matrix,
-        ct.fisher_from_jacobian(jac, cov, observables=b).matrix,
+        ct.fisher_from_jacobian(jac, cov, observables=a),
+        ct.fisher_from_jacobian(jac, cov, observables=b),
     )
 
 
@@ -237,3 +236,37 @@ def test_fisher_from_jacobian_no_match_raises(cl_fn: ClFn, theta: dict) -> None:
     # fnmatch reads "[*]" as a character class, so this matches no label.
     with pytest.raises(ValueError, match="match none of the labels"):
         ct.fisher_from_jacobian(jac, ct.GaussianCovariance(F_SKY), observables="g[*]")
+
+
+def test_fisher_is_a_jax_array_over_path_names(cl_fn: ClFn, theta: dict) -> None:
+    F = ct.fisher(cl_fn, theta, ct.GaussianCovariance(F_SKY))
+    n = len(ct.path_names(theta))
+    assert isinstance(F, jax.Array) and F.shape == (n, n)
+
+
+def test_matching_selects_names_by_glob() -> None:
+    names = ("a[0]", "a[1]", "s", "b")
+    assert ct.matching(names, "a*") == ["a[0]", "a[1]"]
+    assert ct.matching(names, "s", "b") == ["s", "b"]
+    assert ct.matching(names, "nothing*") == []
+
+
+def test_to_fimx_labels_matrix_and_roundtrips_netcdf(
+    cl_fn: ClFn, theta: dict, tmp_path
+) -> None:
+    fimx = pytest.importorskip("fimx")
+    xr = pytest.importorskip("xarray")
+    names = ct.path_names(theta)
+    F = ct.to_fimx(ct.fisher(cl_fn, theta, ct.GaussianCovariance(F_SKY)), names)
+    assert F.dims == ("row", "col") and F.row.values.tolist() == list(names)
+    fiducials = xr.DataArray(
+        np.asarray(ravel_pytree(theta)[0]), dims="row", coords={"row": list(names)}
+    )
+    path = tmp_path / "forecast.nc"
+    fimx.dataset(F, {"fiducials": fiducials}).to_netcdf(path, engine="h5netcdf")
+    loaded = xr.load_dataset(path, engine="h5netcdf")
+    np.testing.assert_array_equal(loaded["fisher"].values, F.values)
+    np.testing.assert_array_equal(loaded["fiducials"].values, fiducials.values)
+    errors = fimx.errors(fimx.fix(F, ct.matching(names, "s")))
+    assert errors.parameter.values.tolist() == ["a[0]", "a[1]", "a[2]"]
+    assert np.all(errors.values > 0)

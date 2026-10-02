@@ -23,6 +23,7 @@ jax.config.update(
     "jax_enable_x64", True
 )  # required; checked, never set, by the package
 import numpy as np
+import fimx
 import corrtracers as ct
 
 z = np.linspace(0, 3, 300)
@@ -71,10 +72,12 @@ cov = ct.GaussianCovariance(
     f_sky={"g": 0.4, "kappa": 0.4}, ell_ranges={"kappa": (8, 500)}
 )
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
-F.marginalize("b_*").errors()["cosmo.fNL"]
+F = ct.to_fimx(F, ct.path_names(theta))  # optional: labelled fimx matrix
+F = fimx.marginalize(F, ct.matching(F.row.values.tolist(), "b_*"))
+fimx.errors(F).sel(parameter="cosmo.fNL")
 ```
 
-Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g[3].b`), so `fnmatch` globs select parameters for `marginalize`, `fix` and `add_prior`.
+Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g[3].b`), `ct.fisher` returns a plain `jax.Array` in that order. [fimx](https://github.com/binado/fimx) (`pip install corrtracers[fimx]`, Python ≥ 3.12) does the labelled post-processing: `ct.to_fimx` attaches the names, `ct.matching(names, "b_*")` turns `fnmatch` globs into the names `fimx.marginalize`, `fimx.fix` and `fimx.combine` take, and `fimx.dataset` plus `fimx-plot --file a.nc --file b.nc` save and overlay runs.
 
 ### Likelihood
 

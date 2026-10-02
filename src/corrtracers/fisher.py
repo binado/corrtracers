@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import jax
@@ -125,49 +124,36 @@ class GaussianCovariance:
         return act[:, :, None] & act[:, None, :]
 
 
-@dataclass(frozen=True)
-class FisherResult:
-    """Fisher matrix with parameter names."""
+def to_fimx(F: ArrayLike, names: Sequence[str]) -> Any:
+    """Label a Fisher matrix as a :func:`fimx.matrix` (an :class:`xarray.DataArray`).
 
-    matrix: npt.NDArray
-    names: tuple[str, ...]
+    Conversion lives outside :func:`fisher` so the matrix stays a traceable
+    ``jax.Array``; fimx is imported here, so it is only needed by callers of this
+    function.
 
-    def covariance(self) -> npt.NDArray:
-        return np.linalg.inv(self.matrix)
+    Parameters
+    ----------
+    F
+        ``(n_params, n_params)`` Fisher matrix, concrete (not traced).
+    names
+        Parameter names in matrix order: ``path_names(theta)`` for
+        :func:`fisher`, ``jac[-1]`` for :func:`fisher_from_jacobian`.
 
-    def errors(self) -> dict[str, float]:
-        r"""Marginalised :math:`1\sigma` errors."""
-        return dict(zip(self.names, np.sqrt(np.diag(self.covariance()))))
+    Returns
+    -------
+    xarray.DataArray
+        Matrix with dims ``row`` and ``col``, labelled by ``names``.
 
-    def _subset(self, keep: npt.NDArray) -> tuple[npt.NDArray, tuple[str, ...]]:
-        idx = np.flatnonzero(keep)
-        return idx, tuple(self.names[i] for i in idx)
+    Raises
+    ------
+    ImportError
+        If fimx is not installed.
+    ValueError
+        From fimx, if the matrix is not finite, square and symmetric.
+    """
+    from fimx import matrix
 
-    def marginalize(self, *globs: str) -> FisherResult:
-        """Marginalise over the parameters matching ``globs``."""
-        idx, names = self._subset(~select(self.names, *globs))
-        cov = self.covariance()[np.ix_(idx, idx)]
-        return FisherResult(np.linalg.inv(cov), names)
-
-    def fix(self, *globs: str) -> FisherResult:
-        """Hold the parameters matching ``globs`` fixed (drop rows and columns)."""
-        idx, names = self._subset(~select(self.names, *globs))
-        return FisherResult(self.matrix[np.ix_(idx, idx)], names)
-
-    def add_prior(self, sigmas: Mapping[str, float]) -> FisherResult:
-        r"""Add independent Gaussian priors mapping names to :math:`\sigma`."""
-        matrix = self.matrix.copy()
-        for name, sigma in sigmas.items():
-            matrix[self.names.index(name), self.names.index(name)] += 1.0 / sigma**2
-        return FisherResult(matrix, self.names)
-
-    def to_file(self, path: str | Path) -> None:
-        np.savez(path, matrix=self.matrix, names=np.array(self.names))
-
-    @classmethod
-    def from_file(cls, path: str | Path) -> FisherResult:
-        with np.load(path) as data:
-            return cls(data["matrix"], tuple(str(n) for n in data["names"]))
+    return matrix(np.asarray(F), names)
 
 
 def observable_mask(
@@ -262,7 +248,7 @@ def fisher_from_jacobian(
     cov: GaussianCovariance,
     *,
     observables: str | Sequence[str] | None = None,
-) -> FisherResult:
+) -> Array:
     r"""Fisher matrix of a subset of observables from a precomputed :func:`jacobian`
 
     .. math::
@@ -288,9 +274,11 @@ def fisher_from_jacobian(
 
     Returns
     -------
-    FisherResult
-        Over every parameter of ``jac``. Parameters that only affect excluded
-        observables have zero rows; drop them with :meth:`FisherResult.fix`.
+    Array
+        ``(n_params, n_params)``, over every parameter of ``jac`` in the order of
+        ``jac[-1]`` (:func:`to_fimx` attaches the names). Parameters that only
+        affect excluded observables have zero rows; drop them with
+        :func:`fimx.fix`.
 
     Raises
     ------
@@ -301,15 +289,16 @@ def fisher_from_jacobian(
     --------
     >>> J = ct.jacobian(cl_fn, theta)
     >>> joint = ct.fisher_from_jacobian(J, cov)
-    >>> gg = ct.fisher_from_jacobian(J, cov, observables="g*").fix("b_bbh*")
-    >>> bb = ct.fisher_from_jacobian(J, cov, observables="bbh*").fix("b_g*")
+    >>> names = J[-1]
+    >>> gg = ct.to_fimx(ct.fisher_from_jacobian(J, cov, observables="g*"), names)
+    >>> gg = fimx.fix(gg, ct.matching(names, "b_bbh*"))
     """
     total, derivatives, ells, labels, names = jac
     keep = observable_mask(labels, observables)
     mask = cov.pair_mask(ells, labels) & jnp.asarray(keep[:, None] & keep[None, :])
     f_sky = jnp.asarray(cov.f_sky_matrix(labels))
     matrix = _trace_fisher(total, derivatives, ells, mask, f_sky)
-    return FisherResult(np.asarray(matrix), names)
+    return matrix
 
 
 def fisher(
@@ -318,13 +307,13 @@ def fisher(
     cov: GaussianCovariance,
     *,
     differentiate_noise: bool = True,
-) -> FisherResult:
+) -> Array:
     r"""Fisher matrix of all observables of ``cl_fn``.
 
     ``fisher_from_jacobian(jacobian(cl_fn, theta, ...), cov)``; see those two to
     reuse one Jacobian for several observable subsets. The free parameters are
     exactly the leaves of ``theta``; everything else is a constant closed over by
-    ``cl_fn``.
+    ``cl_fn``. The rows and columns follow ``path_names(theta)``.
 
     Parameters
     ----------
