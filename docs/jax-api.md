@@ -475,7 +475,7 @@ def gaussian_loglike(cl_fn, data, cov, *, fiducial=None, observables=None):
   backward sweep (about one extra forward pass). Evaluation and `jacfwd` are
   unaffected.
 - Samplers are not dependencies; `notebooks/nuts_example.py` runs blackjax
-  NUTS with the Fisher covariance as initial inverse mass matrix.
+  NUTS in coordinates whitened by the Fisher covariance.
 
 ## 6. API diagram
 
