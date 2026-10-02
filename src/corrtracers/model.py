@@ -137,7 +137,10 @@ class Model:
         Multipoles processed at once. Each :math:`\ell` is reduced to its
         ``(n_obs, n_obs)`` spectra inside a ``jax.lax.map``, so peak memory scales
         with ``ell_batch_size * n_slots * n_k`` (times the number of tangents
-        under ``jacfwd``), not with the number of multipoles.
+        under ``jacfwd``), not with the number of multipoles. The map body is
+        checkpointed, so reverse mode (``grad``) keeps the same bound: it stores
+        only each batch's inputs and recomputes the sources on the backward
+        sweep, at the cost of about one extra forward pass.
     """
 
     def __init__(
@@ -262,9 +265,12 @@ class Model:
             weight = 4.0 * jnp.pi * state.primordial(k) * w
             return jnp.einsum("ik,jk->ij", obs * weight, obs)
 
-        # Only the (n_obs, n_obs) spectra leave the map, never the sources.
+        # Only the (n_obs, n_obs) spectra leave the map, never the sources. Under
+        # reverse mode the checkpoint keeps only each batch's inputs and recomputes
+        # the body on the backward sweep, instead of storing every batch's residuals.
         signal = jax.lax.map(
-            lambda xs: one_ell(*xs),  # lax.map passes the slice as one pytree
+            # lax.map passes the slice as one pytree
+            jax.checkpoint(lambda xs: one_ell(*xs), prevent_cse=False),
             (ells, jnp.asarray(self._ell_pref)),
             batch_size=min(self.ell_batch_size, len(self.ells)),
         )
