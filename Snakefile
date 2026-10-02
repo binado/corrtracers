@@ -10,11 +10,11 @@ from pathlib import Path
 import tomllib
 
 CONFIG_DIR = Path("config/euclid-bbh-sweep")
-OUTPUT_ROOT = Path("outputs/euclid_bbh_sweep")
+OUTPUT_ROOT = Path("outputs/euclid_bbh_sweep_v1")
 
 
 def output_metadata(config_path: Path) -> str:
-    """Completion marker written at the end of run_euclid_bbh_analysis.py.
+    """Completion marker written last by notebooks/euclid_bbh.py.
 
     Snakemake 9 only allows functions for input files, so the rule output is
     the wildcard path below. Each config's ``output_dir`` has to match that
@@ -52,7 +52,7 @@ rule run_euclid_bbh:
     input:
         "config/euclid-bbh-sweep/{name}.toml",
     output:
-        "outputs/euclid_bbh_sweep/{name}/metadata.json",
+        "outputs/euclid_bbh_sweep_v1/{name}/metadata.json",
     threads: 1
     shell:
         """
@@ -62,8 +62,6 @@ rule run_euclid_bbh:
         export OPENBLAS_NUM_THREADS={threads}
         export MKL_NUM_THREADS={threads}
         export BLAS_NUM_THREADS={threads}
-        export NUMBA_NUM_THREADS={threads}
-        export NUMBA_THREADING_LAYER=workqueue
         export UV_LINK_MODE=copy
         NANNY=
         if command -v job-nanny >/dev/null 2>&1; then
@@ -73,8 +71,8 @@ rule run_euclid_bbh:
         # storage-local-copies the cwd is a node-local copy of this job's
         # inputs and has no pyproject.toml, so plain `uv run` cannot resolve
         # a project and ignores VIRTUAL_ENV. --group notebooks is the group
-        # this analysis imports (pandas and the rest). Under --no-sync it is
+        # this analysis imports (camb, h5py, pandas, pydantic-settings). Under --no-sync it is
         # not installed on the fly, so the venv must already include it
         # (`uv sync --group notebooks`).
-        $NANNY uv run --active --no-sync --group notebooks python notebooks/legacy/run_euclid_bbh_analysis.py --config {input:q}
+        $NANNY uv run --active --no-sync --group notebooks python notebooks/euclid_bbh.py --config {input:q}
         """
