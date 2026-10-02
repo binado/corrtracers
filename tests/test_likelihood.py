@@ -5,6 +5,7 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 import pytest
 from conftest import F_SKY, LABELS, ClFn
 from jax.flatten_util import ravel_pytree
@@ -29,7 +30,7 @@ def flat_loglike(loglike, theta: dict):
 
 
 def reference_loglike(
-    model: ct.Cl, data: ct.Cl, cov: ct.GaussianCovariance, keep: np.ndarray
+    model: ct.Cl, data: ct.Cl, cov: ct.GaussianCovariance, keep: npt.NDArray
 ) -> float:
     """Sum over multipoles of the Knox chi^2 on the sliced active pairs (no padding)."""
     a, b = PAIRS
@@ -97,7 +98,7 @@ def test_gaussian_loglike_masked_pairs_matches_sliced_reference(
 
 
 def test_knox_covariance_unequal_f_sky_diagonal_uses_pair_f_sky(
-    cl_fn: ClFn, theta: dict, ells: np.ndarray
+    cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
     c = np.asarray(cl_fn(theta).total)
     f = np.array([0.4, 0.3, 1.0])
@@ -113,7 +114,7 @@ def test_knox_covariance_unequal_f_sky_diagonal_uses_pair_f_sky(
 
 
 def test_knox_covariance_unequal_f_sky_symmetric_positive_definite(
-    cl_fn: ClFn, theta: dict, ells: np.ndarray
+    cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
     knox = ct.knox_covariance(cl_fn(theta).total, ells, np.array([0.4, 0.3, 1.0]))
     assert knox.shape == (len(ells), 6, 6)
@@ -121,7 +122,7 @@ def test_knox_covariance_unequal_f_sky_symmetric_positive_definite(
     assert np.all(np.linalg.eigvalsh(knox) > 0)
 
 
-def perturb(data: ct.Cl, ell_sel: np.ndarray, obs: int) -> ct.Cl:
+def perturb(data: ct.Cl, ell_sel: npt.NDArray, obs: int) -> ct.Cl:
     """``data`` with every spectrum involving observable ``obs`` shifted at ``ell_sel``."""
     hit = np.zeros(data.signal.shape, dtype=bool)
     hit[ell_sel, obs, :] = hit[ell_sel, :, obs] = True
@@ -130,7 +131,7 @@ def perturb(data: ct.Cl, ell_sel: np.ndarray, obs: int) -> ct.Cl:
 
 @pytest.mark.parametrize("inside", [False, True], ids=["outside", "inside"])
 def test_gaussian_loglike_perturbed_data_matters_only_inside_ell_range(
-    cl_fn: ClFn, theta: dict, shifted: dict, ells: np.ndarray, inside: bool
+    cl_fn: ClFn, theta: dict, shifted: dict, ells: npt.NDArray, inside: bool
 ) -> None:
     cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g[1]": (8, 12)})
     data = cl_fn(theta)
@@ -143,7 +144,7 @@ def test_gaussian_loglike_perturbed_data_matters_only_inside_ell_range(
 
 
 def test_gaussian_loglike_excluded_observable_data_ignored(
-    cl_fn: ClFn, theta: dict, shifted: dict, ells: np.ndarray
+    cl_fn: ClFn, theta: dict, shifted: dict, ells: npt.NDArray
 ) -> None:
     cov = ct.GaussianCovariance(F_SKY)
     data = cl_fn(theta)
@@ -181,7 +182,7 @@ def test_gaussian_loglike_observables_no_match_raises(cl_fn: ClFn, theta: dict) 
 
 
 def test_gaussian_loglike_singular_covariance_raises_naming_ell(
-    cl_fn: ClFn, theta: dict, ells: np.ndarray
+    cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
     data = cl_fn(theta)
     zero = np.zeros(data.signal.shape, dtype=bool)

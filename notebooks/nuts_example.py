@@ -45,6 +45,7 @@ import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
+import numpy.typing as npt
 from blackjax.diagnostics import effective_sample_size, potential_scale_reduction
 from getdist import MCSamples, plots
 from getdist.gaussian_mixtures import GaussianND
@@ -73,7 +74,7 @@ z = np.linspace(1e-3, 3.0, 600)
 n_bar = 3.0 * (180.0 * 60.0 / np.pi) ** 2  # 3 per arcmin^2, per steradian
 
 
-def gaussian_nz(z0: float, sigma: float = 0.15) -> np.ndarray:
+def gaussian_nz(z0: float, sigma: float = 0.15) -> npt.NDArray:
     return np.exp(-0.5 * ((z - z0) / sigma) ** 2)
 
 

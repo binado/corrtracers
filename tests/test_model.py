@@ -5,6 +5,7 @@ from typing import Callable
 
 import jax
 import numpy as np
+import numpy.typing as npt
 import pytest
 from jax.flatten_util import ravel_pytree
 
@@ -18,7 +19,7 @@ ModelFactory = Callable[..., ct.Model]
 
 
 @pytest.fixture
-def ells() -> np.ndarray:
+def ells() -> npt.NDArray:
     return np.arange(2, 2 + N_ELL)
 
 
@@ -27,7 +28,7 @@ def make_tracers() -> TracerFactory:
     """Two galaxy bins and one BBH bin, inserted unsorted (``"g"`` before ``"bbh"``)."""
     z = np.linspace(1e-3, 2.5, 400)
 
-    def nz(z0: float, sigma: float) -> np.ndarray:
+    def nz(z0: float, sigma: float) -> npt.NDArray:
         return np.exp(-0.5 * ((z - z0) / sigma) ** 2)
 
     def factory(integrator: str = "fftlog", reverse_terms: bool = False) -> Tracers:
@@ -58,7 +59,7 @@ def make_tracers() -> TracerFactory:
 
 
 @pytest.fixture
-def make_model(ells: np.ndarray, make_tracers: TracerFactory) -> ModelFactory:
+def make_model(ells: npt.NDArray, make_tracers: TracerFactory) -> ModelFactory:
     """Model over ``make_tracers(integrator)``, or over ``tracers`` if given."""
 
     def factory(
@@ -75,7 +76,7 @@ def make_model(ells: np.ndarray, make_tracers: TracerFactory) -> ModelFactory:
     return factory
 
 
-def signal(model: ct.Model) -> np.ndarray:
+def signal(model: ct.Model) -> npt.NDArray:
     return np.asarray(jax.jit(model.cl)(model.default_params()).signal)
 
 
@@ -241,7 +242,7 @@ def distinct_bias_params(model: ct.Model) -> dict:
     return params
 
 
-def sum_slots(model: ct.Model, slot_spectra: np.ndarray) -> np.ndarray:
+def sum_slots(model: ct.Model, slot_spectra: npt.NDArray) -> npt.NDArray:
     """Sum ``(n_ell, n_slots, n_slots)`` over the slots of each observable."""
     mix = np.zeros((len(model.labels), len(model.slot_labels)))
     mix[model.slot_obs, np.arange(len(model.slot_labels))] = 1.0

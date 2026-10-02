@@ -9,6 +9,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.flatten_util import ravel_pytree
 from jax.typing import ArrayLike
@@ -66,7 +67,7 @@ class GaussianCovariance:
     f_sky: float | Mapping[str, float]
     ell_ranges: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
-    def f_sky_vector(self, labels: tuple[str, ...]) -> np.ndarray:
+    def f_sky_vector(self, labels: tuple[str, ...]) -> npt.NDArray:
         if isinstance(self.f_sky, (int, float, np.floating)):
             f = np.full(len(labels), float(self.f_sky))
         else:
@@ -85,7 +86,7 @@ class GaussianCovariance:
             raise ValueError(f"f_sky must be finite and in (0, 1], got {f}")
         return f
 
-    def f_sky_matrix(self, labels: tuple[str, ...]) -> np.ndarray:
+    def f_sky_matrix(self, labels: tuple[str, ...]) -> npt.NDArray:
         """``min(f_i, f_j)`` for every observable pair."""
         f = self.f_sky_vector(labels)
         return np.minimum(f[:, None], f[None, :])
@@ -128,17 +129,17 @@ class GaussianCovariance:
 class FisherResult:
     """Fisher matrix with parameter names."""
 
-    matrix: np.ndarray
+    matrix: npt.NDArray
     names: tuple[str, ...]
 
-    def covariance(self) -> np.ndarray:
+    def covariance(self) -> npt.NDArray:
         return np.linalg.inv(self.matrix)
 
     def errors(self) -> dict[str, float]:
         r"""Marginalised :math:`1\sigma` errors."""
         return dict(zip(self.names, np.sqrt(np.diag(self.covariance()))))
 
-    def _subset(self, keep: np.ndarray) -> tuple[np.ndarray, tuple[str, ...]]:
+    def _subset(self, keep: npt.NDArray) -> tuple[npt.NDArray, tuple[str, ...]]:
         idx = np.flatnonzero(keep)
         return idx, tuple(self.names[i] for i in idx)
 
@@ -171,7 +172,7 @@ class FisherResult:
 
 def observable_mask(
     labels: tuple[str, ...], observables: str | Sequence[str] | None
-) -> np.ndarray:
+) -> npt.NDArray:
     """Boolean ``(n_obs,)``: the labels matching the ``observables`` globs.
 
     ``None`` keeps every label; a glob set matching none of them raises

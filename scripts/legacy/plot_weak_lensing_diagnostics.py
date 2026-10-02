@@ -6,6 +6,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import numpy.typing as npt
 from corrtracers.correlations import AngularClIntegrator
 from corrtracers.integrator import LimberSourceTermIntegrator
 from corrtracers.observables import WeakLensing
@@ -16,8 +17,8 @@ from corrtracers.params import CosmologyParams
 
 
 def gaussian_dndz(
-    z: np.ndarray, z0: float, sigma_z: float, total_number: float
-) -> np.ndarray:
+    z: npt.NDArray, z0: float, sigma_z: float, total_number: float
+) -> npt.NDArray:
     """Return an unnormalized dN/dz with Gaussian shape and chosen total number."""
     profile = np.exp(-0.5 * ((z - z0) / sigma_z) ** 2)
     norm = float(np.trapezoid(profile, z))

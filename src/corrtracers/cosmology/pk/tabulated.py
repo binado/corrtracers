@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
@@ -50,7 +51,7 @@ class Tabulated:
         return self.bounds
 
     @classmethod
-    def from_ccl(cls, cosmo: Any, k: np.ndarray) -> Tabulated:
+    def from_ccl(cls, cosmo: Any, k: npt.NDArray) -> Tabulated:
         """Tabulate ``pyccl`` linear P(k) at ``z = 0`` (``k`` in 1/Mpc)."""
         k = np.asarray(k, dtype=float)
         return cls(k=jnp.asarray(k), pk=jnp.asarray(cosmo.linear_power(k, 1.0)))

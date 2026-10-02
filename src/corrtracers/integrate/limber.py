@@ -47,7 +47,7 @@ class Limber:
 
     is_limber = True
 
-    def k_grid(self) -> np.ndarray:
+    def k_grid(self) -> npt.NDArray:
         return np.geomspace(self.k_min, self.k_max, self.n_k)
 
     def prepare(self, grids: Grids) -> Grids:

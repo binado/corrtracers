@@ -30,6 +30,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - Parameters are `{"cosmo": {...}, "tracers": <tree like tracers>}` (`params["tracers"]["g"][0]["b"]` instead of `params["g"][0]["b"]`); `"cosmo"` is no longer a reserved tracer name, and Fisher names of a full `params` gain a `tracers.` prefix.
 - Tracer `terms` is a `{name: Term}` mapping (`{"density": ct.Density(), "rsd": ct.RSD()}`) instead of a tuple, stored with its names sorted; slot labels name the term (`g[3].terms.rsd` instead of `g[3].terms[1]`). A sequence raises `TypeError`. Defaults: `CMBLensing` `{"lensing": ...}`, `WeakLensing` `{"shear": ...}`, `PeculiarVelocity` `{"velocity": ...}`.
 - `GaussianCovariance.f_sky` and `ell_ranges` keys are label path prefixes (`"lsst"`, `"lsst.g"`, `"g[3]"`); the longest matching key wins, and a key naming a missing leaf under a present prefix raises `ValueError` (`GaussianCovariance.resolve_ell_ranges`).
+- NumPy array annotations use `numpy.typing.NDArray` (`npt.NDArray`) instead of `np.ndarray`, following the `utils.windows` convention; JAX-side inputs keep `jax.typing.ArrayLike`.
 
 ### Removed
 - numba kernels, CAMB/CLASS backends, `Kernel`/`Observable`/`Parameter`, survey loaders, `camb`/`numba`/`pydantic-settings`/`tomli`/`h5py` runtime dependencies, and the v0 test suite (to be rebuilt).

@@ -97,7 +97,9 @@ def canonical_terms(terms: Mapping[str, Term]) -> dict[str, Term]:
     return dict(sorted(terms.items()))
 
 
-def normalise_nz(z: npt.ArrayLike, nz: npt.ArrayLike) -> tuple[np.ndarray, np.ndarray]:
+def normalise_nz(
+    z: npt.ArrayLike, nz: npt.ArrayLike
+) -> tuple[npt.NDArray, npt.NDArray]:
     r"""Host-side check and :math:`\int n\, dz = 1` normalisation of a redshift distribution."""
     z = np.asarray(z, dtype=float)
     nz = np.asarray(nz, dtype=float)

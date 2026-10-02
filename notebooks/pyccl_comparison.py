@@ -41,6 +41,7 @@ import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
+import numpy.typing as npt
 import pyccl as ccl
 
 import corrtracers as ct
@@ -124,12 +125,12 @@ limber_integrator = ct.Limber(n_k=NPOINTS, k_min=float(K[0]), k_max=float(K[-1])
 fftlog_integrator = ct.FFTLog(n_chi=NPOINTS, bias=FFTLOG_BIAS)
 
 
-def gaussian_dndz(z: np.ndarray, z0: float, sigma_z: float) -> np.ndarray:
+def gaussian_dndz(z: npt.NDArray, z0: float, sigma_z: float) -> npt.NDArray:
     profile = np.exp(-0.5 * ((z - z0) / sigma_z) ** 2)
     return profile / np.trapezoid(profile, z)
 
 
-def relative_residual(values: np.ndarray, reference: np.ndarray) -> np.ndarray:
+def relative_residual(values: npt.NDArray, reference: npt.NDArray) -> npt.NDArray:
     return np.divide(
         values - reference,
         reference,
@@ -138,18 +139,18 @@ def relative_residual(values: np.ndarray, reference: np.ndarray) -> np.ndarray:
     )
 
 
-def positive_residual_mask(residual: np.ndarray) -> np.ndarray:
+def positive_residual_mask(residual: npt.NDArray) -> npt.NDArray:
     return np.isfinite(residual) & (np.abs(residual) > 0.0)
 
 
-def positive_mask(*arrays: np.ndarray) -> np.ndarray:
+def positive_mask(*arrays: npt.NDArray) -> npt.NDArray:
     mask = np.ones_like(arrays[0], dtype=bool)
     for array in arrays:
         mask &= np.isfinite(array) & (array > 0.0)
     return mask
 
 
-def summarize_residuals(name: str, residual: np.ndarray) -> None:
+def summarize_residuals(name: str, residual: npt.NDArray) -> None:
     mask = np.isfinite(residual)
     print(
         f"{name}:",
@@ -158,15 +159,17 @@ def summarize_residuals(name: str, residual: np.ndarray) -> None:
     )
 
 
-def summarize_comparison(name: str, values: np.ndarray, reference: np.ndarray) -> None:
+def summarize_comparison(
+    name: str, values: npt.NDArray, reference: npt.NDArray
+) -> None:
     mask = positive_mask(values, reference)
     summarize_residuals(name, relative_residual(values[mask], reference[mask]))
 
 
 def plot_curves_with_residuals(
     axes: tuple[plt.Axes, plt.Axes],
-    x: np.ndarray,
-    arrays: tuple[np.ndarray, np.ndarray],
+    x: npt.NDArray,
+    arrays: tuple[npt.NDArray, npt.NDArray],
     labels: tuple[str, str],
     *,
     ylabel: str,
@@ -203,7 +206,7 @@ def plot_curves_with_residuals(
     ax_residual.grid(alpha=0.3)
 
 
-def transfer_ratio_density_to_weyl(z: np.ndarray) -> np.ndarray:
+def transfer_ratio_density_to_weyl(z: npt.NDArray) -> npt.NDArray:
     z_j = jnp.asarray(z)
     t_density = state.transfer(ct.Transfer.DENSITY, 1.0, z_j)
     t_weyl = state.transfer(ct.Transfer.WEYL, 1.0, z_j)
@@ -211,20 +214,20 @@ def transfer_ratio_density_to_weyl(z: np.ndarray) -> np.ndarray:
 
 
 def convert_lensing_kernel_to_corrtracers_window(
-    kernel: np.ndarray,
-    z: np.ndarray,
-) -> np.ndarray:
+    kernel: npt.NDArray,
+    z: npt.NDArray,
+) -> npt.NDArray:
     return kernel * transfer_ratio_density_to_weyl(z)
 
 
 def radial_window(
     tracer: ct.Tracer,
     term: ct.Term,
-    chi: np.ndarray,
+    chi: npt.NDArray,
     p: dict | None = None,
     *,
     limber: bool = True,
-) -> np.ndarray:
+) -> npt.NDArray:
     if p is None:
         p = tracer.default_params()
     chi_j = jnp.asarray(chi)
@@ -250,8 +253,8 @@ class BaseTracerComparison:
         *,
         tracer: ct.Tracer,
         tracer_pyccl: Any,
-        chi: np.ndarray,
-        z: np.ndarray,
+        chi: npt.NDArray,
+        z: npt.NDArray,
         chi_min: float,
         tracer_label: str,
         window_ylabel: str,
@@ -277,22 +280,22 @@ class BaseTracerComparison:
             fftlog_integrator = ct.FFTLog(n_chi=NPOINTS, bias=FFTLOG_BIAS)
         self.limber_integrator = limber_integrator
         self.fftlog_integrator = fftlog_integrator
-        self._window_cache: tuple[np.ndarray, np.ndarray] | None = None
-        self._cl_cache: dict[str, np.ndarray] = {}
+        self._window_cache: tuple[npt.NDArray, npt.NDArray] | None = None
+        self._cl_cache: dict[str, npt.NDArray] = {}
 
     def corrtracers_window_transform(
-        self, window: np.ndarray, chi: np.ndarray
-    ) -> np.ndarray:
+        self, window: npt.NDArray, chi: npt.NDArray
+    ) -> npt.NDArray:
         del chi
         return window
 
     def pyccl_window_transform(
-        self, kernel: np.ndarray, chi: np.ndarray, z: np.ndarray
-    ) -> np.ndarray:
+        self, kernel: npt.NDArray, chi: npt.NDArray, z: npt.NDArray
+    ) -> npt.NDArray:
         del chi, z
         return kernel
 
-    def build_window_comparison(self) -> tuple[np.ndarray, np.ndarray]:
+    def build_window_comparison(self) -> tuple[npt.NDArray, npt.NDArray]:
         if self._window_cache is None:
             window_corrtracers = self.corrtracers_window_transform(
                 radial_window(
@@ -308,7 +311,7 @@ class BaseTracerComparison:
             self._window_cache = (window_corrtracers, window_pyccl)
         return self._window_cache
 
-    def compute_corrtracers_cl(self, *, method: str) -> np.ndarray:
+    def compute_corrtracers_cl(self, *, method: str) -> npt.NDArray:
         if method not in self._cl_cache:
             integrator: ct.Limber | ct.FFTLog = self.limber_integrator
             if method == "fftlog":
@@ -327,7 +330,7 @@ class BaseTracerComparison:
             self._cl_cache[method] = np.asarray(cl["t[0]", "t[0]"])
         return self._cl_cache[method]
 
-    def compute_pyccl_cl(self, *, non_limber: bool) -> np.ndarray:
+    def compute_pyccl_cl(self, *, non_limber: bool) -> npt.NDArray:
         cache_key = "pyccl_fftlog" if non_limber else "pyccl_limber"
         if cache_key not in self._cl_cache:
             kwargs: dict[str, float | int] = {"l_limber": 0}
@@ -591,13 +594,13 @@ class WeakLensingComparison(BaseTracerComparison):
         )
 
     def corrtracers_window_transform(
-        self, window: np.ndarray, chi: np.ndarray
-    ) -> np.ndarray:
+        self, window: npt.NDArray, chi: npt.NDArray
+    ) -> npt.NDArray:
         return window * chi**2
 
     def pyccl_window_transform(
-        self, kernel: np.ndarray, chi: np.ndarray, z: np.ndarray
-    ) -> np.ndarray:
+        self, kernel: npt.NDArray, chi: npt.NDArray, z: npt.NDArray
+    ) -> npt.NDArray:
         del chi
         return convert_lensing_kernel_to_corrtracers_window(kernel, z)
 
@@ -808,7 +811,7 @@ galaxy_clustering_comparison.plot_angular_cls_method_comparison()
 class CMBLensingComparison(BaseTracerComparison):
     def __init__(
         self,
-        z: np.ndarray,
+        z: npt.NDArray,
         *,
         limber_integrator: ct.Limber | None = None,
         fftlog_integrator: ct.FFTLog | None = None,
@@ -833,13 +836,13 @@ class CMBLensingComparison(BaseTracerComparison):
         )
 
     def corrtracers_window_transform(
-        self, window: np.ndarray, chi: np.ndarray
-    ) -> np.ndarray:
+        self, window: npt.NDArray, chi: npt.NDArray
+    ) -> npt.NDArray:
         return window * chi**2
 
     def pyccl_window_transform(
-        self, kernel: np.ndarray, chi: np.ndarray, z: np.ndarray
-    ) -> np.ndarray:
+        self, kernel: npt.NDArray, chi: npt.NDArray, z: npt.NDArray
+    ) -> npt.NDArray:
         del chi
         return convert_lensing_kernel_to_corrtracers_window(kernel, z)
 

@@ -6,6 +6,7 @@ from typing import Any, Callable, Sequence
 
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax import Array
 from jax.typing import ArrayLike
 
@@ -13,12 +14,12 @@ from corrtracers.fisher import GaussianCovariance, observable_mask
 from corrtracers.model import Cl
 
 
-def _pairs(n_obs: int) -> tuple[np.ndarray, np.ndarray]:
+def _pairs(n_obs: int) -> tuple[npt.NDArray, npt.NDArray]:
     """Indices ``(a, b)`` of the unique pairs ``a <= b``, row by row."""
     return np.triu_indices(n_obs)
 
 
-def knox_covariance(total: ArrayLike, ells: ArrayLike, f_sky: ArrayLike) -> np.ndarray:
+def knox_covariance(total: ArrayLike, ells: ArrayLike, f_sky: ArrayLike) -> npt.NDArray:
     r"""Gaussian (Knox) covariance of the unique-pair spectra.
 
     .. math::
@@ -63,8 +64,8 @@ def knox_covariance(total: ArrayLike, ells: ArrayLike, f_sky: ArrayLike) -> np.n
 
 
 def _masked_precision(
-    cov: np.ndarray, active: np.ndarray, ells: np.ndarray
-) -> np.ndarray:
+    cov: npt.NDArray, active: npt.NDArray, ells: npt.NDArray
+) -> npt.NDArray:
     """Inverse of ``cov`` on the active pairs of each multipole, zero elsewhere.
 
     Inactive rows and columns are replaced by the identity before the batched

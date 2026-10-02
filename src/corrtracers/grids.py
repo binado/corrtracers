@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 import numpy as np
+import numpy.typing as npt
 
 A_MIN = 1e-4
 Z_MIN = 1e-3
@@ -28,9 +29,9 @@ class Grids:
         (``None`` for FFTLog, whose k grid depends on :math:`\ell`).
     """
 
-    lna: np.ndarray
-    chi: np.ndarray | None = None
-    k: np.ndarray | None = None
+    lna: npt.NDArray
+    chi: npt.NDArray | None = None
+    k: npt.NDArray | None = None
 
     @classmethod
     def background_only(cls, n_lna: int = 2048, a_min: float = A_MIN) -> Grids:
@@ -39,5 +40,5 @@ class Grids:
     def with_chi(self, chi_min: float, chi_max: float, n_chi: int) -> Grids:
         return replace(self, chi=np.geomspace(chi_min, chi_max, n_chi))
 
-    def with_k(self, k: np.ndarray | None) -> Grids:
+    def with_k(self, k: npt.NDArray | None) -> Grids:
         return replace(self, k=k)
