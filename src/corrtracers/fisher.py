@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from numbers import Real
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -68,7 +67,7 @@ class GaussianCovariance:
     ell_ranges: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     def f_sky_vector(self, labels: tuple[str, ...]) -> np.ndarray:
-        if isinstance(self.f_sky, Real):
+        if isinstance(self.f_sky, (int, float, np.floating)):
             f = np.full(len(labels), float(self.f_sky))
         else:
             f_values = []
