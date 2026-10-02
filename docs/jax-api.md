@@ -147,7 +147,7 @@ theta = {
 }
 cov = ct.GaussianCovariance(
     f_sky={"g": 0.4, "bbh": 1.0, "kappa": 0.4, "v": 0.4},
-    ell_ranges={"kappa": (8, 500), "bbh": (2, 100)},
+    ell_ranges={"kappa": (8, 500), "bbh": (2, 100), "bbh[0]": (2, 50)},
 )
 
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
@@ -370,6 +370,11 @@ def fisher(cl_fn, theta, cov: GaussianCovariance, *, differentiate_noise=True) -
 
 - f_sky per observable pair is the **min** of the two tracers' f_sky (as in v0,
   `_fisher_matrix_trace`).
+- `ell_ranges` is keyed by label (`"bbh[0]"`) or group (`"bbh"`): an observable
+  takes its label's range, else its group's, else every ℓ. A label key that
+  names a missing bin of a present group raises; keys of groups absent from the
+  labels are ignored (one `cov` serves spectra sliced to a group). `f_sky` is
+  keyed by group only.
 - Per-observable ℓ ranges become a boolean pair mask per ℓ. Outside an
   observable's range its row and column of C are replaced by the identity and its
   derivatives by zero; the trace then reduces to the active block with fixed
