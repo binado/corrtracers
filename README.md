@@ -93,7 +93,7 @@ Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers
 
 ## Validation
 
-`notebooks/pyccl_comparison.py` compares C_ℓ against CCL (Limber and exact non-Limber) for density, RSD, magnification, shear, PNG and CMB lensing. `scripts/compare_v0_v1_fisher.py` compares Fisher forecasts with v0.
+`notebooks/pyccl_comparison.py` compares C_ℓ against CCL (Limber and exact non-Limber) for density, RSD, magnification, shear, PNG and CMB lensing. `notebooks/pk_comparison.py` compares linear P(k) and its derivatives (Eisenstein–Hu, CosmoPower-JAX) against CAMB. `scripts/compare_v0_v1_fisher.py` compares Fisher forecasts with v0.
 
 ## Development
 

@@ -5,6 +5,7 @@
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
 ### Added
+- `notebooks/pk_comparison.py`: P(k) and ∂P/∂{H0, Ωm, A_s, n_s} for Eisenstein–Hu and CosmoPower-JAX against CAMB (finite differences).
 - `Model.cl(params)`: a pure, jit/grad/vmap-safe function returning `Cl`.
 - Flat-ΛCDM background and growth in JAX; `EisensteinHu`, `Tabulated` and `CosmoPowerJAX` (extra `emulator`) power spectra.
 - Terms `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`; tracers `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`; `noise` and `beam` modules.
