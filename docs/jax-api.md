@@ -49,7 +49,7 @@ static metadata in `meta_fields`, and free functions over plan-like objects.
 | Beam | multiplies the **signal only**; noise is added unconvolved (as in v0) |
 | Fisher sky fraction | per observable pair, **min** of the two tracers' f_sky (as in v0) |
 | Fisher ℓ ranges | identity padding of C and zero padding of ∂C outside each observable's range, then a plain `jnp.linalg.inv` per ℓ |
-| Compilation | `ct.fisher` is one `jax.jit`; compile is paid once per set of shapes and reused through the persistent compilation cache |
+| Compilation | `ct.jacobian` is one `jax.jit` and the trace assembly another; compile is paid once per set of shapes and reused through the persistent compilation cache |
 | numba, CAMB/CLASS, v0 classes | retired |
 | Precision | `jax_enable_x64` is **checked** at `Model` construction (raises if disabled), never set on import |
 
@@ -375,16 +375,40 @@ slot labels (`cl["g[0].terms.density", "g[0].terms.rsd"]`) and the noise is zero
 ### 5.8 Fisher
 
 ```python
-def fisher(cl_fn, theta, cov: GaussianCovariance, *, differentiate_noise=True) -> FisherResult:
+def jacobian(cl_fn, theta, *, differentiate_noise=True):
     flat, unravel = ravel_pytree(theta)
-    cl = cl_fn(theta)
-    J = jax.jacfwd(lambda x: total(cl_fn(unravel(x))))(flat)     # (ℓ, i, j, P)
-    m = cov.pair_mask(cl.ells)                                    # (ℓ, i, j) bool
-    C = jnp.where(m, cl.total, jnp.eye(n_obs))                    # identity padding
+    J, C = jax.jacfwd(lambda x: total(cl_fn(unravel(x))), has_aux=True)(flat)
+    return C, J, ells, labels, names                              # J: (ℓ, i, j, P)
+
+def fisher_from_jacobian(jac, cov: GaussianCovariance, *, observables=None) -> FisherResult:
+    C, J, ells, labels, names = jac
+    keep = select(labels, *observables)                           # (i,) bool, globs
+    m = cov.pair_mask(ells, labels) & keep[:, None] & keep[None]  # (ℓ, i, j) bool
+    C = jnp.where(m, C, jnp.eye(n_obs))                           # identity padding
     dC = jnp.where(m[..., None], J, 0.0)                          # zero padding
     Cinv = jnp.linalg.inv(C)                                      # plain inverse
     F = ½ Σ_ℓ (2ℓ+1) f_sky[i, j] Tr[C⁻¹ ∂_a C C⁻¹ ∂_b C]          # one einsum
+
+def fisher(cl_fn, theta, cov, *, differentiate_noise=True) -> FisherResult:
+    return fisher_from_jacobian(jacobian(cl_fn, theta, ...), cov)
 ```
+
+The Jacobian is the expensive part; the assembly is a few small inverses and
+einsums per ℓ. Computing it once serves every subset of observables, e.g. the
+auto- and joint forecasts of two surveys:
+
+```python
+J = ct.jacobian(lambda th: model.cl(reparam(th)), theta)
+joint = ct.fisher_from_jacobian(J, cov)
+gg = ct.fisher_from_jacobian(J, cov, observables="g*").fix("b_bbh*")
+bb = ct.fisher_from_jacobian(J, cov, observables="bbh*").fix("b_g*")
+```
+
+Slicing `Cl` inside `cl_fn` instead would rerun `jacfwd` through the whole model
+for each subset. A subset leaves the rows of parameters that only affect excluded
+observables at zero, hence the `fix`. `observables` are `fnmatch` globs, in which
+brackets form a character class: one bin is `"g[[]0]"`, and `"g[*]"` matches
+nothing (which raises).
 
 - f_sky per observable pair is the **min** of the two tracers' f_sky (as in v0,
   `_fisher_matrix_trace`).
@@ -398,10 +422,11 @@ def fisher(cl_fn, theta, cov: GaussianCovariance, *, differentiate_noise=True) -
   derivatives by zero; the trace then reduces to the active block with fixed
   shapes. The matrices are ~10×10, so a plain inverse is used; the stabilised
   Cholesky/equilibration path of v0 is dropped.
-- `fisher` wraps the Jacobian and the trace in a single `jax.jit`. Compile time
-  scales with the number of slots, not with the number of multipoles (the
-  `lax.map` body is compiled once), and the persistent compilation cache makes
-  reruns with the same shapes free.
+- `jacobian` is a single `jax.jit`. Compile time scales with the number of
+  slots, not with the number of multipoles (the `lax.map` body is compiled once),
+  and the persistent compilation cache makes reruns with the same shapes free.
+  The assembly is a second, cheap `jax.jit`; observable subsets are masks, so
+  shapes stay fixed and it compiles once for all of them.
 - `differentiate_noise=False` wraps the noise in `stop_gradient` to reproduce v0.
 - `FisherResult`: `matrix`, `names`, `covariance()`, `errors()`,
   `marginalize(*globs)`, `fix(*globs)`, `add_prior(...)`, `to_file`/`from_file`.
@@ -539,6 +564,8 @@ classDiagram
     }
     class fisher {
         <<function>>
+        +jacobian(cl_fn, theta) tuple
+        +fisher_from_jacobian(jac, cov, observables) FisherResult
         +fisher(cl_fn, theta, cov) FisherResult
     }
 
@@ -594,7 +621,8 @@ flowchart LR
     end
     integ --> src
     pair --> cl["Cl (signal, noise)"]
-    cl --> fisher["ct.fisher<br/>jacfwd + Gaussian trace"]
+    cl --> jac["ct.jacobian<br/>jacfwd (once)"]
+    jac --> fisher["ct.fisher_from_jacobian<br/>Gaussian trace per subset"]
     fisher --> F["FisherResult"]
 ```
 
@@ -676,7 +704,7 @@ src/corrtracers/
   bias.py  noise.py  beam.py
   integrate/          limber.py  fftlog.py
   model.py            # Model, Cl, slot/observable indexing
-  fisher.py           # GaussianCovariance, fisher, FisherResult
+  fisher.py           # GaussianCovariance, jacobian, fisher_from_jacobian, fisher, FisherResult
   params.py           # tree paths, globs, ravel with names
   utils/windows.py    # host-side helpers, e.g. get_distribution_bins
 ```

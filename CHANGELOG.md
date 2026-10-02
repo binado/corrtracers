@@ -11,6 +11,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - `Limber` and `FFTLog` (via `fftloggin>=0.6`, whose `Padding` extends the log-χ grid) integrators.
 - `Model.cl_slots(params)`: slot-level (per-term) spectra `(n_ell, n_slots, n_slots)` labelled by `slot_labels`, for C_ℓ decompositions; summed per observable they give `Model.cl(params).signal`. Noise excluded.
 - `ct.fisher`: Fisher matrices from `jax.jacfwd`, with `GaussianCovariance` and `FisherResult` (`marginalize`, `fix`, `add_prior`, `.npz` I/O).
+- `ct.jacobian` and `ct.fisher_from_jacobian`: compute the C_ℓ Jacobian once and assemble Fisher matrices for several observable subsets selected by glob (`observables="g*"`); `ct.fisher` is built on them.
 
 ### Changed (convention differences from v0)
 - **PNG** uses the standard scale-dependent bias `Δb = 2δ_c(b−p) f_NL · 3Ω_m H0² / (2k² T(k) D_md(z))` instead of v0's Weyl-potential proxy.

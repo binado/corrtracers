@@ -144,3 +144,82 @@ def test_pair_mask_keys_of_absent_group_are_ignored(ells: np.ndarray) -> None:
         F_SKY, ell_ranges={"kappa": (8, 500), "kappa[0]": (8, 100)}
     )
     assert np.asarray(cov.pair_mask(ells, LABELS)).all()
+
+
+def sliced(cl_fn: ClFn, keep: tuple[str, ...]) -> ClFn:
+    """``cl_fn`` restricted to the observables ``keep``."""
+    idx = np.array([LABELS.index(lbl) for lbl in keep])
+
+    def fn(theta: dict) -> ct.Cl:
+        cl = cl_fn(theta)
+        return ct.Cl(
+            signal=cl.signal[:, idx][:, :, idx],
+            noise=cl.noise[:, idx],
+            ells=cl.ells,
+            labels=keep,
+        )
+
+    return fn
+
+
+RANGES = [{}, {"g": (5, 20), "g[1]": (8, 12), "bbh[0]": (3, 15)}]
+RANGE_IDS = ["all", "per-label"]
+
+
+def test_jacobian_shapes_labels_names(
+    cl_fn: ClFn, theta: dict, ells: np.ndarray
+) -> None:
+    total, derivatives, jac_ells, labels, names = ct.jacobian(cl_fn, theta)
+    assert total.shape == (len(ells), 3, 3)
+    assert derivatives.shape == (len(ells), 3, 3, 4)
+    np.testing.assert_array_equal(jac_ells, ells)
+    assert labels == LABELS
+    assert names == ("a[0]", "a[1]", "a[2]", "s")
+    np.testing.assert_array_equal(total, cl_fn(theta).total)
+
+
+@pytest.mark.parametrize("ell_ranges", RANGES, ids=RANGE_IDS)
+def test_fisher_from_jacobian_subsets_equal_sliced_fisher(
+    cl_fn: ClFn, theta: dict, ell_ranges: dict
+) -> None:
+    cov = ct.GaussianCovariance(F_SKY, ell_ranges=ell_ranges)
+    jac = ct.jacobian(cl_fn, theta)
+    for glob, keep in [("g*", ("g[0]", "g[1]")), ("bbh*", ("bbh[0]",))]:
+        np.testing.assert_allclose(
+            ct.fisher_from_jacobian(jac, cov, observables=glob).matrix,
+            ct.fisher(sliced(cl_fn, keep), theta, cov).matrix,
+            rtol=1e-12,
+        )
+
+
+def test_fisher_from_jacobian_excluded_parameter_has_zero_row(
+    cl_fn: ClFn, theta: dict
+) -> None:
+    jac = ct.jacobian(cl_fn, theta)
+    gg = ct.fisher_from_jacobian(jac, ct.GaussianCovariance(F_SKY), observables="g*")
+    s = gg.names.index("s")  # only scales bbh[0]
+    assert not gg.matrix[s].any() and not gg.matrix[:, s].any()
+    assert gg.fix("s").names == ("a[0]", "a[1]", "a[2]")
+
+
+@pytest.mark.parametrize(
+    "a, b",
+    [("g*", ("g[[]0]", "g[[]1]")), ("*", None)],
+    ids=["group-vs-bins", "star-vs-none"],
+)
+def test_fisher_from_jacobian_equivalent_globs(
+    cl_fn: ClFn, theta: dict, a: str, b: tuple[str, ...] | None
+) -> None:
+    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g[1]": (8, 12)})
+    jac = ct.jacobian(cl_fn, theta)
+    np.testing.assert_array_equal(
+        ct.fisher_from_jacobian(jac, cov, observables=a).matrix,
+        ct.fisher_from_jacobian(jac, cov, observables=b).matrix,
+    )
+
+
+def test_fisher_from_jacobian_no_match_raises(cl_fn: ClFn, theta: dict) -> None:
+    jac = ct.jacobian(cl_fn, theta)
+    # fnmatch reads "[*]" as a character class, so this matches no label.
+    with pytest.raises(ValueError, match="match none of the labels"):
+        ct.fisher_from_jacobian(jac, ct.GaussianCovariance(F_SKY), observables="g[*]")
