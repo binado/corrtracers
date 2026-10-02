@@ -33,7 +33,7 @@ tracers = {
         ct.NumberCounts(
             z,
             nz,
-            terms=(ct.Density(), ct.RSD(), ct.PNG()),
+            terms={"density": ct.Density(), "rsd": ct.RSD(), "png": ct.PNG()},
             bias=ct.bias.Linear(1.2),
             noise=ct.noise.Shot(n_bar=1e7),
         )

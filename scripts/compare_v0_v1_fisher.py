@@ -117,7 +117,7 @@ def run_v1(out: Path) -> None:
             ct.NumberCounts(
                 Z,
                 s.dn_dz,
-                (ct.Density(), ct.PNG(1.0)),
+                {"density": ct.Density(), "png": ct.PNG(1.0)},
                 ct.bias.Linear(s.bias),
                 noise=ct.noise.Shot(s.n_bar),
             )
@@ -135,7 +135,7 @@ def run_v1(out: Path) -> None:
             ct.NumberCounts(
                 Z,
                 s.dn_dz,
-                (ct.Density(), ct.PNG(1.0)),
+                {"density": ct.Density(), "png": ct.PNG(1.0)},
                 ct.bias.Linear(s.bias),
                 noise=ct.noise.Shot(s.n_bar),
             )

@@ -2,7 +2,7 @@ r"""Tracer base class: one field on the sky, one row/column of the :math:`C_\ell
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping
 
 import jax.numpy as jnp
 import numpy as np
@@ -18,11 +18,14 @@ class Tracer:
     """Base class for tracers.
 
     Subclasses are frozen, registered dataclasses with (at least) the attributes
-    ``terms``, ``noise`` and ``beam``. Each term contributes one *slot*; the
-    model later mixes the slots of a tracer into its observable.
+    ``terms``, ``noise`` and ``beam``. ``terms`` maps a name to each
+    :class:`~corrtracers.terms.Term` and is stored with its names sorted (see
+    :func:`canonical_terms`). Each term contributes one *slot*, labelled by its
+    name (``g[0].terms.rsd``); the model later mixes the slots of a tracer into
+    its observable.
     """
 
-    terms: tuple[Term, ...]
+    terms: Mapping[str, Term]
     noise: Any
     beam: Any
 
@@ -47,7 +50,7 @@ class Tracer:
         sel = self.selection(chi, z, state)
         bias = self.bias_at(z, state, p)
         rows = []
-        for term in self.terms:
+        for term in self.terms.values():
             w = term.window(chi, state, sel, bias, limber=limber)
             _, z_part = state.transfer_factors(term.transfer)
             rows.append(w * z_part(z))
@@ -64,6 +67,31 @@ class Tracer:
         if self.beam is None:
             return jnp.ones_like(ells)
         return self.beam(ells)
+
+
+def canonical_terms(terms: Mapping[str, Term]) -> dict[str, Term]:
+    """Check a ``{name: Term}`` mapping and return it with its names sorted.
+
+    Sorted is the order ``jax.tree_util`` visits dict keys, so the slots (one per
+    term) do not depend on insertion order.
+
+    Raises
+    ------
+    TypeError
+        If ``terms`` is not a mapping, a name is not a non-empty string, or a
+        value is not a :class:`~corrtracers.terms.Term`.
+    """
+    if not isinstance(terms, Mapping):
+        raise TypeError(
+            "terms must map names to Terms, e.g. "
+            f'terms={{"density": ct.Density()}}; got {type(terms).__name__}'
+        )
+    for name, term in terms.items():
+        if not (isinstance(name, str) and name):
+            raise TypeError(f"term names must be non-empty strings, got {name!r}")
+        if not isinstance(term, Term):
+            raise TypeError(f"terms[{name!r}] must be a Term, got {term!r}")
+    return dict(sorted(terms.items()))
 
 
 def normalise_nz(z: npt.ArrayLike, nz: npt.ArrayLike) -> tuple[np.ndarray, np.ndarray]:
