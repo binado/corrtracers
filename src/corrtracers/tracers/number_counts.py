@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Mapping
 
 from jax import Array
 from jax.tree_util import register_dataclass
@@ -15,6 +16,7 @@ from corrtracers.noise import Noise
 from corrtracers.terms import Term
 from corrtracers.tracers.base import (
     Tracer,
+    canonical_terms,
     normalise_nz,
     nz_selection,
     nz_support_max,
@@ -35,7 +37,8 @@ class NumberCounts(Tracer):
     z, nz
         Redshift grid and (unnormalised) distribution.
     terms
-        Contributions to the kernel, one slot each.
+        Named contributions to the kernel, one slot each, e.g.
+        ``{"density": Density(), "rsd": RSD()}``.
     bias
         Bias model.
     noise, beam
@@ -44,7 +47,7 @@ class NumberCounts(Tracer):
 
     z: ArrayLike
     nz: ArrayLike
-    terms: tuple[Term, ...]
+    terms: Mapping[str, Term]
     bias: Bias
     noise: Noise | None = None
     beam: Beam | None = None
@@ -53,7 +56,7 @@ class NumberCounts(Tracer):
         z, nz = normalise_nz(self.z, self.nz)
         object.__setattr__(self, "z", z)
         object.__setattr__(self, "nz", nz)
-        object.__setattr__(self, "terms", tuple(self.terms))
+        object.__setattr__(self, "terms", canonical_terms(self.terms))
 
     @property
     def z_max(self) -> float:

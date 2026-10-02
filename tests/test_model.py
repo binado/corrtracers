@@ -28,11 +28,14 @@ def make_tracers() -> TracerFactory:
     def nz(z0: float, sigma: float) -> np.ndarray:
         return np.exp(-0.5 * ((z - z0) / sigma) ** 2)
 
-    def factory(integrator: str = "fftlog") -> Tracers:
+    def factory(integrator: str = "fftlog", reverse_terms: bool = False) -> Tracers:
+        terms: dict[str, ct.Term]
         if integrator == "limber":
-            terms: tuple[ct.Term, ...] = (ct.Density(), ct.Magnification(s=0.3))
-        else:
-            terms = (ct.Density(), ct.RSD(), ct.PNG())
+            terms = {"density": ct.Density(), "magnification": ct.Magnification(s=0.3)}
+        else:  # inserted unsorted: stored as density, png, rsd
+            terms = {"density": ct.Density(), "rsd": ct.RSD(), "png": ct.PNG()}
+        if reverse_terms:
+            terms = dict(reversed(terms.items()))
         return {
             "g": [
                 ct.NumberCounts(z, nz(z0, 0.1), terms=terms, bias=ct.bias.Linear(1.5))
@@ -42,7 +45,7 @@ def make_tracers() -> TracerFactory:
                 ct.NumberCounts(
                     z,
                     nz(0.8, 0.3),
-                    terms=(ct.Density(),),
+                    terms={"density": ct.Density()},
                     bias=ct.bias.Linear(2.0),
                     beam=ct.beam.SkyLocalization(area_deg2=20.0),
                 )
@@ -103,19 +106,46 @@ def test_model_groups_inserted_unsorted_slot_obs_sorted(
 
 def test_model_slot_labels_name_tracer_and_term(make_model: ModelFactory) -> None:
     assert make_model().slot_labels == (
-        "bbh[0].terms[0]",
-        "g[0].terms[0]",
-        "g[0].terms[1]",
-        "g[0].terms[2]",
-        "g[1].terms[0]",
-        "g[1].terms[1]",
-        "g[1].terms[2]",
+        "bbh[0].terms.density",
+        "g[0].terms.density",
+        "g[0].terms.png",
+        "g[0].terms.rsd",
+        "g[1].terms.density",
+        "g[1].terms.png",
+        "g[1].terms.rsd",
     )
 
 
 def test_model_slot_terms_follow_tracer_terms(make_model: ModelFactory) -> None:
     kinds = [type(t) for t in make_model().slot_terms]
-    assert kinds == [ct.Density] + [ct.Density, ct.RSD, ct.PNG] * 2
+    assert kinds == [ct.Density] + [ct.Density, ct.PNG, ct.RSD] * 2
+
+
+def test_model_reversed_term_insertion_same_slot_labels(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    flipped = make_model(tracers=make_tracers(reverse_terms=True))
+    assert flipped.slot_labels == make_model().slot_labels
+
+
+@pytest.mark.parametrize("integrator", ["limber", "fftlog"])
+def test_cl_reversed_term_insertion_same_signal(
+    make_model: ModelFactory, make_tracers: TracerFactory, integrator: str
+) -> None:
+    flipped = make_model(
+        integrator, tracers=make_tracers(integrator, reverse_terms=True)
+    )
+    np.testing.assert_array_equal(signal(flipped), signal(make_model(integrator)))
+
+
+def test_tracer_terms_sequence_raises() -> None:
+    with pytest.raises(TypeError, match="terms must map names to Terms"):
+        ct.CMBLensing(terms=(ct.Lensing(),))  # type: ignore[arg-type]
+
+
+def test_tracer_terms_non_term_value_raises() -> None:
+    with pytest.raises(TypeError, match=r"terms\['lensing'\] must be a Term"):
+        ct.CMBLensing(terms={"lensing": 1.0})  # type: ignore[dict-item]
 
 
 def test_model_reversed_group_insertion_same_slot_labels(

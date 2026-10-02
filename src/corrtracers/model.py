@@ -82,7 +82,7 @@ def _flatten_slots(
     obs
         Observable index of each slot (sorted).
     labels
-        Slot labels such as ``"g[3].terms[1]"``.
+        Slot labels such as ``"g[3].terms.rsd"``.
     """
     assert list(tracers) == sorted(tracers)
     offsets = dict(zip(tracers, np.cumsum([0, *map(len, tracers.values())])))
@@ -172,7 +172,7 @@ class Model:
 
         self.slot_terms, self.slot_obs, self.slot_labels = _flatten_slots(self.tracers)
         # Window rows follow `Tracer.windows`, which iterates `tracer.terms`.
-        window_order = [term for t in self._observables for term in t.terms]
+        window_order = [term for t in self._observables for term in t.terms.values()]
         assert len(window_order) == len(self.slot_terms) and all(
             a is b for a, b in zip(window_order, self.slot_terms)
         )

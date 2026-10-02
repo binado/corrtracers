@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Mapping
 
 from jax import Array
 from jax.tree_util import register_dataclass
@@ -14,6 +15,7 @@ from corrtracers.noise import VelocityShot
 from corrtracers.terms import Term, Velocity
 from corrtracers.tracers.base import (
     Tracer,
+    canonical_terms,
     normalise_nz,
     nz_selection,
     nz_support_max,
@@ -30,7 +32,7 @@ class PeculiarVelocity(Tracer):
     z, nz
         Redshift grid and (unnormalised) distribution.
     terms
-        Defaults to :class:`~corrtracers.terms.Velocity`.
+        Defaults to ``{"velocity": Velocity()}``.
     noise
         :class:`~corrtracers.noise.VelocityShot`; its :math:`\langle\chi\rangle` uses this tracer's
         ``n(z)`` and the current cosmology. ``None`` means no noise.
@@ -38,7 +40,7 @@ class PeculiarVelocity(Tracer):
 
     z: ArrayLike
     nz: ArrayLike
-    terms: tuple[Term, ...] = field(default_factory=lambda: (Velocity(),))
+    terms: Mapping[str, Term] = field(default_factory=lambda: {"velocity": Velocity()})
     noise: VelocityShot | None = None
     beam: Beam | None = None
 
@@ -46,7 +48,7 @@ class PeculiarVelocity(Tracer):
         z, nz = normalise_nz(self.z, self.nz)
         object.__setattr__(self, "z", z)
         object.__setattr__(self, "nz", nz)
-        object.__setattr__(self, "terms", tuple(self.terms))
+        object.__setattr__(self, "terms", canonical_terms(self.terms))
 
     @property
     def z_max(self) -> float:

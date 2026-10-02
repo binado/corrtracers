@@ -295,7 +295,9 @@ class BaseTracerComparison:
     def build_window_comparison(self) -> tuple[np.ndarray, np.ndarray]:
         if self._window_cache is None:
             window_corrtracers = self.corrtracers_window_transform(
-                radial_window(self.tracer, self.tracer.terms[0], self.chi),
+                radial_window(
+                    self.tracer, next(iter(self.tracer.terms.values())), self.chi
+                ),
                 self.chi,
             )
             window_pyccl = self.pyccl_window_transform(
@@ -657,11 +659,11 @@ class GalaxyClusteringComparison(BaseTracerComparison):
         fftlog_integrator: ct.FFTLog | None = None,
     ) -> None:
         chi = np.asarray(state.chi(survey.z))
-        terms: list[ct.Term] = [ct.Density()]
+        terms: dict[str, ct.Term] = {"density": ct.Density()}
         if include_rsd:
-            terms.append(ct.RSD())
+            terms["rsd"] = ct.RSD()
         if include_lensing_magnification:
-            terms.append(ct.Magnification(GC_MAG_BIAS_S))
+            terms["magnification"] = ct.Magnification(GC_MAG_BIAS_S)
 
         mag_bias_arg = None
         if include_lensing_magnification:
@@ -681,9 +683,7 @@ class GalaxyClusteringComparison(BaseTracerComparison):
             window_title += " (per contribution)"
 
         super().__init__(
-            tracer=ct.NumberCounts(
-                survey.z, survey.nz, tuple(terms), ct.bias.Linear(bias)
-            ),
+            tracer=ct.NumberCounts(survey.z, survey.nz, terms, ct.bias.Linear(bias)),
             tracer_pyccl=ccl.NumberCountsTracer(
                 pyccl_cosmology,
                 dndz=(survey.z, survey.nz),
@@ -710,7 +710,7 @@ class GalaxyClusteringComparison(BaseTracerComparison):
             super().plot_window_functions()
             return
 
-        terms_list = list(self.tracer.terms)
+        terms_list = list(self.tracer.terms.values())
         w_pyccl = np.atleast_2d(self.tracer_pyccl.get_kernel(self.chi))
         id_density = 0
         id_rsd = 1 if self.include_rsd else None

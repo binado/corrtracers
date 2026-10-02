@@ -93,14 +93,14 @@ tracers = {
     "g": bins(
         z_lsst,
         nz_lsst,
-        terms=(ct.Density(), ct.RSD(), ct.PNG()),
+        terms={"density": ct.Density(), "rsd": ct.RSD(), "png": ct.PNG()},
         bias=ct.bias.Linear(1.2),
         noise=ct.noise.Shot(n_bar=...),
     ),
     "bbh": bins(
         z_gw,
         nz_gw,
-        terms=(ct.Density(), ct.PNG(p=1.0)),
+        terms={"density": ct.Density(), "png": ct.PNG(p=1.0)},
         bias=ct.bias.Linear(2.0),
         beam=ct.beam.SkyLocalization(area_deg2=...),
     ),
@@ -172,7 +172,9 @@ One tracer = one field on the sky = one row/column of the C_ℓ matrix.
 class NumberCounts(Tracer):
     z: Array  # leaf
     nz: Array  # leaf, normalised to ∫ nz dz = 1 at construction
-    terms: tuple[Term, ...]  # static structure, leaves inside terms
+    terms: dict[
+        str, Term
+    ]  # {name: Term}, stored with names sorted; leaves inside terms
     bias: Bias
     noise: Noise | None = None
     beam: Beam | None = None
@@ -186,6 +188,11 @@ class NumberCounts(Tracer):
   `W(χ) = interp(z(χ), z, nz) · H(z(χ))`. Pre-interpolating onto χ at build time
   would freeze χ(z) at the fiducial cosmology.
 - Tracer kinds: `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`.
+- `terms` maps a name to each term (`{"density": ct.Density(), "rsd": ct.RSD()}`)
+  and is stored with its names sorted, the order `jax.tree_util` visits dict keys.
+  The names give the slot labels (`g[3].terms.rsd`) and must be unique within a
+  tracer. Defaults: `CMBLensing` `{"lensing": ...}`, `WeakLensing` `{"shear": ...}`,
+  `PeculiarVelocity` `{"velocity": ...}`.
 - Optional future hook: `selection: Callable[(z, nz, p), nz]` for traced photo-z
   nuisances (Δz shift, σ_z in the erf bin-probability selection).
 
@@ -328,7 +335,7 @@ At construction the model:
    depend on insertion order, and a tracer dict rebuilt by `jax.tree.map` gives
    the same model. The slots come from one flatten of the tracer dict with
    `Term`s as leaves: `slot_terms`, `slot_obs` (the observable of each slot) and
-   `slot_labels` (`g[3].terms[1]`);
+   `slot_labels` (`g[3].terms.rsd`);
 3. checks that `jax_enable_x64` is on and raises otherwise.
 
 `Model.cl` loops over tracers in Python. Under `jit` the loop is traced once and
@@ -412,7 +419,7 @@ classDiagram
 
     class Tracer {
         <<abstract>>
-        +terms tuple[Term]
+        +terms dict[str, Term]
         +noise Noise
         +default_params() dict
         +windows(chi, state, p) Array

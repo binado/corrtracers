@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Mapping
 
 from jax import Array
 from jax.tree_util import register_dataclass
@@ -14,6 +15,7 @@ from corrtracers.noise import Noise
 from corrtracers.terms import Lensing, Term
 from corrtracers.tracers.base import (
     Tracer,
+    canonical_terms,
     normalise_nz,
     nz_selection,
     nz_support_max,
@@ -25,9 +27,12 @@ from corrtracers.tracers.base import (
 class CMBLensing(Tracer):
     r"""CMB lensing convergence :math:`\kappa` with the source plane at last scattering."""
 
-    terms: tuple[Term, ...] = field(default_factory=lambda: (Lensing(),))
+    terms: Mapping[str, Term] = field(default_factory=lambda: {"lensing": Lensing()})
     noise: Noise | None = None
     beam: None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "terms", canonical_terms(self.terms))
 
 
 @register_dataclass
@@ -40,15 +45,15 @@ class WeakLensing(Tracer):
     z, nz
         Redshift grid and (unnormalised) distribution.
     terms
-        Defaults to the shear term ``Lensing(source="galaxies")``.
+        Defaults to the shear term ``{"shear": Lensing(source="galaxies")}``.
     noise
         Typically :class:`~corrtracers.noise.Shape`.
     """
 
     z: ArrayLike
     nz: ArrayLike
-    terms: tuple[Term, ...] = field(
-        default_factory=lambda: (Lensing(source="galaxies"),)
+    terms: Mapping[str, Term] = field(
+        default_factory=lambda: {"shear": Lensing(source="galaxies")}
     )
     noise: Noise | None = None
     beam: Beam | None = None
@@ -57,7 +62,7 @@ class WeakLensing(Tracer):
         z, nz = normalise_nz(self.z, self.nz)
         object.__setattr__(self, "z", z)
         object.__setattr__(self, "nz", nz)
-        object.__setattr__(self, "terms", tuple(self.terms))
+        object.__setattr__(self, "terms", canonical_terms(self.terms))
 
     @property
     def z_max(self) -> float:

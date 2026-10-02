@@ -30,7 +30,7 @@ def _format_key(key: Any) -> str:
 def format_path(path: Sequence[Any]) -> str:
     """Format a pytree key path: dict keys and attributes as ``.key``, indices as ``[i]``.
 
-    Examples: ``.cosmo.fNL``, ``.g[3].b``, ``[3].terms[1]``. A path that starts
+    Examples: ``.cosmo.fNL``, ``.g[3].b``, ``[3].terms.rsd``. A path that starts
     with a dict key keeps its leading dot.
     """
     return "".join(_format_key(k) for k in path)
