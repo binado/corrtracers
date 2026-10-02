@@ -10,7 +10,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
-from jax.tree_util import SequenceKey, register_dataclass, tree_flatten_with_path
+from jax.tree_util import (
+    DictKey,
+    SequenceKey,
+    register_dataclass,
+    tree_flatten_with_path,
+)
 
 from corrtracers.cosmology.state import PLANCK18, Cosmology
 from corrtracers.grids import Z_MIN, Grids
@@ -62,13 +67,13 @@ def _is_term(node: Any) -> bool:
 
 
 def _flatten_slots(
-    tracers: Mapping[str, Sequence[Tracer]],
+    tracers: dict[str, list[Tracer]],
 ) -> tuple[tuple[Term, ...], np.ndarray, tuple[str, ...]]:
     """Slots (one per tracer term) from the tracer pytree, in observable order.
 
-    Each group is flattened on its own, in insertion order, because
-    ``tree_flatten`` sorts dict keys while observables are labelled in
-    insertion order.
+    ``tracers`` must have its groups in sorted order, as ``Model`` stores them:
+    that is the order ``tree_flatten`` visits dict keys, so one flatten yields
+    the slots in observable order.
 
     Returns
     -------
@@ -79,21 +84,20 @@ def _flatten_slots(
     labels
         Slot labels such as ``"g[3].terms[1]"``.
     """
+    assert list(tracers) == sorted(tracers)
+    offsets = dict(zip(tracers, np.cumsum([0, *map(len, tracers.values())])))
     terms: list[Term] = []
     obs: list[int] = []
     labels: list[str] = []
-    offset = 0
-    for group, ts in tracers.items():
-        leaves, _ = tree_flatten_with_path(list(ts), is_leaf=_is_term)
-        for path, leaf in leaves:
-            if not isinstance(leaf, Term):  # z, nz, bias and noise leaves
-                continue
-            key = path[0]
-            assert isinstance(key, SequenceKey)
-            terms.append(leaf)
-            obs.append(offset + key.idx)
-            labels.append(group + format_path(path))
-        offset += len(ts)
+    leaves, _ = tree_flatten_with_path(tracers, is_leaf=_is_term)
+    for path, leaf in leaves:
+        if not isinstance(leaf, Term):  # z, nz, bias and noise leaves
+            continue
+        group, idx = path[0], path[1]
+        assert isinstance(group, DictKey) and isinstance(idx, SequenceKey)
+        terms.append(leaf)
+        obs.append(int(offsets[group.key]) + idx.idx)
+        labels.append(format_path(path).lstrip("."))
     return tuple(terms), np.asarray(obs, dtype=int), tuple(labels)
 
 
@@ -108,7 +112,9 @@ class Model:
     ----------
     tracers
         ``{group: [Tracer, ...]}``; one tracer per tomographic bin. Observables
-        are labelled ``"{group}[{i}]"`` in insertion order.
+        are labelled ``"{group}[{i}]"`` and ordered by sorted group name (the
+        dict-key order of ``jax.tree_util``), then by bin, so the layout does
+        not depend on insertion order.
     ells
         Multipoles.
     cosmology
@@ -149,7 +155,7 @@ class Model:
         if ell_batch_size < 1:
             raise ValueError(f"ell_batch_size must be positive, got {ell_batch_size}")
 
-        self.tracers = {g: list(ts) for g, ts in tracers.items()}
+        self.tracers = {g: list(tracers[g]) for g in sorted(tracers)}
         self.ells = np.asarray(ells, dtype=float)
         self.cosmology = cosmology
         self.integrator = integrator

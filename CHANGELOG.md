@@ -22,6 +22,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - `Model.cl` maps over ℓ itself and reduces each multipole to its `(n_obs, n_obs)` spectra inside the `lax.map` (terms summed per tracer before the k integral), so sources are never held for all ℓ; memory under `jacfwd` no longer grows as `n_ell · n_slots · n_k`. `ell_batch_size` moves from `FFTLog` to `Model` and now also applies to `Limber`.
 - Integrators implement `source_fn(...) -> (source_at, dlnk)` (protocol `ct.integrate.Integrator`) instead of returning stacked `sources`.
 - `Model.mixing` is replaced by `slot_obs` and `slot_labels`, derived by flattening the tracer pytree; `ct.params.format_path` formats key paths.
+- Observables are ordered by sorted group name (the dict-key order of `jax.tree_util`) instead of insertion order, so a tracer dict rebuilt by `jax.tree.map` gives the same layout; bins keep list order.
 - `GaussianCovariance.ell_ranges` accepts per-observable keys (`"g[3]"`) that override their group's range (`GaussianCovariance.resolve_ell_ranges`); a label key naming a missing bin of a present group raises `ValueError`.
 
 ### Removed

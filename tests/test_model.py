@@ -10,6 +10,8 @@ import corrtracers as ct
 
 N_ELL = 23  # not a multiple of the batch sizes below, so lax.map has a remainder
 
+Tracers = dict[str, list[ct.Tracer]]
+TracerFactory = Callable[..., Tracers]
 ModelFactory = Callable[..., ct.Model]
 
 
@@ -19,21 +21,19 @@ def ells() -> np.ndarray:
 
 
 @pytest.fixture
-def make_model(ells: np.ndarray) -> ModelFactory:
-    """Two galaxy bins and one BBH bin; ``"g"`` precedes ``"bbh"`` (unsorted)."""
+def make_tracers() -> TracerFactory:
+    """Two galaxy bins and one BBH bin, inserted unsorted (``"g"`` before ``"bbh"``)."""
     z = np.linspace(1e-3, 2.5, 400)
 
     def nz(z0: float, sigma: float) -> np.ndarray:
         return np.exp(-0.5 * ((z - z0) / sigma) ** 2)
 
-    def factory(integrator: str = "fftlog", ell_batch_size: int = 8) -> ct.Model:
+    def factory(integrator: str = "fftlog") -> Tracers:
         if integrator == "limber":
             terms: tuple[ct.Term, ...] = (ct.Density(), ct.Magnification(s=0.3))
-            integ = ct.Limber(n_k=256)
         else:
             terms = (ct.Density(), ct.RSD(), ct.PNG())
-            integ = ct.FFTLog(n_chi=256)
-        tracers = {
+        return {
             "g": [
                 ct.NumberCounts(z, nz(z0, 0.1), terms=terms, bias=ct.bias.Linear(1.5))
                 for z0 in (0.5, 1.0)
@@ -48,6 +48,22 @@ def make_model(ells: np.ndarray) -> ModelFactory:
                 )
             ],
         }
+
+    return factory
+
+
+@pytest.fixture
+def make_model(ells: np.ndarray, make_tracers: TracerFactory) -> ModelFactory:
+    """Model over ``make_tracers(integrator)``, or over ``tracers`` if given."""
+
+    def factory(
+        integrator: str = "fftlog",
+        ell_batch_size: int = 8,
+        tracers: Tracers | None = None,
+    ) -> ct.Model:
+        integ = ct.Limber(n_k=256) if integrator == "limber" else ct.FFTLog(n_chi=256)
+        if tracers is None:
+            tracers = make_tracers(integrator)
         cosmology = ct.Cosmology(pk=ct.pk.EisensteinHu())
         return ct.Model(tracers, ells, cosmology, integ, ell_batch_size=ell_batch_size)
 
@@ -56,6 +72,10 @@ def make_model(ells: np.ndarray) -> ModelFactory:
 
 def signal(model: ct.Model) -> np.ndarray:
     return np.asarray(jax.jit(model.cl)(model.default_params()).signal)
+
+
+def reversed_groups(tracers: Tracers) -> Tracers:
+    return dict(reversed(tracers.items()))
 
 
 @pytest.mark.parametrize("integrator", ["limber", "fftlog"])
@@ -69,29 +89,78 @@ def test_cl_any_ell_batch_size_matches_single_batch(
     )
 
 
-def test_model_unsorted_groups_slot_obs_follow_insertion_order(
+def test_model_groups_inserted_unsorted_labels_sorted(
     make_model: ModelFactory,
 ) -> None:
-    model = make_model()
-    assert model.labels == ("g[0]", "g[1]", "bbh[0]")
-    np.testing.assert_array_equal(model.slot_obs, [0, 0, 0, 1, 1, 1, 2])
+    assert make_model().labels == ("bbh[0]", "g[0]", "g[1]")
+
+
+def test_model_groups_inserted_unsorted_slot_obs_sorted(
+    make_model: ModelFactory,
+) -> None:
+    np.testing.assert_array_equal(make_model().slot_obs, [0, 1, 1, 1, 2, 2, 2])
 
 
 def test_model_slot_labels_name_tracer_and_term(make_model: ModelFactory) -> None:
     assert make_model().slot_labels == (
+        "bbh[0].terms[0]",
         "g[0].terms[0]",
         "g[0].terms[1]",
         "g[0].terms[2]",
         "g[1].terms[0]",
         "g[1].terms[1]",
         "g[1].terms[2]",
-        "bbh[0].terms[0]",
     )
 
 
 def test_model_slot_terms_follow_tracer_terms(make_model: ModelFactory) -> None:
     kinds = [type(t) for t in make_model().slot_terms]
-    assert kinds == [ct.Density, ct.RSD, ct.PNG] * 2 + [ct.Density]
+    assert kinds == [ct.Density] + [ct.Density, ct.RSD, ct.PNG] * 2
+
+
+def test_model_reversed_group_insertion_same_slot_labels(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    flipped = make_model(tracers=reversed_groups(make_tracers()))
+    assert flipped.slot_labels == make_model().slot_labels
+
+
+@pytest.mark.parametrize("integrator", ["limber", "fftlog"])
+def test_cl_reversed_group_insertion_same_signal(
+    make_model: ModelFactory, make_tracers: TracerFactory, integrator: str
+) -> None:
+    flipped = make_model(integrator, tracers=reversed_groups(make_tracers(integrator)))
+    np.testing.assert_array_equal(signal(flipped), signal(make_model(integrator)))
+
+
+def test_cl_tracers_rebuilt_by_tree_map_same_signal(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    # tree.map returns dicts with sorted keys, whatever the insertion order.
+    rebuilt = jax.tree.map(
+        lambda t: t, make_tracers(), is_leaf=lambda x: isinstance(x, ct.Tracer)
+    )
+    np.testing.assert_array_equal(
+        signal(make_model(tracers=rebuilt)), signal(make_model())
+    )
+
+
+def test_fisher_reversed_group_insertion_same_matrix(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    cov = ct.GaussianCovariance(
+        f_sky={"g": 0.4, "bbh": 1.0}, ell_ranges={"bbh": (2, 15), "g[1]": (5, 20)}
+    )
+
+    def fisher(model: ct.Model) -> ct.FisherResult:
+        return ct.fisher(model.cl, model.default_params(), cov)
+
+    reference = fisher(make_model("limber"))
+    flipped = fisher(
+        make_model("limber", tracers=reversed_groups(make_tracers("limber")))
+    )
+    assert flipped.names == reference.names
+    np.testing.assert_allclose(flipped.matrix, reference.matrix, rtol=1e-12)
 
 
 def test_cl_jacfwd_bias_derivative_is_finite_and_nonzero(

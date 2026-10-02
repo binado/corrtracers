@@ -323,10 +323,12 @@ At construction the model:
 
 1. computes fixed grids (background z, log-χ, k) from `fiducial` and the tracers'
    redshift support;
-2. assigns observable labels (`g[0]`, …) and derives the slots by flattening each
-   tracer group's pytree with `Term`s as leaves (group by group, in insertion
-   order, since `tree_flatten` sorts dict keys): `slot_terms`, `slot_obs` (the
-   observable of each slot) and `slot_labels` (`g[3].terms[1]`);
+2. assigns observable labels (`g[0]`, …), ordered by sorted group name and then
+   by bin. This is the dict-key order of `jax.tree_util`, so the layout does not
+   depend on insertion order, and a tracer dict rebuilt by `jax.tree.map` gives
+   the same model. The slots come from one flatten of the tracer dict with
+   `Term`s as leaves: `slot_terms`, `slot_obs` (the observable of each slot) and
+   `slot_labels` (`g[3].terms[1]`);
 3. checks that `jax_enable_x64` is on and raises otherwise.
 
 `Model.cl` loops over tracers in Python. Under `jit` the loop is traced once and
