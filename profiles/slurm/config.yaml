@@ -12,6 +12,8 @@ set-threads:
 set-resources:
   run_euclid_bbh:
     slurm_partition: short
-    # 32 GB, capped at 1 hour. runtime is minutes.
-    mem_mb: 32000
+    # Full-size baseline (87 slots, 1096 multipoles, 34 parameters, n_chi =
+    # 2048, ell_batch_size = 8) peaks at 3.7 GB RSS; the jacfwd temporaries
+    # are 2.3 GB with PNG (116 slots). 16 GB leaves headroom. Runtime is minutes.
+    mem_mb: 16000
     runtime: 60
