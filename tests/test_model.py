@@ -93,13 +93,13 @@ def test_cl_any_ell_batch_size_matches_single_batch(
     )
 
 
-def test_model_groups_inserted_unsorted_labels_sorted(
+def test_model_dict_tracers_labels_follow_tree_order(
     make_model: ModelFactory,
 ) -> None:
     assert make_model().labels == ("bbh[0]", "g[0]", "g[1]")
 
 
-def test_model_groups_inserted_unsorted_slot_obs_sorted(
+def test_model_dict_tracers_slot_obs_follow_tree_order(
     make_model: ModelFactory,
 ) -> None:
     np.testing.assert_array_equal(make_model().slot_obs, [0, 1, 1, 1, 2, 2, 2])
@@ -199,7 +199,7 @@ def test_cl_jacfwd_bias_derivative_is_finite_and_nonzero(
 ) -> None:
     model = make_model()
     jac = jax.jit(jax.jacfwd(lambda p: model.cl(p).signal))(model.default_params())
-    db = np.asarray(jac["g"][0]["b"])
+    db = np.asarray(jac["tracers"]["g"][0]["b"])
     assert db.shape == (N_ELL, 3, 3)
     assert np.all(np.isfinite(db)) and np.any(db != 0.0)
 
@@ -215,8 +215,8 @@ def test_model_non_positive_ell_batch_size_raises(
 def distinct_bias_params(model: ct.Model) -> dict:
     """Different bias per bin, so a misaligned params mapping changes the result."""
     params = model.default_params()
-    params["g"] = [{"b": 1.3}, {"b": 1.7}]
-    params["bbh"] = [{"b": 2.0}]
+    params["tracers"]["g"] = [{"b": 1.3}, {"b": 1.7}]
+    params["tracers"]["bbh"] = [{"b": 2.0}]
     return params
 
 
@@ -260,3 +260,87 @@ def test_cl_slots_noise_is_zero_when_tracers_have_noise(
     noise = np.asarray(model.cl_slots(params).noise)
     assert noise.shape == (N_ELL, len(model.slot_labels))
     assert not np.any(noise)
+
+
+def is_tracer(x: object) -> bool:
+    return isinstance(x, ct.Tracer)
+
+
+def test_model_mixed_tree_labels_from_paths(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    g = make_tracers("limber")["g"]
+    tracers = {"lsst": g, "cmb": ct.CMBLensing()}
+    assert make_model("limber", tracers=tracers).labels == (
+        "cmb",
+        "lsst[0]",
+        "lsst[1]",
+    )
+
+
+def test_model_nested_tuple_tree_labels_from_paths(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    g = make_tracers("limber")["g"]
+    tracers = {"a": {"x": g[0], "y": (g[1], ct.CMBLensing())}}
+    model = make_model("limber", tracers=tracers)
+    assert model.labels == ("a.x", "a.y[0]", "a.y[1]")
+    assert model.slot_labels[0] == "a.x.terms.density"
+
+
+def test_model_default_params_tracers_mirror_tree(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    g = make_tracers("limber")["g"]
+    tracers = {"lsst": g, "cmb": ct.CMBLensing()}
+    model = make_model("limber", tracers=tracers)
+    params = model.default_params()
+    assert set(params) == {"cosmo", "tracers"}
+    assert set(params["tracers"]) == {"cmb", "lsst"}
+    assert params["tracers"]["cmb"] == ct.CMBLensing().default_params()
+    assert params["tracers"]["lsst"] == [t.default_params() for t in g]
+
+
+def test_model_cosmo_is_a_valid_tracer_group_name(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    tracers = {"cosmo": make_tracers("limber")["g"]}
+    model = make_model("limber", tracers=tracers)
+    assert model.labels == ("cosmo[0]", "cosmo[1]")
+    assert signal(model).shape == (N_ELL, 2, 2)
+
+
+def test_cl_mixed_tree_matches_dict_of_lists_on_shared_block(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    base = make_tracers("limber")
+    renamed = make_model("limber", tracers={"lsst": base["g"], "bbh": base["bbh"]})
+    original = make_model("limber")
+    # Same tracers, same sorted order (bbh, g/lsst): identical signal.
+    np.testing.assert_array_equal(signal(renamed), signal(original))
+
+
+def test_model_params_structure_mismatch_raises(make_model: ModelFactory) -> None:
+    model = make_model("limber")
+    params = model.default_params()
+    params["tracers"]["g"] = params["tracers"]["g"][:1]
+    with pytest.raises(ValueError):
+        model.cl(params)
+
+
+def test_model_bare_root_tracer_raises(make_model: ModelFactory) -> None:
+    with pytest.raises(ValueError, match="label"):
+        make_model("limber", tracers=ct.CMBLensing())  # type: ignore[arg-type]
+
+
+def test_model_non_tracer_leaf_raises(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    tracers = {**make_tracers("limber"), "oops": 1.0}
+    with pytest.raises(TypeError, match="oops"):
+        make_model("limber", tracers=tracers)  # type: ignore[arg-type]
+
+
+def test_model_no_tracers_raises(make_model: ModelFactory) -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        make_model("limber", tracers={})

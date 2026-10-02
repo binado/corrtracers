@@ -10,12 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
-from jax.tree_util import (
-    DictKey,
-    SequenceKey,
-    register_dataclass,
-    tree_flatten_with_path,
-)
+from jax.tree_util import register_dataclass, tree_flatten_with_path
 
 from corrtracers.cosmology.state import PLANCK18, Cosmology
 from corrtracers.grids import Z_MIN, Grids
@@ -66,14 +61,14 @@ def _is_term(node: Any) -> bool:
     return isinstance(node, Term)
 
 
-def _flatten_slots(
-    tracers: dict[str, list[Tracer]],
-) -> tuple[tuple[Term, ...], np.ndarray, tuple[str, ...]]:
-    """Slots (one per tracer term) from the tracer pytree, in observable order.
+def _is_tracer(node: Any) -> bool:
+    return isinstance(node, Tracer)
 
-    ``tracers`` must have its groups in sorted order, as ``Model`` stores them:
-    that is the order ``tree_flatten`` visits dict keys, so one flatten yields
-    the slots in observable order.
+
+def _flatten_slots(
+    labels: Sequence[str], observables: Sequence[Tracer]
+) -> tuple[tuple[Term, ...], np.ndarray, tuple[str, ...]]:
+    """Slots (one per tracer term) of the observables, in observable order.
 
     Returns
     -------
@@ -81,41 +76,35 @@ def _flatten_slots(
         The term of each slot.
     obs
         Observable index of each slot (sorted).
-    labels
+    slot_labels
         Slot labels such as ``"g[3].terms.rsd"``.
     """
-    assert list(tracers) == sorted(tracers)
-    offsets = dict(zip(tracers, np.cumsum([0, *map(len, tracers.values())])))
     terms: list[Term] = []
     obs: list[int] = []
-    labels: list[str] = []
-    leaves, _ = tree_flatten_with_path(tracers, is_leaf=_is_term)
-    for path, leaf in leaves:
-        if not isinstance(leaf, Term):  # z, nz, bias and noise leaves
-            continue
-        group, idx = path[0], path[1]
-        assert isinstance(group, DictKey) and isinstance(idx, SequenceKey)
-        terms.append(leaf)
-        obs.append(int(offsets[group.key]) + idx.idx)
-        labels.append(format_path(path).lstrip("."))
-    return tuple(terms), np.asarray(obs, dtype=int), tuple(labels)
+    slot_labels: list[str] = []
+    for i, (label, tracer) in enumerate(zip(labels, observables)):
+        for name, term in tracer.terms.items():  # sorted by `canonical_terms`
+            terms.append(term)
+            obs.append(i)
+            slot_labels.append(f"{label}.terms.{name}")
+    return tuple(terms), np.asarray(obs, dtype=int), tuple(slot_labels)
 
 
-def _split_terms(tracers: dict[str, list[Tracer]]) -> dict[str, list[Tracer]]:
+def _split_terms(tracers: Any) -> Any:
     """One noiseless, single-term tracer per slot, in slot order.
 
-    Groups keep their (sorted) order and each bin's terms their (sorted) order,
-    so slot ``k`` of a model over the result is slot ``k`` of a model over
-    ``tracers``.
+    Each tracer becomes ``{name: tracer}`` with its terms in (sorted) key order,
+    which is the order ``tree_flatten`` visits them, so slot ``k`` of a model
+    over the result is slot ``k`` of a model over ``tracers``.
     """
-    return {
-        g: [
-            replace(t, terms={name: term}, noise=None)
-            for t in ts
+    return jax.tree.map(
+        lambda t: {
+            name: replace(t, terms={name: term}, noise=None)
             for name, term in t.terms.items()
-        ]
-        for g, ts in tracers.items()
-    }
+        },
+        tracers,
+        is_leaf=_is_tracer,
+    )
 
 
 class Model:
@@ -128,10 +117,11 @@ class Model:
     Parameters
     ----------
     tracers
-        ``{group: [Tracer, ...]}``; one tracer per tomographic bin. Observables
-        are labelled ``"{group}[{i}]"`` and ordered by sorted group name (the
-        dict-key order of ``jax.tree_util``), then by bin, so the layout does
-        not depend on insertion order.
+        Any pytree whose leaves are :class:`~corrtracers.Tracer` (for example
+        ``{"lsst": [g0, g1], "cmb": kappa}``). Observables are labelled by the
+        leaf's path (``"lsst[0]"``, ``"cmb"``) and ordered as ``tree_flatten``
+        visits them (dict keys sorted), so the layout does not depend on
+        insertion order. A bare ``Tracer`` has no path and is rejected.
     ells
         Multipoles.
     cosmology
@@ -152,7 +142,7 @@ class Model:
 
     def __init__(
         self,
-        tracers: Mapping[str, Sequence[Tracer]],
+        tracers: Any,
         ells: Any,
         cosmology: Cosmology,
         integrator: Integrator,
@@ -167,27 +157,34 @@ class Model:
                 "corrtracers requires 64-bit precision; call "
                 "`jax.config.update('jax_enable_x64', True)` before building a Model."
             )
-        if "cosmo" in tracers:
-            raise ValueError('"cosmo" is reserved and cannot name a tracer group')
         if ell_batch_size < 1:
             raise ValueError(f"ell_batch_size must be positive, got {ell_batch_size}")
 
-        self.tracers = {g: list(tracers[g]) for g in sorted(tracers)}
+        self.tracers = tracers
         self.ells = np.asarray(ells, dtype=float)
         self.cosmology = cosmology
         self.integrator = integrator
         self.fiducial = dict(fiducial)
         self.ell_batch_size = int(ell_batch_size)
 
-        observables: list[tuple[str, Tracer]] = [
-            (f"{g}[{i}]", t) for g, ts in self.tracers.items() for i, t in enumerate(ts)
-        ]
-        self.labels = tuple(label for label, _ in observables)
-        self._observables = [t for _, t in observables]
-        self._groups = [g for g, ts in self.tracers.items() for _ in ts]
-        self._indices = [i for ts in self.tracers.values() for i in range(len(ts))]
+        leaves, self._treedef = tree_flatten_with_path(tracers, is_leaf=_is_tracer)
+        if not leaves:
+            raise ValueError("tracers must contain at least one Tracer")
+        self.labels = tuple(format_path(path).lstrip(".") for path, _ in leaves)
+        for label, (_, leaf) in zip(self.labels, leaves):
+            if not isinstance(leaf, Tracer):
+                raise TypeError(
+                    f"tracers leaf {label!r} must be a Tracer, got {type(leaf).__name__}"
+                )
+        if not all(self.labels):
+            raise ValueError(
+                "a Tracer needs a path to label it; wrap it, e.g. {'cmb': tracer}"
+            )
+        self._observables = [leaf for _, leaf in leaves]
 
-        self.slot_terms, self.slot_obs, self.slot_labels = _flatten_slots(self.tracers)
+        self.slot_terms, self.slot_obs, self.slot_labels = _flatten_slots(
+            self.labels, self._observables
+        )
         # Window rows follow `Tracer.windows`, which iterates `tracer.terms`.
         window_order = [term for t in self._observables for term in t.terms.values()]
         assert len(window_order) == len(self.slot_terms) and all(
@@ -219,11 +216,13 @@ class Model:
         return grids
 
     def default_params(self) -> dict:
-        """Fiducial parameter pytree: ``{"cosmo": {...}, group: [dict, ...]}``."""
-        params: dict = {"cosmo": {**PLANCK18, "fNL": 0.0}}
-        for g, ts in self.tracers.items():
-            params[g] = [t.default_params() for t in ts]
-        return params
+        """Fiducial parameters: ``{"cosmo": {...}, "tracers": <tree like tracers>}``."""
+        return {
+            "cosmo": {**PLANCK18, "fNL": 0.0},
+            "tracers": jax.tree.map(
+                lambda t: t.default_params(), self.tracers, is_leaf=_is_tracer
+            ),
+        }
 
     def cl(self, params: Mapping[str, Any]) -> Cl:
         """Angular spectra for ``params`` (pure; jit/grad/vmap-safe)."""
@@ -232,9 +231,11 @@ class Model:
         chi = jnp.asarray(self.grids.chi)
         ells = jnp.asarray(self.ells)
 
+        # Raises a structure-mismatch error if `params["tracers"]` is not shaped
+        # like `tracers`.
+        tracer_params = self._treedef.flatten_up_to(params["tracers"])
         windows, noise, beams = [], [], []
-        for tracer, group, i in zip(self._observables, self._groups, self._indices):
-            p = params[group][i]
+        for tracer, p in zip(self._observables, tracer_params):
             windows.append(tracer.windows(chi, state, p, limber=limber))
             noise.append(tracer.noise_spectrum(ells, state, p))
             beams.append(tracer.beam_at(ells))
@@ -297,11 +298,14 @@ class Model:
         return slot
 
     def _slot_params(self, params: Mapping[str, Any]) -> dict:
-        """``params`` with each bin's entry repeated once per term."""
-        slot_params: dict = {"cosmo": params["cosmo"]}
-        for g, ts in self.tracers.items():
-            slot_params[g] = [params[g][i] for i, t in enumerate(ts) for _ in t.terms]
-        return slot_params
+        """``params`` with each tracer's entry repeated once per term."""
+        split = jax.tree.map(
+            lambda t, p: {name: p for name in t.terms},
+            self.tracers,
+            params["tracers"],
+            is_leaf=_is_tracer,
+        )
+        return {"cosmo": params["cosmo"], "tracers": split}
 
     def cl_slots(self, params: Mapping[str, Any]) -> Cl:
         r"""Slot-level (per-term) spectra for ``params``.
