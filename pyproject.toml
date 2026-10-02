@@ -28,7 +28,7 @@ lint.extend-ignore = ["E501"]
 python = ".venv"
 
 [tool.ty.src]
-include = ["src", "notebooks/pyccl_comparison.py"]
+include = ["src", "notebooks/pyccl_comparison.py", "notebooks/euclid_bbh.py"]
 
 [dependency-groups]
 dev = [
@@ -46,9 +46,11 @@ notebooks = [
     "camb>=1.6.5,<2",
     "matplotlib>=3.10.9",
     "getdist>=1.7.7",
+    "h5py>=3.16.0,<4",
     "ipython>=9.13.0",
     "jupytext>=1.19.1,<2",
     "nbconvert>=7.16.6,<8",
     "pandas>=3.0.1,<4",
     "pyccl>=3.3.0,<4",
+    "pydantic-settings>=2.15.0,<3",
 ]
