@@ -2,7 +2,8 @@ r"""Tracer base class: one field on the sky, one row/column of the :math:`C_\ell
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from dataclasses import Field
+from typing import Any, ClassVar, Mapping
 
 import jax.numpy as jnp
 import numpy as np
@@ -28,6 +29,8 @@ class Tracer:
     terms: Mapping[str, Term]
     noise: Any
     beam: Any
+    # Declares the dataclass contract to type checkers (e.g. for `dataclasses.replace`).
+    __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
 
     #: Largest redshift with support, or ``None`` if the tracer has no n(z).
     z_max: float | None = None

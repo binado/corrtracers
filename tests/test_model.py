@@ -1,5 +1,6 @@
 """Tests for the per-multipole reduction and slot maps of ``Model``."""
 
+from dataclasses import replace
 from typing import Callable
 
 import jax
@@ -209,3 +210,53 @@ def test_model_non_positive_ell_batch_size_raises(
 ) -> None:
     with pytest.raises(ValueError, match="ell_batch_size"):
         make_model("limber", ell_batch_size)
+
+
+def distinct_bias_params(model: ct.Model) -> dict:
+    """Different bias per bin, so a misaligned params mapping changes the result."""
+    params = model.default_params()
+    params["g"] = [{"b": 1.3}, {"b": 1.7}]
+    params["bbh"] = [{"b": 2.0}]
+    return params
+
+
+def sum_slots(model: ct.Model, slot_spectra: np.ndarray) -> np.ndarray:
+    """Sum ``(n_ell, n_slots, n_slots)`` over the slots of each observable."""
+    mix = np.zeros((len(model.labels), len(model.slot_labels)))
+    mix[model.slot_obs, np.arange(len(model.slot_labels))] = 1.0
+    return np.einsum("ia,lab,jb->lij", mix, slot_spectra, mix)
+
+
+@pytest.mark.parametrize("integrator", ["limber", "fftlog"])
+def test_cl_slots_summed_per_observable_matches_cl(
+    make_model: ModelFactory, integrator: str
+) -> None:
+    model = make_model(integrator)
+    params = distinct_bias_params(model)
+    expected = np.asarray(jax.jit(model.cl)(params).signal)
+    slots = np.asarray(jax.jit(model.cl_slots)(params).signal)
+    assert slots.shape == (N_ELL, len(model.slot_labels), len(model.slot_labels))
+    np.testing.assert_allclose(
+        sum_slots(model, slots), expected, rtol=0.0, atol=1e-12 * np.abs(expected).max()
+    )
+
+
+def test_cl_slots_labels_are_slot_labels(make_model: ModelFactory) -> None:
+    model = make_model()
+    assert model.cl_slots(model.default_params()).labels == model.slot_labels
+
+
+def test_cl_slots_noise_is_zero_when_tracers_have_noise(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    noisy = jax.tree.map(
+        lambda t: replace(t, noise=ct.noise.Shot(n_bar=1e6)),
+        make_tracers(),
+        is_leaf=lambda x: isinstance(x, ct.Tracer),
+    )
+    model = make_model(tracers=noisy)
+    params = model.default_params()
+    assert np.all(np.asarray(model.cl(params).noise) > 0)
+    noise = np.asarray(model.cl_slots(params).noise)
+    assert noise.shape == (N_ELL, len(model.slot_labels))
+    assert not np.any(noise)

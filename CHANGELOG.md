@@ -9,6 +9,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - Flat-ΛCDM background and growth in JAX; `EisensteinHu`, `Tabulated` and `CosmoPowerJAX` (extra `emulator`) power spectra.
 - Terms `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`; tracers `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`; `noise` and `beam` modules.
 - `Limber` and `FFTLog` (via `fftloggin>=0.6`, whose `Padding` extends the log-χ grid) integrators.
+- `Model.cl_slots(params)`: slot-level (per-term) spectra `(n_ell, n_slots, n_slots)` labelled by `slot_labels`, for C_ℓ decompositions; summed per observable they give `Model.cl(params).signal`. Noise excluded.
 - `ct.fisher`: Fisher matrices from `jax.jacfwd`, with `GaussianCovariance` and `FisherResult` (`marginalize`, `fix`, `add_prior`, `.npz` I/O).
 
 ### Changed (convention differences from v0)

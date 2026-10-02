@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from functools import partial
+from dataclasses import dataclass, replace
+from functools import cached_property, partial
 from typing import Any, Mapping, Sequence
 
 import jax
@@ -101,6 +101,23 @@ def _flatten_slots(
     return tuple(terms), np.asarray(obs, dtype=int), tuple(labels)
 
 
+def _split_terms(tracers: dict[str, list[Tracer]]) -> dict[str, list[Tracer]]:
+    """One noiseless, single-term tracer per slot, in slot order.
+
+    Groups keep their (sorted) order and each bin's terms their (sorted) order,
+    so slot ``k`` of a model over the result is slot ``k`` of a model over
+    ``tracers``.
+    """
+    return {
+        g: [
+            replace(t, terms={name: term}, noise=None)
+            for t in ts
+            for name, term in t.terms.items()
+        ]
+        for g, ts in tracers.items()
+    }
+
+
 class Model:
     r"""Angular-spectrum model over a set of tracers.
 
@@ -180,6 +197,7 @@ class Model:
             [t.ell_prefactor(self.ells) for t in self.slot_terms], axis=1
         )  # (n_ell, n_slots)
 
+        self._n_chi, self._n_lna = n_chi, n_lna  # as given, for `_slot_model`
         self.grids = self._build_grids(n_chi, n_lna)
 
     def _build_grids(self, n_chi: int | None, n_lna: int) -> Grids:
@@ -257,3 +275,64 @@ class Model:
             ells=ells,
             labels=self.labels,
         )
+
+    @cached_property
+    def _slot_model(self) -> Model:
+        """Model over :func:`_split_terms`: one observable per slot, same grids."""
+        # Grid setup is host-side; keep it eager when first reached under `jit`.
+        with jax.ensure_compile_time_eval():
+            slot = Model(
+                _split_terms(self.tracers),
+                self.ells,
+                self.cosmology,
+                self.integrator,
+                self.fiducial,
+                n_chi=self._n_chi,
+                n_lna=self._n_lna,
+                ell_batch_size=self.ell_batch_size,
+            )
+        # Splitting keeps each tracer's z_max, hence the chi grid.
+        assert np.array_equal(np.asarray(slot.grids.chi), np.asarray(self.grids.chi))
+        assert np.array_equal(slot.slot_obs, np.arange(len(self.slot_labels)))
+        return slot
+
+    def _slot_params(self, params: Mapping[str, Any]) -> dict:
+        """``params`` with each bin's entry repeated once per term."""
+        slot_params: dict = {"cosmo": params["cosmo"]}
+        for g, ts in self.tracers.items():
+            slot_params[g] = [params[g][i] for i, t in enumerate(ts) for _ in t.terms]
+        return slot_params
+
+    def cl_slots(self, params: Mapping[str, Any]) -> Cl:
+        r"""Slot-level (per-term) spectra for ``params``.
+
+        Each tracer's terms are kept apart instead of summed, so the result
+        holds every term-by-term contribution (density, RSD, density-RSD, ...).
+        Summed over the slots of each observable they give the signal of
+        :meth:`cl`:
+
+        .. math::
+
+            \sum_{a \in i} \sum_{b \in j} C_\ell^{ab} = C_\ell^{ij}.
+
+        The spectra are :meth:`cl` of a model with one single-term tracer per
+        slot, so beams (per tracer) and integrators behave exactly as in
+        :meth:`cl`. Noise is left out. The first call builds and caches that
+        model, and each jit compiles it separately; this is a diagnostic and
+        plotting path, not meant for ``jacfwd``.
+
+        Parameters
+        ----------
+        params
+            Parameter pytree, as for :meth:`cl`.
+
+        Returns
+        -------
+        Cl
+            ``signal`` of shape ``(n_ell, n_slots, n_slots)``, zero ``noise`` of
+            shape ``(n_ell, n_slots)`` and ``labels`` equal to
+            :attr:`slot_labels` (``"g[3].terms.rsd"``). Select slots by glob
+            with :func:`corrtracers.select`.
+        """
+        cl = self._slot_model.cl(self._slot_params(params))
+        return replace(cl, labels=self.slot_labels)
