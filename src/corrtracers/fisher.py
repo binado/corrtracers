@@ -25,8 +25,8 @@ def _group(label: str) -> str:
 class GaussianCovariance:
     """Sky fractions and multipole ranges for a Gaussian-covariance Fisher matrix.
 
-    Both are resolved against ``Cl.labels`` by group prefix (``"g"`` for
-    ``"g[2]"``).
+    Both are resolved against ``Cl.labels``, whose group is the label's prefix
+    (``"g"`` for ``"g[2]"``).
 
     Parameters
     ----------
@@ -34,8 +34,18 @@ class GaussianCovariance:
         One value for all observables or a ``{group: f_sky}`` mapping. A pair
         uses the smaller of its two observables' values.
     ell_ranges
-        ``{group: (ell_min, ell_max)}``, inclusive. Groups not listed use every
-        multipole.
+        ``{key: (ell_min, ell_max)}``, inclusive, keyed by observable label
+        (``"g[2]"``) or group (``"g"``). An observable uses its label's range,
+        else its group's, else every multipole. Keys of groups absent from
+        ``Cl.labels`` are ignored, so one instance serves spectra sliced to a
+        subset of groups.
+
+    Raises
+    ------
+    ValueError
+        From :meth:`resolve_ell_ranges` (hence :meth:`pair_mask` and
+        :func:`fisher`), if a key names a label that does not exist in a
+        group that does (e.g. ``"g[5]"`` with five galaxy bins).
     """
 
     f_sky: float | Mapping[str, float]
@@ -58,12 +68,29 @@ class GaussianCovariance:
         f = self.f_sky_vector(labels)
         return np.minimum(f[:, None], f[None, :])
 
+    def resolve_ell_ranges(self, labels: tuple[str, ...]) -> list[tuple[float, float]]:
+        """``(ell_min, ell_max)`` of each observable: by label, else group, else all."""
+        groups = {_group(lbl) for lbl in labels}
+        unknown = sorted(
+            key
+            for key in self.ell_ranges
+            if key not in labels and key not in groups and _group(key) in groups
+        )
+        if unknown:
+            raise ValueError(
+                f"ell_ranges has no observable(s) {unknown}; labels are {labels}"
+            )
+        everything = (-np.inf, np.inf)
+        return [
+            self.ell_ranges.get(lbl, self.ell_ranges.get(_group(lbl), everything))
+            for lbl in labels
+        ]
+
     def pair_mask(self, ells: ArrayLike, labels: tuple[str, ...]) -> Array:
         r"""Boolean ``(n_ell, n_obs, n_obs)``: both observables active at :math:`\ell`."""
         ells = jnp.asarray(ells)
         active = []
-        for lbl in labels:
-            lo, hi = self.ell_ranges.get(_group(lbl), (-np.inf, np.inf))
+        for lo, hi in self.resolve_ell_ranges(labels):
             active.append((ells >= lo) & (ells <= hi))
         act = jnp.stack(active, axis=1)
         return act[:, :, None] & act[:, None, :]
