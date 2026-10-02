@@ -40,10 +40,10 @@ static metadata in `meta_fields`, and free functions over plan-like objects.
 | Non-Limber | JAX fftloggin on a **fixed** log-χ grid set by a fiducial cosmology. `Hybrid` (Limber above an ℓ switch) is deferred until profiling asks for it |
 | Memory control | `Model.cl` maps over ℓ with `jax.lax.map(..., batch_size=ell_batch_size)` and reduces each ℓ to `(n_obs, n_obs)` inside the map; sources never exist for all ℓ at once |
 | ℓ range | 1–500 |
-| Tracer granularity | **one tracer instance per tomographic bin**; tracers given as `dict[str, list[Tracer]]` |
+| Tracer granularity | **one tracer instance per tomographic bin**; tracers given as any pytree whose leaves are `Tracer`s (e.g. `{"lsst": [g0, g1], "cmb": kappa}`) |
 | Compute granularity | same as user granularity: a plain Python loop over tracers inside `jit` (unrolled at trace time). No grouping or stacking |
 | Parameters | pytree mirroring the tracer tree, plus a `"cosmo"` entry |
-| Parameter names | derived mechanically from the flattened tree path of `θ`: dict keys joined with `.`, sequence/array indices as `[i]` (`cosmo.fNL`, `g[3].b`, `b_g[3]`) |
+| Parameter names | derived mechanically from the flattened tree path of `θ`: dict keys joined with `.`, sequence/array indices as `[i]` (`cosmo.fNL`, `tracers.g[3].b`, `b_g[3]`) |
 | Shared / derived parameters | user-supplied `reparam(θ) -> params`, composed before `model.cl` |
 | `Model` as pytree | **No.** `Model` is closed over (`jax.jit(model.cl)`); n(z) nuisances go through the `selection` hook |
 | Beam | multiplies the **signal only**; noise is added unconvolved (as in v0) |
@@ -119,10 +119,10 @@ model = ct.Model(
 
 params = model.default_params()
 # {'cosmo': {'omega_b': .., 'omega_cdm': .., 'h': .., 'n_s': .., 'ln10As': .., 'fNL': 0.0},
-#  'g':     [{'b': 1.2}, {'b': 1.2}, ...],
-#  'bbh':   [{'b': 2.0}, ...],
-#  'kappa': [{}],
-#  'v':     [{}]}
+#  'tracers': {'g':     [{'b': 1.2}, {'b': 1.2}, ...],
+#              'bbh':   [{'b': 2.0}, ...],
+#              'kappa': [{}],
+#              'v':     [{}]}}
 
 cl = jax.jit(model.cl)(params)  # ct.Cl
 cl.total.shape  # (n_ell, n_obs, n_obs)
@@ -157,7 +157,7 @@ F.marginalize("b_*").errors()["cosmo.fNL"]
 `ct.fisher` knows nothing about `Model`: it takes any `θ -> Cl` function. The
 free parameters are exactly the leaves of `theta`; everything else is a constant
 closed over by `reparam`. Parameter names are the flattened paths of `theta`
-(`cosmo.fNL`, `b_g[3]`, `b_bbh`), so the same rule produces `g[3].b` when
+(`cosmo.fNL`, `b_g[3]`, `b_bbh`), so the same rule produces `tracers.g[3].b` when
 `theta` is `model.default_params()` itself.
 
 ## 5. Components
@@ -218,13 +218,14 @@ replaces the analytic gradients.
 
 ### 5.3 Parameters
 
-- `params = {"cosmo": {...}, **{group: [dict per tracer]}}`, mirroring `tracers`.
-  The group name `"cosmo"` is reserved.
+- `params = {"cosmo": {...}, "tracers": <tree mirroring tracers, a dict per tracer>}`.
+  Tracer names are free, `"cosmo"` included, since they live under `"tracers"`.
+  A `params["tracers"]` whose structure differs from `tracers` raises in `cl`.
 - Built with `jax.tree.map(lambda t: t.default_params(), tracers, is_leaf=is_tracer)`.
 - Names for Fisher output come from `jax.tree_util.tree_flatten_with_path`
   applied to `θ`, formatted by one small function: dict keys joined with `.`,
-  sequence and array indices as `[i]`. Examples: `cosmo.fNL`, `g[3].b` (default
-  layout), `b_g[3]` (reparametrised layout of §4). Dots and brackets are kept so
+  sequence and array indices as `[i]`. Examples: `cosmo.fNL`, `tracers.g[3].b`
+  (default layout), `b_g[3]` (reparametrised layout of §4). Dots and brackets are kept so
   that `fnmatch` globs (`b_*`, `*.b`, `cosmo.*`) select parameters for
   marginalisation.
 - `default_params()` must round-trip through `ravel_pytree`; tracers without
@@ -315,7 +316,7 @@ the size kept for all ℓ is `n_obs²` rather than `n_slots × n_k` (§8).
 @register_dataclass
 @dataclass(frozen=True)
 class Model:
-    tracers: dict[str, list[Tracer]]
+    tracers: PyTree[Tracer]  # any pytree with Tracer leaves
     ells: Array  # static
     cosmology: Cosmology
     integrator: Integrator
@@ -331,12 +332,13 @@ At construction the model:
 
 1. computes fixed grids (background z, log-χ, k) from `fiducial` and the tracers'
    redshift support;
-2. assigns observable labels (`g[0]`, …), ordered by sorted group name and then
-   by bin. This is the dict-key order of `jax.tree_util`, so the layout does not
-   depend on insertion order, and a tracer dict rebuilt by `jax.tree.map` gives
-   the same model. The slots come from one flatten of the tracer dict with
-   `Term`s as leaves: `slot_terms`, `slot_obs` (the observable of each slot) and
-   `slot_labels` (`g[3].terms.rsd`);
+2. flattens `tracers` once with `Tracer`s as leaves. Each leaf's pytree path is
+   its observable label (`g[0]`, `lsst.g[1]`, `cmb`) and the flatten order is the
+   observable order. For dicts that is sorted key order, so the layout does not
+   depend on insertion order, and a tree rebuilt by `jax.tree.map` gives the same
+   model. A bare `Tracer` has an empty path and is rejected; non-`Tracer` leaves
+   and an empty tree raise. The slots follow: `slot_terms`, `slot_obs` (the
+   observable of each slot) and `slot_labels` (`g[3].terms.rsd`);
 3. checks that `jax_enable_x64` is on and raises otherwise.
 
 `Model.cl` loops over tracers in Python. Under `jit` the loop is traced once and
@@ -347,8 +349,8 @@ declaring them as meta fields.
 
 `Model.cl_slots(params)` returns the slot × slot spectra (density, RSD,
 density-RSD, …) for C_ℓ decompositions: `cl` of a model with one single-term,
-noiseless tracer per slot, built on first use and cached. Thanks to the sorted
-group and term orders, slot k of that model is `slot_labels[k]`, and summing
+noiseless tracer per slot, built on first use and cached. Thanks to the flatten
+and (sorted) term orders, slot k of that model is `slot_labels[k]`, and summing
 over each observable's slots gives `cl(params).signal` exactly. Beams and
 integrators carry over because it *is* `cl`; it is meant for plots, not `jacfwd`.
 
@@ -412,11 +414,13 @@ nothing (which raises).
 
 - f_sky per observable pair is the **min** of the two tracers' f_sky (as in v0,
   `_fisher_matrix_trace`).
-- `ell_ranges` is keyed by label (`"bbh[0]"`) or group (`"bbh"`): an observable
-  takes its label's range, else its group's, else every ℓ. A label key that
-  names a missing bin of a present group raises; keys of groups absent from the
-  labels are ignored (one `cov` serves spectra sliced to a group). `f_sky` is
-  keyed by group only.
+- Keys of `ell_ranges` and `f_sky` are label path prefixes: a key applies to a
+  label equal to it or starting with it followed by `.` or `[` (`"lsst"` and
+  `"lsst.g"` both cover `"lsst.g[0]"`), and the longest matching key wins.
+  An observable without a matching `ell_ranges` key uses every ℓ; `f_sky`
+  needs a key for every label. A key naming a missing leaf under a present
+  prefix (`"g[5]"` with five bins) raises; keys under a prefix absent from the
+  labels are ignored (one `cov` serves spectra sliced to a subset).
 - Per-observable ℓ ranges become a boolean pair mask per ℓ. Outside an
   observable's range its row and column of C are replaced by the identity and its
   derivatives by zero; the trace then reduces to the active block with fixed
@@ -441,7 +445,7 @@ classDiagram
     direction TB
 
     class Model {
-        +tracers dict[str, list[Tracer]]
+        +tracers PyTree~Tracer~
         +ells Array
         +cosmology Cosmology
         +integrator Integrator
@@ -611,7 +615,7 @@ flowchart LR
     theta["θ (free params)"] -->|reparam| params["params pytree"]
     params -->|"params['cosmo']"| cosmo["Cosmology"]
     cosmo --> state["CosmoState<br/>chi(z), H, D, f, T(k,z)"]
-    params -->|"params[group][i]"| win["Term windows W(chi)<br/>loop over tracers"]
+    params -->|"params[tracers] leaves"| win["Term windows W(chi)<br/>loop over tracers"]
     state --> win
     win --> integ["Integrator.source_fn<br/>Limber / FFTLog"]
     state --> integ

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from numbers import Real
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -25,7 +26,7 @@ def _is_prefix(key: str, label: str) -> bool:
 def _best_key(label: str, keys: Iterable[str]) -> str | None:
     """The longest of ``keys`` that is a path prefix of ``label``, if any."""
     matches = [key for key in keys if _is_prefix(key, label)]
-    return max(matches, key=len) if matches else None
+    return max(matches, key=lambda key: len(key)) if matches else None
 
 
 def _parent(key: str) -> str | None:
@@ -67,14 +68,20 @@ class GaussianCovariance:
     ell_ranges: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     def f_sky_vector(self, labels: tuple[str, ...]) -> np.ndarray:
-        if isinstance(self.f_sky, Mapping):
-            keys = [_best_key(lbl, self.f_sky) for lbl in labels]
-            missing = [lbl for lbl, key in zip(labels, keys) if key is None]
+        if isinstance(self.f_sky, Real):
+            f = np.full(len(labels), float(self.f_sky))
+        else:
+            f_values = []
+            missing = []
+            for lbl in labels:
+                key = _best_key(lbl, self.f_sky)
+                if key is None:
+                    missing.append(lbl)
+                else:
+                    f_values.append(self.f_sky[key])
             if missing:
                 raise ValueError(f"f_sky has no entry for observable(s) {missing}")
-            f = np.array([self.f_sky[key] for key in keys], dtype=float)
-        else:
-            f = np.full(len(labels), float(self.f_sky))
+            f = np.array(f_values, dtype=float)
         if not (np.all(np.isfinite(f)) and np.all((f > 0) & (f <= 1))):
             raise ValueError(f"f_sky must be finite and in (0, 1], got {f}")
         return f
