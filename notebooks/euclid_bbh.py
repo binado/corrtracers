@@ -477,10 +477,10 @@ def luminosity_distance(z: np.ndarray | float) -> np.ndarray:
 # $\bar n_\Omega = N_\mathrm{bin} / \Omega$, and must be taken here, before
 # `NumberCounts` normalises each $n(z)$.
 #
-# As in v0, the table's counts *per bin* are splined as if they were $dN/dz$, so
-# the bins hold about 15% of the table's galaxies (v0 flagged the resulting
-# shot noise in `galaxy_bin_shot_noise_warnings.csv`). This is kept for parity
-# with the v0 baseline.
+# The galaxy $dN/dz$ is rescaled so that it integrates to the table's total
+# number of galaxies (see the comment in the next cell). v0 did not rescale,
+# so its bins hold about 15% of these galaxies and its galaxy shot noise is
+# about 7 times higher.
 
 # %%
 z_gal = np.linspace(settings.zmin, galaxy_bins["z_max"].max(), settings.n_z_gal)
@@ -490,11 +490,23 @@ dl_gw = luminosity_distance(z_gw)
 _galaxy_density_spline = CubicSpline(
     euclid_table["z_bar"], euclid_table["n_z"], bc_type="periodic"
 )
+# Table 1 gives counts *per bin*, not a density: splined as they are, they
+# integrate to sum(n_z) * (bin width ~ 0.15), i.e. about 15% of the galaxies.
+# The spline only sets the shape of dN/dz; rescale it so that its integral is
+# the table's total (as v0's unused `NumberDensityInterp` intended; v0 itself
+# used the spline unscaled).
+_z_table = np.linspace(
+    euclid_table["z_bar"].iloc[0], euclid_table["z_bar"].iloc[-1], 4096
+)
+_galaxy_density_norm = euclid_table["n_z"].sum() / np.trapezoid(
+    np.clip(_galaxy_density_spline(_z_table), 0.0, None), _z_table
+)
 
 
 def galaxy_density(z: np.ndarray) -> np.ndarray:
     """Euclid :math:`dN/dz` over the whole survey, clipped at zero."""
-    return np.clip(np.nan_to_num(_galaxy_density_spline(z)), 0.0, None)
+    spline = np.clip(np.nan_to_num(_galaxy_density_spline(z)), 0.0, None)
+    return _galaxy_density_norm * spline
 
 
 def bbh_dndl(dl: np.ndarray) -> np.ndarray:
