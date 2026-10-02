@@ -151,7 +151,8 @@ cov = ct.GaussianCovariance(
 )
 
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
-F.marginalize("b_*").errors()["cosmo.fNL"]
+F = fimx.marginalize(F, ct.matching(F, "b_*"))
+fimx.errors(F).sel(parameter="cosmo.fNL")
 ```
 
 `ct.fisher` knows nothing about `Model`: it takes any `θ -> Cl` function. The
@@ -382,7 +383,7 @@ def jacobian(cl_fn, theta, *, differentiate_noise=True):
     J, C = jax.jacfwd(lambda x: total(cl_fn(unravel(x))), has_aux=True)(flat)
     return C, J, ells, labels, names                              # J: (ℓ, i, j, P)
 
-def fisher_from_jacobian(jac, cov: GaussianCovariance, *, observables=None) -> FisherResult:
+def fisher_from_jacobian(jac, cov: GaussianCovariance, *, observables=None) -> xr.DataArray:  # fimx matrix
     C, J, ells, labels, names = jac
     keep = select(labels, *observables)                           # (i,) bool, globs
     m = cov.pair_mask(ells, labels) & keep[:, None] & keep[None]  # (ℓ, i, j) bool
@@ -391,7 +392,7 @@ def fisher_from_jacobian(jac, cov: GaussianCovariance, *, observables=None) -> F
     Cinv = jnp.linalg.inv(C)                                      # plain inverse
     F = ½ Σ_ℓ (2ℓ+1) f_sky[i, j] Tr[C⁻¹ ∂_a C C⁻¹ ∂_b C]          # one einsum
 
-def fisher(cl_fn, theta, cov, *, differentiate_noise=True) -> FisherResult:
+def fisher(cl_fn, theta, cov, *, differentiate_noise=True) -> xr.DataArray:  # fimx matrix
     return fisher_from_jacobian(jacobian(cl_fn, theta, ...), cov)
 ```
 
@@ -402,13 +403,15 @@ auto- and joint forecasts of two surveys:
 ```python
 J = ct.jacobian(lambda th: model.cl(reparam(th)), theta)
 joint = ct.fisher_from_jacobian(J, cov)
-gg = ct.fisher_from_jacobian(J, cov, observables="g*").fix("b_bbh*")
-bb = ct.fisher_from_jacobian(J, cov, observables="bbh*").fix("b_g*")
+gg = ct.fisher_from_jacobian(J, cov, observables="g*")
+gg = fimx.fix(gg, ct.matching(gg, "b_bbh*"))
+bb = ct.fisher_from_jacobian(J, cov, observables="bbh*")
+bb = fimx.fix(bb, ct.matching(bb, "b_g*"))
 ```
 
 Slicing `Cl` inside `cl_fn` instead would rerun `jacfwd` through the whole model
 for each subset. A subset leaves the rows of parameters that only affect excluded
-observables at zero, hence the `fix`. `observables` are `fnmatch` globs, in which
+observables at zero, hence the `fimx.fix`. `observables` are `fnmatch` globs, in which
 brackets form a character class: one bin is `"g[[]0]"`, and `"g[*]"` matches
 nothing (which raises).
 
@@ -432,8 +435,13 @@ nothing (which raises).
   The assembly is a second, cheap `jax.jit`; observable subsets are masks, so
   shapes stay fixed and it compiles once for all of them.
 - `differentiate_noise=False` wraps the noise in `stop_gradient` to reproduce v0.
-- `FisherResult`: `matrix`, `names`, `covariance()`, `errors()`,
-  `marginalize(*globs)`, `fix(*globs)`, `add_prior(...)`, `to_file`/`from_file`.
+- The Fisher matrix is a [fimx](https://github.com/binado/fimx) matrix: an
+  `xarray.DataArray` with dims `("row", "col")` labelled by the parameter names.
+  Post-processing is `fimx.fix`, `fimx.marginalize`, `fimx.combine` with
+  `fimx.gaussian_prior`, `fimx.inv` and `fimx.errors`; these take explicit names,
+  and `ct.matching(F, *globs)` turns `fnmatch` globs into them. I/O is NetCDF:
+  `fimx.dataset(F, {"fiducials": ...}).to_netcdf(path, engine="h5netcdf")`, and
+  `fimx-plot --file a.nc --file b.nc` overlays forecasts (it needs `fiducials`).
 
 ### 5.9 Likelihood
 
@@ -599,20 +607,11 @@ classDiagram
         +f_sky float | dict
         +ell_ranges dict
     }
-    class FisherResult {
-        +matrix Array
-        +names tuple[str]
-        +covariance() Array
-        +errors() dict
-        +marginalize(globs) FisherResult
-        +fix(globs) FisherResult
-        +add_prior(prior) FisherResult
-    }
     class fisher {
         <<function>>
         +jacobian(cl_fn, theta) tuple
-        +fisher_from_jacobian(jac, cov, observables) FisherResult
-        +fisher(cl_fn, theta, cov) FisherResult
+        +fisher_from_jacobian(jac, cov, observables) DataArray
+        +fisher(cl_fn, theta, cov) DataArray
     }
 
     Model "1" *-- "1..*" Tracer
@@ -647,7 +646,7 @@ classDiagram
 
     fisher ..> Cl : jacfwd of cl_fn
     fisher ..> GaussianCovariance
-    fisher ..> FisherResult : returns
+    fisher ..> fimx_matrix : returns
 ```
 
 ### Evaluation flow
@@ -669,7 +668,7 @@ flowchart LR
     pair --> cl["Cl (signal, noise)"]
     cl --> jac["ct.jacobian<br/>jacfwd (once)"]
     jac --> fisher["ct.fisher_from_jacobian<br/>Gaussian trace per subset"]
-    fisher --> F["FisherResult"]
+    fisher --> F["fimx matrix (DataArray)"]
 ```
 
 ## 7. JAX pitfalls to design around
@@ -750,7 +749,7 @@ src/corrtracers/
   bias.py  noise.py  beam.py
   integrate/          limber.py  fftlog.py
   model.py            # Model, Cl, slot/observable indexing
-  fisher.py           # GaussianCovariance, jacobian, fisher_from_jacobian, fisher, FisherResult
+  fisher.py           # GaussianCovariance, jacobian, fisher_from_jacobian, fisher
   likelihood.py       # knox_covariance, gaussian_loglike
   params.py           # tree paths, globs, ravel with names
   utils/windows.py    # host-side helpers, e.g. get_distribution_bins

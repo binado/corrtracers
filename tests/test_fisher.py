@@ -1,9 +1,11 @@
 """Tests for per-observable multipole ranges in ``GaussianCovariance`` and ``fisher``."""
 
+import fimx
 import jax
 import numpy as np
 import numpy.typing as npt
 import pytest
+import xarray as xr
 from conftest import F_SKY, LABELS, ClFn
 from jax import Array
 from jax.flatten_util import ravel_pytree
@@ -69,8 +71,8 @@ def test_fisher_group_keys_equal_matching_label_keys(cl_fn: ClFn, theta: dict) -
         F_SKY, ell_ranges={"g[0]": (4, 25), "g[1]": (4, 25)}
     )
     np.testing.assert_array_equal(
-        ct.fisher(cl_fn, theta, by_group).matrix,
-        ct.fisher(cl_fn, theta, by_label).matrix,
+        ct.fisher(cl_fn, theta, by_group).values,
+        ct.fisher(cl_fn, theta, by_label).values,
     )
 
 
@@ -89,7 +91,7 @@ def test_fisher_padded_ranges_equal_sliced_fisher(
 ) -> None:
     cov = ct.GaussianCovariance(F_SKY, ell_ranges=ell_ranges)
     np.testing.assert_allclose(
-        ct.fisher(cl_fn, theta, cov).matrix,
+        ct.fisher(cl_fn, theta, cov).values,
         restricted_fisher(cl_fn, theta, cov, ells),
         rtol=1e-12,
     )
@@ -200,8 +202,8 @@ def test_fisher_from_jacobian_subsets_equal_sliced_fisher(
     jac = ct.jacobian(cl_fn, theta)
     for glob, keep in [("g*", ("g[0]", "g[1]")), ("bbh*", ("bbh[0]",))]:
         np.testing.assert_allclose(
-            ct.fisher_from_jacobian(jac, cov, observables=glob).matrix,
-            ct.fisher(sliced(cl_fn, keep), theta, cov).matrix,
+            ct.fisher_from_jacobian(jac, cov, observables=glob).values,
+            ct.fisher(sliced(cl_fn, keep), theta, cov).values,
             rtol=1e-12,
         )
 
@@ -211,9 +213,9 @@ def test_fisher_from_jacobian_excluded_parameter_has_zero_row(
 ) -> None:
     jac = ct.jacobian(cl_fn, theta)
     gg = ct.fisher_from_jacobian(jac, ct.GaussianCovariance(F_SKY), observables="g*")
-    s = gg.names.index("s")  # only scales bbh[0]
-    assert not gg.matrix[s].any() and not gg.matrix[:, s].any()
-    assert gg.fix("s").names == ("a[0]", "a[1]", "a[2]")
+    s = gg.row.values.tolist().index("s")  # only scales bbh[0]
+    assert not gg.values[s].any() and not gg.values[:, s].any()
+    assert fimx.fix(gg, "s").row.values.tolist() == ["a[0]", "a[1]", "a[2]"]
 
 
 @pytest.mark.parametrize(
@@ -227,8 +229,8 @@ def test_fisher_from_jacobian_equivalent_globs(
     cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g[1]": (8, 12)})
     jac = ct.jacobian(cl_fn, theta)
     np.testing.assert_array_equal(
-        ct.fisher_from_jacobian(jac, cov, observables=a).matrix,
-        ct.fisher_from_jacobian(jac, cov, observables=b).matrix,
+        ct.fisher_from_jacobian(jac, cov, observables=a).values,
+        ct.fisher_from_jacobian(jac, cov, observables=b).values,
     )
 
 
@@ -237,3 +239,28 @@ def test_fisher_from_jacobian_no_match_raises(cl_fn: ClFn, theta: dict) -> None:
     # fnmatch reads "[*]" as a character class, so this matches no label.
     with pytest.raises(ValueError, match="match none of the labels"):
         ct.fisher_from_jacobian(jac, ct.GaussianCovariance(F_SKY), observables="g[*]")
+
+
+def test_matching_selects_names_by_glob_from_matrix_or_sequence(
+    cl_fn: ClFn, theta: dict
+) -> None:
+    F = ct.fisher(cl_fn, theta, ct.GaussianCovariance(F_SKY))
+    assert ct.matching(F, "a*") == ["a[0]", "a[1]", "a[2]"]
+    assert ct.matching(("a[0]", "s", "b"), "s", "b") == ["s", "b"]
+    assert ct.matching(F, "nothing*") == []
+
+
+def test_fisher_is_a_valid_fimx_matrix_and_roundtrips_netcdf(
+    cl_fn: ClFn, theta: dict, tmp_path
+) -> None:
+    F = ct.fisher(cl_fn, theta, ct.GaussianCovariance(F_SKY))
+    assert F.dims == ("row", "col")
+    fiducials = np.asarray(ravel_pytree(theta)[0])
+    path = tmp_path / "forecast.nc"
+    fimx.dataset(F, {"fiducials": fiducials}).to_netcdf(path, engine="h5netcdf")
+    loaded = xr.load_dataset(path, engine="h5netcdf")
+    np.testing.assert_array_equal(loaded["fisher"].values, F.values)
+    np.testing.assert_array_equal(loaded["fiducials"].values, fiducials)
+    errors = fimx.errors(fimx.fix(F, ct.matching(F, "s")))
+    assert errors.parameter.values.tolist() == ["a[0]", "a[1]", "a[2]"]
+    assert np.all(errors.values > 0)

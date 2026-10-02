@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, Literal, Sequence
 
 import camb
+import fimx
 import h5py
 import jax
 import jax.numpy as jnp
@@ -60,6 +61,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+import xarray as xr
 from jax.flatten_util import ravel_pytree
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -898,11 +900,11 @@ if settings.make_plots:
 
 
 # %%
-def inversion_diagnostics(result: ct.FisherResult) -> dict[str, float]:
+def inversion_diagnostics(F: xr.DataArray) -> dict[str, float]:
     """Condition number, inversion residual and extreme eigenvalues of a Fisher matrix."""
-    matrix = result.matrix
+    matrix = F.values
     eigenvalues = np.linalg.eigvalsh(matrix)
-    residual = matrix @ result.covariance() - np.eye(len(matrix))
+    residual = matrix @ fimx.inv(F, method="inv").values - np.eye(len(matrix))
     return {
         "condition_number": float(np.linalg.cond(matrix)),
         "residual": float(np.max(np.abs(residual))),
@@ -911,12 +913,12 @@ def inversion_diagnostics(result: ct.FisherResult) -> dict[str, float]:
     }
 
 
-def correlation_from_covariance(cov: npt.NDArray) -> npt.NDArray:
-    sigma = np.sqrt(np.abs(np.diag(cov)))
-    return cov / np.outer(sigma, sigma)
+def fix_matching(F: xr.DataArray, glob: str) -> xr.DataArray:
+    """Hold the parameters matching ``glob`` fixed."""
+    return fimx.fix(F, ct.matching(F, glob))
 
 
-fisher_results: dict[str, ct.FisherResult] = {}
+fisher_results: dict[str, xr.DataArray] = {}
 if settings.fisher:
     t0 = time.perf_counter()
     jac = ct.jacobian(lambda th: model.cl(reparam(th)), theta)
@@ -926,8 +928,12 @@ if settings.fisher:
     )
     fisher_results = {
         "joint": ct.fisher_from_jacobian(jac, covariance),
-        "AA": ct.fisher_from_jacobian(jac, covariance, observables="g*").fix("b_bbh*"),
-        "BB": ct.fisher_from_jacobian(jac, covariance, observables="bbh*").fix("b_g*"),
+        "AA": fix_matching(
+            ct.fisher_from_jacobian(jac, covariance, observables="g*"), "b_bbh*"
+        ),
+        "BB": fix_matching(
+            ct.fisher_from_jacobian(jac, covariance, observables="bbh*"), "b_g*"
+        ),
     }
 
 fiducial_values = dict(zip(ct.path_names(theta), np.asarray(ravel_pytree(theta)[0])))
@@ -938,11 +944,12 @@ uncertainties = pd.DataFrame(
             "matrix": label,
             "parameter": name,
             "value": fiducial_values[name],
-            "fixed_uncertainty": 1.0 / np.sqrt(result.matrix[i, i]),
-            "marginalized_uncertainty": result.errors()[name],
+            "fixed_uncertainty": 1.0 / np.sqrt(result.values[i, i]),
+            "marginalized_uncertainty": marginalized[name],
         }
         for label, result in fisher_results.items()
-        for i, name in enumerate(result.names)
+        for marginalized in [dict(fimx.errors(result, method="inv").to_series())]
+        for i, name in enumerate(result.row.values.tolist())
     ]
 )
 pd.DataFrame(diagnostics).T
@@ -953,8 +960,10 @@ uncertainties[~uncertainties["parameter"].str.startswith("b_")]
 # %% [markdown]
 # ## Outputs
 #
-# `results.h5` holds the spectra, the SNR and one group per Fisher matrix, with
-# the settings in its attributes. `metadata.json` is written last: the Snakefile
+# `results.h5` holds the spectra and the SNR, with the settings in its
+# attributes. Each Fisher matrix is its own NetCDF file, `<label>.nc` (a
+# `fimx.dataset` with `fisher` and `fiducials`, diagnostics as attributes), so
+# runs overlay with `fimx-plot --file run_a/AA.nc --file run_b/AA.nc`. `metadata.json` is written last: the Snakefile
 # treats it as the completion marker.
 
 
@@ -994,16 +1003,16 @@ with h5py.File(settings.output_dir / "results.h5", "w") as f:
     f.create_dataset("cl_signal", data=cl_signal)
     f.create_dataset("cl_noise", data=cl_noise)
     f.create_dataset("snr_squared_summed", data=snr_squared_summed)
-    for label, result in fisher_results.items():
-        group = f.create_group(label)
-        cov = result.covariance()
-        group.create_dataset(
-            "names", data=np.array(result.names, dtype=object), dtype=string_dtype
-        )
-        group.create_dataset("fisher", data=result.matrix)
-        group.create_dataset("covariance", data=cov)
-        group.create_dataset("correlation", data=correlation_from_covariance(cov))
-        group.attrs.update(diagnostics[label])
+
+fiducials = xr.DataArray(
+    np.asarray(ravel_pytree(theta)[0]),
+    dims="row",
+    coords={"row": list(ct.path_names(theta))},
+)
+for label, result in fisher_results.items():
+    forecast = fimx.dataset(result, {"fiducials": fiducials.sel(row=result.row)})
+    forecast.attrs.update(diagnostics[label])
+    forecast.to_netcdf(settings.output_dir / f"{label}.nc", engine="h5netcdf")
 
 metadata = {
     "run_id": run_id,
@@ -1016,7 +1025,9 @@ metadata = {
     "git_commit": git_commit,
     "git_dirty": git_dirty,
     "labels": list(labels),
-    "parameter_names": {label: list(r.names) for label, r in fisher_results.items()},
+    "parameter_names": {
+        label: r.row.values.tolist() for label, r in fisher_results.items()
+    },
     "matrix_labels": list(fisher_results),
 }
 (settings.output_dir / "metadata.json").write_text(

@@ -189,8 +189,7 @@ def run_v1(out: Path) -> None:
         f_sky={"g": F_SKY_LSST, "wl": F_SKY_LSST, "bbh": 1.0}, ell_ranges=ranges
     )
     result = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
-    order = [result.names.index(n) for n in CANONICAL]
-    matrix = result.matrix[np.ix_(order, order)]
+    matrix = result.sel(row=CANONICAL, col=CANONICAL).values
     np.savez(out, matrix=matrix, names=np.array(CANONICAL))
     print(f"wrote {out}")
 

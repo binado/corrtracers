@@ -23,6 +23,7 @@ jax.config.update(
     "jax_enable_x64", True
 )  # required; checked, never set, by the package
 import numpy as np
+import fimx
 import corrtracers as ct
 
 z = np.linspace(0, 3, 300)
@@ -71,10 +72,11 @@ cov = ct.GaussianCovariance(
     f_sky={"g": 0.4, "kappa": 0.4}, ell_ranges={"kappa": (8, 500)}
 )
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
-F.marginalize("b_*").errors()["cosmo.fNL"]
+F = fimx.marginalize(F, ct.matching(F, "b_*"))
+fimx.errors(F).sel(parameter="cosmo.fNL")
 ```
 
-Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g[3].b`), so `fnmatch` globs select parameters for `marginalize`, `fix` and `add_prior`.
+Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g[3].b`), so `ct.matching(F, "b_*")` turns `fnmatch` globs into the names that [fimx](https://github.com/binado/fimx) takes (`fimx.marginalize`, `fimx.fix`, `fimx.combine`). `F` is a labelled `xarray.DataArray`; save it with `fimx.dataset` and overlay runs with `fimx-plot --file a.nc --file b.nc`.
 
 ### Likelihood
 

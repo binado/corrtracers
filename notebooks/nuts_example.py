@@ -41,6 +41,7 @@ import time
 from typing import Any, Callable
 
 import blackjax
+import fimx
 import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
@@ -193,7 +194,9 @@ fisher = -np.asarray(jax.jit(jax.hessian(flat_loglike))(flat_fid))
 fisher_cov = np.linalg.inv(fisher)
 sigma_fisher = np.sqrt(np.diag(fisher_cov))
 trace_form = ct.fisher(cl_fn, theta_fid, cov)
-for name, s, s_tr in zip(names, sigma_fisher, trace_form.errors().values()):
+for name, s, s_tr in zip(
+    names, sigma_fisher, fimx.errors(trace_form, method="inv").values
+):
     print(f"{name:>16}: sigma = {s:.4g}  (ct.fisher: {s_tr:.4g})")
 
 # %% [markdown]

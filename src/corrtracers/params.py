@@ -62,4 +62,16 @@ def select(names: tuple[str, ...], *globs: str) -> npt.NDArray:
     return np.array([any(fnmatchcase(n, g) for g in globs) for n in names], dtype=bool)
 
 
-__all__ = ["format_path", "path_names", "select"]
+def matching(names: Any, *globs: str) -> list[str]:
+    """The ``names`` matching any of the ``fnmatch`` ``globs``, in order.
+
+    ``names`` is a sequence of parameter names or a Fisher matrix
+    (:class:`xarray.DataArray`), whose ``row`` labels are used. Meant for
+    :func:`fimx.fix` and :func:`fimx.marginalize`, which take explicit names:
+    ``fimx.fix(F, ct.matching(F, "b_bbh*"))``.
+    """
+    labels = tuple(names.row.values.tolist()) if hasattr(names, "row") else tuple(names)
+    return [n for n, hit in zip(labels, select(labels, *globs)) if hit]
+
+
+__all__ = ["format_path", "matching", "path_names", "select"]
