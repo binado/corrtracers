@@ -324,6 +324,7 @@ class Model:
 
     def default_params(self) -> Params: ...
     def cl(self, params) -> Cl: ...
+    def cl_slots(self, params) -> Cl: ...  # per-term spectra, labels = slot_labels
 ```
 
 At construction the model:
@@ -344,6 +345,13 @@ data-dependent control flow. `Model` is **not** a pytree: `jax.jit(model.cl)`
 closes over it, which keeps `ells`, grids, labels and FFTLog plans static without
 declaring them as meta fields.
 
+`Model.cl_slots(params)` returns the slot × slot spectra (density, RSD,
+density-RSD, …) for C_ℓ decompositions: `cl` of a model with one single-term,
+noiseless tracer per slot, built on first use and cached. Thanks to the sorted
+group and term orders, slot k of that model is `slot_labels[k]`, and summing
+over each observable's slots gives `cl(params).signal` exactly. Beams and
+integrators carry over because it *is* `cl`; it is meant for plots, not `jacfwd`.
+
 ### 5.7 Cl
 
 ```python
@@ -361,7 +369,8 @@ class Cl:
 ```
 
 Noise is part of `Cl` because some noise terms depend on θ (e.g. peculiar
-velocity shot noise depends on cosmology).
+velocity shot noise depends on cosmology). From `Model.cl_slots`, the labels are
+slot labels (`cl["g[0].terms.density", "g[0].terms.rsd"]`) and the noise is zero.
 
 ### 5.8 Fisher
 
