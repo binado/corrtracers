@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 from scipy.special import erf
 
 # -- shared configuration ---------------------------------------------------
@@ -60,7 +61,7 @@ CANONICAL = (
 class BinSpec:
     """One tomographic bin: selected ``dN/dz`` (sources per sr), bias, ell range."""
 
-    dn_dz: np.ndarray  # sources per steradian per unit redshift on ``Z``
+    dn_dz: npt.NDArray  # sources per steradian per unit redshift on ``Z``
     bias: float
     ell_range: tuple[int, int]
 
@@ -69,12 +70,12 @@ class BinSpec:
         return float(np.trapezoid(self.dn_dz, Z))
 
 
-def _erf_bin(z: np.ndarray, lo: float, hi: float, sigma: np.ndarray) -> np.ndarray:
+def _erf_bin(z: npt.NDArray, lo: float, hi: float, sigma: npt.NDArray) -> npt.NDArray:
     s = np.sqrt(2.0) * sigma
     return 0.5 * (erf((hi - z) / s) - erf((lo - z) / s))
 
 
-def _lsst_nz(z0: float, alpha: float) -> np.ndarray:
+def _lsst_nz(z0: float, alpha: float) -> npt.NDArray:
     pdf = Z**2 * np.exp(-((Z / z0) ** alpha))
     return pdf / np.trapezoid(pdf, Z)
 

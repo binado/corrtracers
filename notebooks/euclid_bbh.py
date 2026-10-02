@@ -58,6 +58,7 @@ import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 from jax.flatten_util import ravel_pytree
 from pydantic import model_validator
@@ -345,7 +346,7 @@ gw_table_2l = pd.DataFrame(
 gw_table = gw_table_delta if settings.network.is_delta() else gw_table_2l
 
 
-def s_gw(z: np.ndarray, network: DetectorNetwork) -> np.ndarray:
+def s_gw(z: npt.NDArray, network: DetectorNetwork) -> npt.NDArray:
     """Fiducial GW magnification bias, Table bias_GW of 2504.10482."""
     if network.includes_ce():
         c = (-5.59e-3, 29.2e-3, 3.44e-3, 2.58e-3)
@@ -354,17 +355,17 @@ def s_gw(z: np.ndarray, network: DetectorNetwork) -> np.ndarray:
     return c[0] + c[1] * z + c[2] * z**2 + c[3] * z**3
 
 
-def b_gw(z: np.ndarray) -> np.ndarray:
+def b_gw(z: npt.NDArray) -> npt.NDArray:
     """GW bias, Eq. (C.2) of 2504.10482."""
     return 1.20 * (1.0 + z) ** 0.59
 
 
-def b_gal(z: np.ndarray) -> np.ndarray:
+def b_gal(z: npt.NDArray) -> npt.NDArray:
     """Euclid photometric galaxy bias (cubic fit)."""
     return 0.5125 + 1.377 * z + 0.222 * z**2 - 0.249 * z**3
 
 
-def s_gal(z: np.ndarray) -> np.ndarray:
+def s_gal(z: npt.NDArray) -> npt.NDArray:
     """Euclid photometric magnification bias, Appendix popdetails of 2504.10482."""
     return 0.0842 + 0.0532 * z + 0.298 * z**2 - 0.0113 * z**3
 
@@ -425,7 +426,7 @@ fid_emulator = {
 }
 
 
-def camb_linear_pk(k: np.ndarray) -> np.ndarray:
+def camb_linear_pk(k: npt.NDArray) -> npt.NDArray:
     r"""CAMB linear :math:`P(k, z=0)` in :math:`\mathrm{Mpc}^3` at the fiducial (``k`` in 1/Mpc)."""
     pars = camb.set_params(
         H0=100.0 * settings.h,
@@ -459,7 +460,7 @@ fiducial_state = cosmology(
 )
 
 
-def luminosity_distance(z: np.ndarray | float) -> np.ndarray:
+def luminosity_distance(z: npt.NDArray | float) -> npt.NDArray:
     """Fiducial :math:`d_L(z)` in Mpc."""
     z = np.asarray(z, dtype=float)
     return (1.0 + z) * np.asarray(fiducial_state.chi(jnp.asarray(z)))
@@ -503,13 +504,13 @@ _galaxy_density_norm = euclid_table["n_z"].sum() / np.trapezoid(
 )
 
 
-def galaxy_density(z: np.ndarray) -> np.ndarray:
+def galaxy_density(z: npt.NDArray) -> npt.NDArray:
     """Euclid :math:`dN/dz` over the whole survey, clipped at zero."""
     spline = np.clip(np.nan_to_num(_galaxy_density_spline(z)), 0.0, None)
     return _galaxy_density_norm * spline
 
 
-def bbh_dndl(dl: np.ndarray) -> np.ndarray:
+def bbh_dndl(dl: npt.NDArray) -> npt.NDArray:
     """BBH :math:`dN/dd_L` over the observing time (Eq. 3.1), per Mpc."""
     row = gw_dndl_table.loc[settings.network]
     x = dl / row["d_L0"]
@@ -822,7 +823,7 @@ if settings.make_plots:
 
 
 # %%
-def term_contributions(slots: ct.Cl, a: str, b: str) -> list[tuple[str, np.ndarray]]:
+def term_contributions(slots: ct.Cl, a: str, b: str) -> list[tuple[str, npt.NDArray]]:
     """Term-pair contributions to :math:`C_\\ell^{ab}`, labelled by term names."""
     signal = np.asarray(slots.signal)
     terms_a = [
@@ -910,7 +911,7 @@ def inversion_diagnostics(result: ct.FisherResult) -> dict[str, float]:
     }
 
 
-def correlation_from_covariance(cov: np.ndarray) -> np.ndarray:
+def correlation_from_covariance(cov: npt.NDArray) -> npt.NDArray:
     sigma = np.sqrt(np.abs(np.diag(cov)))
     return cov / np.outer(sigma, sigma)
 
