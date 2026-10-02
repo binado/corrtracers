@@ -3,7 +3,13 @@
 from corrtracers import beam, bias, noise
 from corrtracers.cosmology import pk
 from corrtracers.cosmology.state import PLANCK18, Cosmology, CosmoState, Transfer
-from corrtracers.fisher import FisherResult, GaussianCovariance, fisher
+from corrtracers.fisher import (
+    FisherResult,
+    GaussianCovariance,
+    fisher,
+    fisher_from_jacobian,
+    jacobian,
+)
 from corrtracers.grids import Grids
 from corrtracers.integrate import FFTLog, Limber
 from corrtracers.model import Cl, Model
@@ -44,6 +50,8 @@ __all__ = [
     "beam",
     "bias",
     "fisher",
+    "fisher_from_jacobian",
+    "jacobian",
     "noise",
     "path_names",
     "pk",
