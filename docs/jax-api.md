@@ -435,6 +435,48 @@ nothing (which raises).
 - `FisherResult`: `matrix`, `names`, `covariance()`, `errors()`,
   `marginalize(*globs)`, `fix(*globs)`, `add_prior(...)`, `to_file`/`from_file`.
 
+### 5.9 Likelihood
+
+```python
+def knox_covariance(total, ells, f_sky) -> np.ndarray:           # (ℓ, n_pair, n_pair)
+    a, b = np.triu_indices(n_obs)                                 # unique pairs a ≤ b
+    Cov[ab, cd] = (C[ac] C[bd] + C[ad] C[bc]) / (2ℓ+1) · f_abcd / (f_ab f_cd)
+
+def gaussian_loglike(cl_fn, data, cov, *, fiducial=None, observables=None):
+    active = cov.pair_mask(ells, labels)[:, a, b] & keep[a] & keep[b]
+    P = masked_cholesky_inverse(knox_covariance(fiducial.total, ...), active)  # host, once
+    d = data.total[:, a, b]
+    def loglike(theta):
+        r = where(active, d - cl_fn(theta).total[:, a, b], 0)
+        return -½ Σ_ℓ rᵀ P r                                     # no normalisation constant
+    return loglike
+```
+
+- The data vector is the unique pairs of the total (signal plus noise) spectra;
+  noise is part of the model, so θ-dependent noise is differentiated.
+- Footprints are assumed nested: `f_ab = min(f_a, f_b)` and
+  `f_abcd = min(f_a, f_b, f_c, f_d)`, so two pairs are correlated over their
+  overlap. With one `f_sky` this is the usual `1 / ((2ℓ+1) f_sky)`.
+- The covariance is evaluated once at `fiducial` (default `data`; pass the model
+  at the fiducial when `data` is noisy) and does not depend on θ. Its precision
+  is factorised on the host (batched Cholesky, inactive pairs padded by the
+  identity and then zeroed, as in §5.8), and closed over as a constant of
+  `n_ell · n_pair²` floats, `n_pair = n_obs (n_obs + 1) / 2`.
+- On Asimov data `-∂² ln L` at the fiducial is `Jᵀ P J`, which equals
+  `ct.fisher` for a uniform `f_sky` (the Knox ⇔ trace identity). With unequal
+  sky fractions the Knox form is the more faithful one: the trace only applies
+  `f_ab` pair by pair.
+- **Reverse mode.** NUTS/HMC need `value_and_grad` of a scalar, which reverse
+  mode gives for a few forward passes whatever P. A `lax.map` is a scan, and
+  under `grad` a scan stores every iteration's residuals, here the sources of
+  each ℓ batch: the `L · A · N` term of §8 that the map exists to avoid. The
+  map body is therefore wrapped in `jax.checkpoint(..., prevent_cse=False)`:
+  only each batch's inputs are stored and the body is recomputed on the
+  backward sweep (about one extra forward pass). Evaluation and `jacfwd` are
+  unaffected.
+- Samplers are not dependencies; `notebooks/nuts_example.py` runs blackjax
+  NUTS with the Fisher covariance as initial inverse mass matrix.
+
 ## 6. API diagram
 
 In the class diagram, `call(...)` stands for `__call__` (Mermaid renders
@@ -709,6 +751,7 @@ src/corrtracers/
   integrate/          limber.py  fftlog.py
   model.py            # Model, Cl, slot/observable indexing
   fisher.py           # GaussianCovariance, jacobian, fisher_from_jacobian, fisher, FisherResult
+  likelihood.py       # knox_covariance, gaussian_loglike
   params.py           # tree paths, globs, ravel with names
   utils/windows.py    # host-side helpers, e.g. get_distribution_bins
 ```

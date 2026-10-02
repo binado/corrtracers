@@ -12,6 +12,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - `Model.cl_slots(params)`: slot-level (per-term) spectra `(n_ell, n_slots, n_slots)` labelled by `slot_labels`, for C_ℓ decompositions; summed per observable they give `Model.cl(params).signal`. Noise excluded.
 - `ct.fisher`: Fisher matrices from `jax.jacfwd`, with `GaussianCovariance` and `FisherResult` (`marginalize`, `fix`, `add_prior`, `.npz` I/O).
 - `ct.jacobian` and `ct.fisher_from_jacobian`: compute the C_ℓ Jacobian once and assemble Fisher matrices for several observable subsets selected by glob (`observables="g*"`); `ct.fisher` is built on them.
+- `ct.gaussian_loglike`: Gaussian log-likelihood of the unique-pair spectra with a fixed Knox covariance (`ct.knox_covariance`, per-pair sky fractions with footprint overlap `f_abcd / (f_ab f_cd)`), honouring `GaussianCovariance.ell_ranges` and `observables` globs. Pure and reverse-mode friendly, for gradient-based samplers; `notebooks/nuts_example.py` runs blackjax NUTS on it.
 
 ### Changed (convention differences from v0)
 - **PNG** uses the standard scale-dependent bias `Δb = 2δ_c(b−p) f_NL · 3Ω_m H0² / (2k² T(k) D_md(z))` instead of v0's Weyl-potential proxy.
@@ -22,6 +23,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - Cosmology basis is emulator-native: `omega_b, omega_cdm, h, n_s, ln10As, fNL`.
 - Limber rejects Bessel-derivative terms (`RSD`, `Velocity`); use `FFTLog`.
 - `Model.cl` maps over ℓ itself and reduces each multipole to its `(n_obs, n_obs)` spectra inside the `lax.map` (terms summed per tracer before the k integral), so sources are never held for all ℓ; memory under `jacfwd` no longer grows as `n_ell · n_slots · n_k`. `ell_batch_size` moves from `FFTLog` to `Model` and now also applies to `Limber`.
+- The ℓ map body of `Model.cl` is wrapped in `jax.checkpoint`, so reverse mode (`jax.grad`) stores only each batch's inputs and keeps the `ell_batch_size` memory bound; plain evaluation and `jacfwd` are unchanged.
 - Integrators implement `source_fn(...) -> (source_at, dlnk)` (protocol `ct.integrate.Integrator`) instead of returning stacked `sources`.
 - `Model.mixing` is replaced by `slot_obs` and `slot_labels`, derived by flattening the tracer pytree; `ct.params.format_path` formats key paths.
 - `Model` takes any pytree whose leaves are `Tracer`s instead of `dict[str, list[Tracer]]`. Observable labels are the leaf paths (`g[0]`, `lsst.g[1]`, `cmb`) and the flatten order is the observable order (sorted dict keys, so a tree rebuilt by `jax.tree.map` gives the same layout). A bare `Tracer` or a non-`Tracer` leaf raises.

@@ -169,6 +169,23 @@ class FisherResult:
             return cls(data["matrix"], tuple(str(n) for n in data["names"]))
 
 
+def observable_mask(
+    labels: tuple[str, ...], observables: str | Sequence[str] | None
+) -> np.ndarray:
+    """Boolean ``(n_obs,)``: the labels matching the ``observables`` globs.
+
+    ``None`` keeps every label; a glob set matching none of them raises
+    ``ValueError``.
+    """
+    if observables is None:
+        return np.ones(len(labels), dtype=bool)
+    globs = (observables,) if isinstance(observables, str) else tuple(observables)
+    keep = select(labels, *globs)
+    if not keep.any():
+        raise ValueError(f"observables {globs} match none of the labels {labels}")
+    return keep
+
+
 _Jacobian = tuple[Array, Array, Array, tuple[str, ...], tuple[str, ...]]
 
 
@@ -287,13 +304,7 @@ def fisher_from_jacobian(
     >>> bb = ct.fisher_from_jacobian(J, cov, observables="bbh*").fix("b_g*")
     """
     total, derivatives, ells, labels, names = jac
-    if observables is None:
-        keep = np.ones(len(labels), dtype=bool)
-    else:
-        globs = (observables,) if isinstance(observables, str) else tuple(observables)
-        keep = select(labels, *globs)
-        if not keep.any():
-            raise ValueError(f"observables {globs} match none of the labels {labels}")
+    keep = observable_mask(labels, observables)
     mask = cov.pair_mask(ells, labels) & jnp.asarray(keep[:, None] & keep[None, :])
     f_sky = jnp.asarray(cov.f_sky_matrix(labels))
     matrix = _trace_fisher(total, derivatives, ells, mask, f_sky)

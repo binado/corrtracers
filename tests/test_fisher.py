@@ -1,46 +1,13 @@
 """Tests for per-observable multipole ranges in ``GaussianCovariance`` and ``fisher``."""
 
-from typing import Callable
-
 import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
+from conftest import F_SKY, LABELS, ClFn
 from jax import Array
 from jax.flatten_util import ravel_pytree
 
 import corrtracers as ct
-
-LABELS = ("g[0]", "g[1]", "bbh[0]")
-F_SKY = {"g": 0.4, "bbh": 1.0}
-
-ClFn = Callable[[dict], ct.Cl]
-
-
-@pytest.fixture
-def ells() -> np.ndarray:
-    return np.arange(2, 30)
-
-
-@pytest.fixture
-def theta() -> dict:
-    return {"a": jnp.array([1.0, 1.2, 0.8]), "s": jnp.asarray(1.5)}
-
-
-@pytest.fixture
-def cl_fn(ells: np.ndarray) -> ClFn:
-    r"""Synthetic spectra :math:`a_i a_j \rho_{ij} / (\ell + 10)^2` plus constant noise."""
-    rho = jnp.array([[1.0, 0.6, 0.3], [0.6, 1.0, 0.4], [0.3, 0.4, 1.0]])
-    noise = jnp.broadcast_to(jnp.array([1e-3, 2e-3, 5e-3]), (len(ells), len(LABELS)))
-    ell = jnp.asarray(ells, dtype=float)
-    shape = 1.0 / (ell + 10.0) ** 2
-
-    def fn(theta: dict) -> ct.Cl:
-        amp = theta["a"] * jnp.array([1.0, 1.0, theta["s"]])
-        signal = shape[:, None, None] * (amp[:, None] * amp[None, :] * rho)
-        return ct.Cl(signal=signal, noise=noise, ells=ell, labels=LABELS)
-
-    return fn
 
 
 def restricted_fisher(

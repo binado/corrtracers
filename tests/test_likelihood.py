@@ -1,0 +1,197 @@
+"""Tests for the Gaussian (Knox) log-likelihood."""
+
+from dataclasses import replace
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from conftest import F_SKY, LABELS, ClFn
+from jax.flatten_util import ravel_pytree
+
+import corrtracers as ct
+
+RANGES = [{}, {"g": (5, 20), "g[1]": (8, 12), "bbh[0]": (3, 15)}]
+RANGE_IDS = ["all", "per-label"]
+PAIRS = np.triu_indices(len(LABELS))
+
+
+@pytest.fixture
+def shifted(theta: dict) -> dict:
+    """Parameters away from ``theta``, where the residuals are non-zero."""
+    return {"a": theta["a"] * 1.05, "s": theta["s"] * 0.9}
+
+
+def flat_loglike(loglike, theta: dict):
+    """``loglike`` as a function of the raveled parameters, and the raveled point."""
+    flat, unravel = ravel_pytree(theta)
+    return (lambda x: loglike(unravel(x))), flat
+
+
+def reference_loglike(
+    model: ct.Cl, data: ct.Cl, cov: ct.GaussianCovariance, keep: np.ndarray
+) -> float:
+    """Sum over multipoles of the Knox chi^2 on the sliced active pairs (no padding)."""
+    a, b = PAIRS
+    knox = ct.knox_covariance(data.total, data.ells, cov.f_sky_vector(LABELS))
+    act_obs = np.asarray(cov.pair_mask(data.ells, LABELS))[:, a, b] & keep[a] & keep[b]
+    r_all = np.asarray(data.total - model.total)[:, a, b]
+    out = 0.0
+    for li in range(len(data.ells)):
+        s = np.flatnonzero(act_obs[li])
+        if s.size:
+            r = r_all[li, s]
+            out += r @ np.linalg.solve(knox[li][np.ix_(s, s)], r)
+    return -0.5 * out
+
+
+def test_gaussian_loglike_asimov_data_value_and_grad_vanish(
+    cl_fn: ClFn, theta: dict
+) -> None:
+    loglike = ct.gaussian_loglike(cl_fn, cl_fn(theta), ct.GaussianCovariance(F_SKY))
+    value, grad = jax.value_and_grad(loglike)(theta)
+    assert value == pytest.approx(0.0, abs=1e-12)
+    np.testing.assert_allclose(ravel_pytree(grad)[0], 0.0, atol=1e-12)
+
+
+@pytest.mark.parametrize("ell_ranges", RANGES, ids=RANGE_IDS)
+def test_gaussian_loglike_uniform_f_sky_hessian_equals_fisher(
+    cl_fn: ClFn, theta: dict, ell_ranges: dict
+) -> None:
+    cov = ct.GaussianCovariance(0.4, ell_ranges=ell_ranges)
+    loglike = ct.gaussian_loglike(cl_fn, cl_fn(theta), cov)
+    f, x = flat_loglike(loglike, theta)
+    np.testing.assert_allclose(
+        -jax.hessian(f)(x), ct.fisher(cl_fn, theta, cov).matrix, rtol=1e-10
+    )
+
+
+@pytest.mark.parametrize("ell_ranges", RANGES, ids=RANGE_IDS)
+@pytest.mark.parametrize("glob", ["g*", "bbh*"])
+def test_gaussian_loglike_observable_subset_hessian_equals_fisher_from_jacobian(
+    cl_fn: ClFn, theta: dict, ell_ranges: dict, glob: str
+) -> None:
+    cov = ct.GaussianCovariance(0.4, ell_ranges=ell_ranges)
+    loglike = ct.gaussian_loglike(cl_fn, cl_fn(theta), cov, observables=glob)
+    f, x = flat_loglike(loglike, theta)
+    expected = ct.fisher_from_jacobian(ct.jacobian(cl_fn, theta), cov, observables=glob)
+    np.testing.assert_allclose(
+        -jax.hessian(f)(x), expected.matrix, rtol=1e-10, atol=1e-12
+    )
+
+
+@pytest.mark.parametrize("ell_ranges", RANGES, ids=RANGE_IDS)
+@pytest.mark.parametrize("observables", [None, "g*"])
+def test_gaussian_loglike_masked_pairs_matches_sliced_reference(
+    cl_fn: ClFn, theta: dict, shifted: dict, ell_ranges: dict, observables: str | None
+) -> None:
+    cov = ct.GaussianCovariance(F_SKY, ell_ranges=ell_ranges)
+    data = cl_fn(theta)
+    loglike = ct.gaussian_loglike(cl_fn, data, cov, observables=observables)
+    keep = np.array([observables is None or lbl.startswith("g") for lbl in LABELS])
+    np.testing.assert_allclose(
+        loglike(shifted),
+        reference_loglike(cl_fn(shifted), data, cov, keep),
+        rtol=1e-10,
+    )
+
+
+def test_knox_covariance_unequal_f_sky_diagonal_uses_pair_f_sky(
+    cl_fn: ClFn, theta: dict, ells: np.ndarray
+) -> None:
+    c = np.asarray(cl_fn(theta).total)
+    f = np.array([0.4, 0.3, 1.0])
+    knox = ct.knox_covariance(c, ells, f)
+    a, b = PAIRS
+    f_ab = np.minimum(f[a], f[b])
+    expected = (c[:, a, a] * c[:, b, b] + c[:, a, b] ** 2) / (
+        (2 * ells[:, None] + 1) * f_ab
+    )
+    np.testing.assert_allclose(
+        np.diagonal(knox, axis1=1, axis2=2), expected, rtol=1e-14
+    )
+
+
+def test_knox_covariance_unequal_f_sky_symmetric_positive_definite(
+    cl_fn: ClFn, theta: dict, ells: np.ndarray
+) -> None:
+    knox = ct.knox_covariance(cl_fn(theta).total, ells, np.array([0.4, 0.3, 1.0]))
+    assert knox.shape == (len(ells), 6, 6)
+    np.testing.assert_array_equal(knox, np.swapaxes(knox, 1, 2))
+    assert np.all(np.linalg.eigvalsh(knox) > 0)
+
+
+def perturb(data: ct.Cl, ell_sel: np.ndarray, obs: int) -> ct.Cl:
+    """``data`` with every spectrum involving observable ``obs`` shifted at ``ell_sel``."""
+    hit = np.zeros(data.signal.shape, dtype=bool)
+    hit[ell_sel, obs, :] = hit[ell_sel, :, obs] = True
+    return replace(data, signal=jnp.where(hit, data.signal + 1.0, data.signal))
+
+
+@pytest.mark.parametrize("inside", [False, True], ids=["outside", "inside"])
+def test_gaussian_loglike_perturbed_data_matters_only_inside_ell_range(
+    cl_fn: ClFn, theta: dict, shifted: dict, ells: np.ndarray, inside: bool
+) -> None:
+    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g[1]": (8, 12)})
+    data = cl_fn(theta)
+    in_range = (ells >= 8) & (ells <= 12)
+    base = ct.gaussian_loglike(cl_fn, data, cov)
+    moved = ct.gaussian_loglike(
+        cl_fn, perturb(data, in_range == inside, 1), cov, fiducial=data
+    )
+    assert (moved(shifted) != base(shifted)) == inside
+
+
+def test_gaussian_loglike_excluded_observable_data_ignored(
+    cl_fn: ClFn, theta: dict, shifted: dict, ells: np.ndarray
+) -> None:
+    cov = ct.GaussianCovariance(F_SKY)
+    data = cl_fn(theta)
+    every = np.ones(len(ells), dtype=bool)
+    base = ct.gaussian_loglike(cl_fn, data, cov, observables="g*")
+    moved = ct.gaussian_loglike(
+        cl_fn, perturb(data, every, 2), cov, fiducial=data, observables="g*"
+    )
+    np.testing.assert_allclose(moved(shifted), base(shifted), rtol=1e-14)
+
+
+def test_gaussian_loglike_cl_fn_label_mismatch_raises(cl_fn: ClFn, theta: dict) -> None:
+    relabelled = lambda t: replace(cl_fn(t), labels=("g[0]", "g[1]", "bbh[1]"))  # noqa: E731
+    bad = ct.gaussian_loglike(relabelled, cl_fn(theta), ct.GaussianCovariance(F_SKY))
+    with pytest.raises(ValueError, match="cl_fn labels"):
+        jax.jit(bad)(theta)
+
+
+def test_gaussian_loglike_fiducial_label_mismatch_raises(
+    cl_fn: ClFn, theta: dict
+) -> None:
+    data = cl_fn(theta)
+    fiducial = replace(data, labels=("g[0]", "g[1]", "bbh[1]"))
+    with pytest.raises(ValueError, match="fiducial labels"):
+        ct.gaussian_loglike(
+            cl_fn, data, ct.GaussianCovariance(F_SKY), fiducial=fiducial
+        )
+
+
+def test_gaussian_loglike_observables_no_match_raises(cl_fn: ClFn, theta: dict) -> None:
+    with pytest.raises(ValueError, match="match none of the labels"):
+        ct.gaussian_loglike(
+            cl_fn, cl_fn(theta), ct.GaussianCovariance(F_SKY), observables="kappa*"
+        )
+
+
+def test_gaussian_loglike_singular_covariance_raises_naming_ell(
+    cl_fn: ClFn, theta: dict, ells: np.ndarray
+) -> None:
+    data = cl_fn(theta)
+    zero = np.zeros(data.signal.shape, dtype=bool)
+    zero[3] = True
+    fiducial = replace(
+        data,
+        signal=jnp.where(zero, 0.0, data.signal),
+        noise=jnp.where(zero[:, :, 0], 0.0, data.noise),
+    )
+    with pytest.raises(ValueError, match=rf"ell = \[{float(ells[3])}\]"):
+        ct.gaussian_loglike(
+            cl_fn, data, ct.GaussianCovariance(F_SKY), fiducial=fiducial
+        )

@@ -76,6 +76,10 @@ F.marginalize("b_*").errors()["cosmo.fNL"]
 
 Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g[3].b`), so `fnmatch` globs select parameters for `marginalize`, `fix` and `add_prior`.
 
+### Likelihood
+
+`ct.gaussian_loglike(cl_fn, data, cov)` returns a pure `theta -> ln L` (Gaussian in the unique-pair spectra, Knox covariance fixed at the fiducial), ready for `jax.value_and_grad` and gradient-based samplers; see `notebooks/nuts_example.py` for blackjax NUTS.
+
 ## Design in brief
 
 - **One pure function.** `model.cl(params) -> Cl`; `Model` is closed over, not a pytree.
