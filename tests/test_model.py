@@ -35,7 +35,11 @@ def make_tracers() -> TracerFactory:
     def factory(integrator: str = "fftlog", reverse_terms: bool = False) -> Tracers:
         terms: dict[str, ct.Term]
         if integrator == "limber":
-            terms = {"density": ct.Density(), "magnification": ct.Magnification(s=0.3)}
+            terms = {
+                "density": ct.Density(),
+                "magnification": ct.Magnification(s=0.3),
+                "rsd": ct.RSD(),
+            }
         else:  # inserted unsorted: stored as density, png, rsd
             terms = {"density": ct.Density(), "rsd": ct.RSD(), "png": ct.PNG()}
         if reverse_terms:

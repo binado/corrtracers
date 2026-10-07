@@ -9,6 +9,8 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - Flat-ΛCDM background and growth in JAX; `EisensteinHu`, `Tabulated` and `CosmoPowerJAX` (extra `emulator`) power spectra.
 - Terms `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`; tracers `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`; `noise` and `beam` modules.
 - `Limber` and `FFTLog` (via `fftloggin>=0.6`, whose `Padding` extends the log-χ grid) integrators.
+- `Limber` handles `RSD` and `Velocity` with the extended-Limber stencil (Tanidis & Camera 2019): `j'_ℓ` and `j''_ℓ` are expanded into `j_{ℓ±1}` / `j_{ℓ−2,ℓ,ℓ+2}`, each Limber-projected at its own `ν = ℓ' + 1/2` (`ct.integrate.limber.bessel_stencil`). FFTLog stays the reference; the stencil degrades at low ℓ, especially for velocities.
+- `pyccl` moves out of the `dev` group (it stays in `notebooks`); `tests/conftest.py` provides a `requires_pyccl` skip marker.
 - `Model.cl_slots(params)`: slot-level (per-term) spectra `(n_ell, n_slots, n_slots)` labelled by `slot_labels`, for C_ℓ decompositions; summed per observable they give `Model.cl(params).signal`. Noise excluded.
 - `ct.fisher`: Fisher matrices from `jax.jacfwd`, with `GaussianCovariance`; the result is a `jax.Array` (see Changed for fimx labelling).
 - `ct.jacobian` and `ct.fisher_from_jacobian`: compute the C_ℓ Jacobian once and assemble Fisher matrices for several observable subsets selected by glob (`observables="g*"`); `ct.fisher` is built on them.
@@ -22,7 +24,6 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - Velocity transfer is `a H f D T_δ / k` from continuity (differs from CAMB's Newtonian-gauge velocity on horizon scales).
 - θ-dependent noise is differentiated by default (`differentiate_noise=True`).
 - Cosmology basis is emulator-native: `omega_b, omega_cdm, h, n_s, ln10As, fNL`.
-- Limber rejects Bessel-derivative terms (`RSD`, `Velocity`); use `FFTLog`.
 - `Model.cl` maps over ℓ itself and reduces each multipole to its `(n_obs, n_obs)` spectra inside the `lax.map` (terms summed per tracer before the k integral), so sources are never held for all ℓ; memory under `jacfwd` no longer grows as `n_ell · n_slots · n_k`. `ell_batch_size` moves from `FFTLog` to `Model` and now also applies to `Limber`.
 - The ℓ map body of `Model.cl` is wrapped in `jax.checkpoint`, so reverse mode (`jax.grad`) stores only each batch's inputs and keeps the `ell_batch_size` memory bound; plain evaluation and `jacfwd` are unchanged.
 - Integrators implement `source_fn(...) -> (source_at, dlnk)` (protocol `ct.integrate.Integrator`) instead of returning stacked `sources`.
