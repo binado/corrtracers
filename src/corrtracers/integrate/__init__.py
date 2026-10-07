@@ -8,11 +8,13 @@ from corrtracers.integrate.base import (
 )
 from corrtracers.integrate.fftlog import FFTLog
 from corrtracers.integrate.limber import Limber
+from corrtracers.integrate.mellin import Mellin
 
 __all__ = [
     "FFTLog",
     "Integrator",
     "Limber",
+    "Mellin",
     "SourceFn",
     "SpectraFn",
     "spectra_from_sources",

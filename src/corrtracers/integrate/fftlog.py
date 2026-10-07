@@ -23,6 +23,17 @@ from corrtracers.terms import Term
 _STRIP_MARGIN = 0.3
 
 
+def bessel_kernel(ell: ArrayLike, order: int, shift: int) -> fl.Kernel:
+    r"""Mellin kernel of :math:`x^{\mathrm{shift}}\, j_\ell^{(\mathrm{order})}(x)`."""
+    kernel: fl.Kernel = fl.SphericalBesselJKernel(ell)
+    transforms: list[fl.Transform] = []
+    if order:
+        transforms.append(fl.Derivative(order))
+    if shift:
+        transforms.append(fl.PowerLaw(shift))
+    return kernel.transform(*transforms) if transforms else kernel
+
+
 @dataclass(frozen=True)
 class FFTLog:
     r"""Exact projection :math:`\int d\chi\, W(\chi)\, T(k, z(\chi))\, j_\ell(k\chi)` via FFTLog.
@@ -74,13 +85,7 @@ class FFTLog:
         return replace(grids, chi=np.asarray(padding.grid(grids.chi)))
 
     def _kernel(self, ell: ArrayLike, order: int, shift: int) -> fl.Kernel:
-        kernel: fl.Kernel = fl.SphericalBesselJKernel(ell)
-        transforms: list[fl.Transform] = []
-        if order:
-            transforms.append(fl.Derivative(order))
-        if shift:
-            transforms.append(fl.PowerLaw(shift))
-        return kernel.transform(*transforms) if transforms else kernel
+        return bessel_kernel(ell, order, shift)
 
     def bias_for(self, ell_min: float, order: int, shift: int) -> float:
         """Bias inside the Mellin strip of the kernel at ``ell_min``."""
