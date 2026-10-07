@@ -16,11 +16,22 @@ from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
 from corrtracers.grids import Grids
-from corrtracers.integrate.base import SourceFn
+from corrtracers.integrate.base import SourceFn, SpectraFn, spectra_from_sources
 from corrtracers.terms import Term
 
 # Keep the bias this far inside the Mellin strip of the kernel.
 _STRIP_MARGIN = 0.3
+
+
+def bessel_kernel(ell: ArrayLike, order: int, shift: int) -> fl.Kernel:
+    r"""Mellin kernel of :math:`x^{\mathrm{shift}}\, j_\ell^{(\mathrm{order})}(x)`."""
+    kernel: fl.Kernel = fl.SphericalBesselJKernel(ell)
+    transforms: list[fl.Transform] = []
+    if order:
+        transforms.append(fl.Derivative(order))
+    if shift:
+        transforms.append(fl.PowerLaw(shift))
+    return kernel.transform(*transforms) if transforms else kernel
 
 
 @dataclass(frozen=True)
@@ -74,13 +85,7 @@ class FFTLog:
         return replace(grids, chi=np.asarray(padding.grid(grids.chi)))
 
     def _kernel(self, ell: ArrayLike, order: int, shift: int) -> fl.Kernel:
-        kernel: fl.Kernel = fl.SphericalBesselJKernel(ell)
-        transforms: list[fl.Transform] = []
-        if order:
-            transforms.append(fl.Derivative(order))
-        if shift:
-            transforms.append(fl.PowerLaw(shift))
-        return kernel.transform(*transforms) if transforms else kernel
+        return bessel_kernel(ell, order, shift)
 
     def bias_for(self, ell_min: float, order: int, shift: int) -> float:
         """Bias inside the Mellin strip of the kernel at ``ell_min``."""
@@ -142,3 +147,17 @@ class FFTLog:
             return raw * amp, k
 
         return source_at, dlog
+
+    def spectra_fn(
+        self,
+        win: ArrayLike,
+        terms: Sequence[Term],
+        slot_obs: npt.NDArray,
+        n_obs: int,
+        state: CosmoState,
+        ells: npt.ArrayLike,
+        grids: Grids,
+    ) -> SpectraFn:
+        r"""Spectra from :meth:`source_fn`; see :class:`~corrtracers.integrate.Integrator`."""
+        source_at, dlnk = self.source_fn(win, terms, state, ells, grids)
+        return spectra_from_sources(source_at, dlnk, state, slot_obs, n_obs)

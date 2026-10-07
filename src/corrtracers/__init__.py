@@ -11,7 +11,7 @@ from corrtracers.fisher import (
     to_fimx,
 )
 from corrtracers.grids import Grids
-from corrtracers.integrate import FFTLog, Limber
+from corrtracers.integrate import FFTLog, Limber, Mellin
 from corrtracers.likelihood import gaussian_loglike, knox_covariance
 from corrtracers.model import Cl, Model
 from corrtracers.params import matching, path_names, select
@@ -35,6 +35,7 @@ __all__ = [
     "Grids",
     "Lensing",
     "Limber",
+    "Mellin",
     "Model",
     "Magnification",
     "NumberCounts",

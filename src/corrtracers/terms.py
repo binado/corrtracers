@@ -2,8 +2,9 @@ r"""Terms: individual physical contributions to a tracer's kernel.
 
 A term knows which linear transfer function sources it (``transfer``), how many
 derivatives of the spherical Bessel function it needs (``derivative_order``),
-the FFTLog power-law shift of its window (``fftlog_shift``), and three pieces of
-amplitude:
+the FFTLog power-law shift of its window (``fftlog_shift``), the low- and
+high-k log-slopes of its ``k_prefactor`` (``k_prefactor_slopes``, which the Mellin
+integrator uses to place its contours), and three pieces of amplitude:
 
 * ``window`` — radial function of :math:`\chi`, *before* the z-part of the transfer;
 * ``k_prefactor`` — extra k dependence applied after the radial transform;
@@ -33,6 +34,7 @@ class Term:
     transfer: ClassVar[Transfer]
     derivative_order: ClassVar[int] = 0
     fftlog_shift: ClassVar[int] = 0
+    k_prefactor_slopes: ClassVar[tuple[float, float]] = (0.0, 0.0)
 
     def window(
         self,
@@ -118,6 +120,7 @@ class RSD(Term):
 
     transfer: ClassVar[Transfer] = Transfer.VELOCITY
     derivative_order: ClassVar[int] = 2
+    k_prefactor_slopes: ClassVar[tuple[float, float]] = (1.0, 1.0)
 
     def window(
         self,
@@ -158,6 +161,8 @@ class PNG(Term):
     p: float = 1.0
 
     transfer: ClassVar[Transfer] = Transfer.DENSITY
+    # 1 / (k^2 T): k^-2 below the turnover, k^0 above it (T ~ k^-2).
+    k_prefactor_slopes: ClassVar[tuple[float, float]] = (-2.0, 0.0)
 
     def window(
         self,

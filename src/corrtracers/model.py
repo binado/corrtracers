@@ -245,33 +245,22 @@ class Model:
             beams.append(tracer.beam_at(ells))
         win = jnp.concatenate(windows, axis=0)
 
-        source_at, dlnk = self.integrator.source_fn(
-            win, self.slot_terms, state, self.ells, self.grids
+        spectra_at = self.integrator.spectra_fn(
+            win,
+            self.slot_terms,
+            self.slot_obs,
+            len(self.labels),
+            state,
+            self.ells,
+            self.grids,
         )
-        slot_obs = jnp.asarray(self.slot_obs)
-        n_obs = len(self.labels)
-
-        def one_ell(ell: Array, pref: Array) -> Array:
-            src, k = source_at(ell)  # (n_slots, n_k), (n_k,)
-            # Sum each tracer's terms before squaring: the k integral is bilinear,
-            # so this equals mixing the slot x slot spectra, at O(n_obs^2) per ell.
-            obs = jax.ops.segment_sum(
-                src * pref[:, None],
-                slot_obs,
-                num_segments=n_obs,
-                indices_are_sorted=True,
-            )
-            # Trapezoid weights on the uniform ln k grid.
-            w = jnp.full(k.shape[-1], dlnk).at[jnp.array([0, -1])].multiply(0.5)
-            weight = 4.0 * jnp.pi * state.primordial(k) * w
-            return jnp.einsum("ik,jk->ij", obs * weight, obs)
 
         # Only the (n_obs, n_obs) spectra leave the map, never the sources. Under
         # reverse mode the checkpoint keeps only each batch's inputs and recomputes
         # the body on the backward sweep, instead of storing every batch's residuals.
         signal = jax.lax.map(
             # lax.map passes the slice as one pytree
-            jax.checkpoint(lambda xs: one_ell(*xs), prevent_cse=False),
+            jax.checkpoint(lambda xs: spectra_at(*xs), prevent_cse=False),
             (ells, jnp.asarray(self._ell_pref)),
             batch_size=min(self.ell_batch_size, len(self.ells)),
         )

@@ -14,7 +14,7 @@ from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
 from corrtracers.grids import Grids
-from corrtracers.integrate.base import SourceFn
+from corrtracers.integrate.base import SourceFn, SpectraFn, spectra_from_sources
 from corrtracers.terms import Term
 
 
@@ -92,3 +92,17 @@ class Limber:
 
         dlnk = float(np.log(self.k_max / self.k_min) / (self.n_k - 1))
         return source_at, dlnk
+
+    def spectra_fn(
+        self,
+        win: ArrayLike,
+        terms: Sequence[Term],
+        slot_obs: npt.NDArray,
+        n_obs: int,
+        state: CosmoState,
+        ells: npt.ArrayLike,
+        grids: Grids,
+    ) -> SpectraFn:
+        r"""Spectra from :meth:`source_fn`; see :class:`~corrtracers.integrate.Integrator`."""
+        source_at, dlnk = self.source_fn(win, terms, state, ells, grids)
+        return spectra_from_sources(source_at, dlnk, state, slot_obs, n_obs)

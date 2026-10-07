@@ -262,6 +262,7 @@ class BaseTracerComparison:
         spectrum_ylabel: str,
         limber_integrator: ct.Limber | None = None,
         fftlog_integrator: ct.FFTLog | None = None,
+        mellin_integrator: ct.Mellin | None = None,
     ) -> None:
         self.tracer = tracer
         self.tracer_pyccl = tracer_pyccl
@@ -278,8 +279,11 @@ class BaseTracerComparison:
             )
         if fftlog_integrator is None:
             fftlog_integrator = ct.FFTLog(n_chi=NPOINTS, bias=FFTLOG_BIAS)
+        if mellin_integrator is None:
+            mellin_integrator = ct.Mellin(n_chi=NPOINTS)
         self.limber_integrator = limber_integrator
         self.fftlog_integrator = fftlog_integrator
+        self.mellin_integrator = mellin_integrator
         self._window_cache: tuple[npt.NDArray, npt.NDArray] | None = None
         self._cl_cache: dict[str, npt.NDArray] = {}
 
@@ -313,9 +317,11 @@ class BaseTracerComparison:
 
     def compute_corrtracers_cl(self, *, method: str) -> npt.NDArray:
         if method not in self._cl_cache:
-            integrator: ct.Limber | ct.FFTLog = self.limber_integrator
+            integrator: ct.Limber | ct.FFTLog | ct.Mellin = self.limber_integrator
             if method == "fftlog":
                 integrator = self.fftlog_integrator
+            elif method == "mellin":
+                integrator = self.mellin_integrator
             elif method != "limber":
                 raise ValueError(f"Unknown corrtracers integration method: {method}")
             model = ct.Model(
@@ -385,6 +391,7 @@ class BaseTracerComparison:
         cl_pyccl = self.compute_pyccl_cl(non_limber=False)
         cl_corrtracers_fftlog = self.compute_corrtracers_cl(method="fftlog")
         cl_pyccl_fftlog = self.compute_pyccl_cl(non_limber=True)
+        cl_corrtracers_mellin = self.compute_corrtracers_cl(method="mellin")
 
         summarize_comparison(
             f"{self.tracer_label} Limber C_ell residual summary",
@@ -396,17 +403,22 @@ class BaseTracerComparison:
             cl_corrtracers_fftlog,
             cl_pyccl_fftlog,
         )
+        summarize_comparison(
+            f"{self.tracer_label} Mellin C_ell residual summary",
+            cl_corrtracers_mellin,
+            cl_pyccl_fftlog,
+        )
 
         fig_spectra, axes_spectra = plt.subplots(
             2,
-            2,
-            figsize=(13, 8),
+            3,
+            figsize=(19, 8),
             sharex="col",
             gridspec_kw={"height_ratios": [2, 1]},
         )
 
-        ax_cl, ax_fftlog = axes_spectra[0]
-        ax_cl_resid, ax_fftlog_resid = axes_spectra[1]
+        ax_cl, ax_fftlog, ax_mellin = axes_spectra[0]
+        ax_cl_resid, ax_fftlog_resid, ax_mellin_resid = axes_spectra[1]
 
         plot_curves_with_residuals(
             (ax_cl, ax_cl_resid),
@@ -429,6 +441,18 @@ class BaseTracerComparison:
             residual_ylabel=r"$\Delta C_\ell / C_{\ell, {\rm pyccl}}$",
             xlabel=r"$\ell$",
             title=f"{self.tracer_label} Auto Spectrum (FFTLog / non-Limber)",
+            styles=(CORRTRACERS_STYLE, PYCCL_STYLE),
+        )
+
+        plot_curves_with_residuals(
+            (ax_mellin, ax_mellin_resid),
+            ELLS,
+            (cl_corrtracers_mellin, cl_pyccl_fftlog),
+            ("corrtracers Mellin", "pyccl non-Limber"),
+            ylabel=self.spectrum_ylabel,
+            residual_ylabel=r"$\Delta C_\ell / C_{\ell, {\rm pyccl}}$",
+            xlabel=r"$\ell$",
+            title=f"{self.tracer_label} Auto Spectrum (Mellin / non-Limber)",
             styles=(CORRTRACERS_STYLE, PYCCL_STYLE),
         )
 
@@ -572,6 +596,7 @@ class WeakLensingComparison(BaseTracerComparison):
         *,
         limber_integrator: ct.Limber | None = None,
         fftlog_integrator: ct.FFTLog | None = None,
+        mellin_integrator: ct.Mellin | None = None,
     ) -> None:
         chi = np.asarray(state.chi(survey.z))
         super().__init__(
@@ -591,6 +616,7 @@ class WeakLensingComparison(BaseTracerComparison):
             spectrum_ylabel=r"$C_\ell^{\gamma\gamma}$",
             limber_integrator=limber_integrator,
             fftlog_integrator=fftlog_integrator,
+            mellin_integrator=mellin_integrator,
         )
 
     def corrtracers_window_transform(
@@ -660,6 +686,7 @@ class GalaxyClusteringComparison(BaseTracerComparison):
         include_lensing_magnification: bool = False,
         limber_integrator: ct.Limber | None = None,
         fftlog_integrator: ct.FFTLog | None = None,
+        mellin_integrator: ct.Mellin | None = None,
     ) -> None:
         chi = np.asarray(state.chi(survey.z))
         terms: dict[str, ct.Term] = {"density": ct.Density()}
@@ -704,6 +731,7 @@ class GalaxyClusteringComparison(BaseTracerComparison):
             spectrum_ylabel=r"$C_\ell^{gg}$",
             limber_integrator=limber_integrator,
             fftlog_integrator=fftlog_integrator,
+            mellin_integrator=mellin_integrator,
         )
         self.include_rsd = include_rsd
         self.include_lensing_magnification = include_lensing_magnification
@@ -815,6 +843,7 @@ class CMBLensingComparison(BaseTracerComparison):
         *,
         limber_integrator: ct.Limber | None = None,
         fftlog_integrator: ct.FFTLog | None = None,
+        mellin_integrator: ct.Mellin | None = None,
     ) -> None:
         chi = np.asarray(state.chi(z))
         super().__init__(
@@ -833,6 +862,7 @@ class CMBLensingComparison(BaseTracerComparison):
             spectrum_ylabel=r"$C_\ell^{\kappa\kappa}$",
             limber_integrator=limber_integrator,
             fftlog_integrator=fftlog_integrator,
+            mellin_integrator=mellin_integrator,
         )
 
     def corrtracers_window_transform(
