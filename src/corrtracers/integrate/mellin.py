@@ -332,72 +332,68 @@ class Mellin:
             kind: state.transfer_factors(kind)[0](k)
             for kind in {t.transfer for t in reps}
         }
-        amps = [
-            k_parts[t.transfer] * t.k_prefactor(k, state) * k ** (-t.fftlog_shift)
-            for t in reps
-        ]
         weight = (
             4.0
             * jnp.pi
             * state.primordial(k)
             * fl.taper(k, self.k_taper, shape="planck")
         )
+        # The tilt of F_pq = 4 pi Delta^2 f_p f_q factorizes: k^alpha F_pq = weight g_p g_q
+        # with g_p = k^{-c_p} f_p, so every pair comes from one outer product.
+        g = jnp.stack(
+            [
+                k_parts[t.transfer]
+                * t.k_prefactor(k, state)
+                * k ** (-t.fftlog_shift - c)
+                for t, c in zip(reps, cs)
+            ]
+        )  # (n_keys, n)
+        tilted = weight * g[:, None, :] * g[None, :, :]  # (n_keys, n_keys, n)
 
         m1 = int(min(np.ceil(self.eta1_max / d), n // 2 - 1))
         idx1 = np.arange(-m1, m1 + 1) % n
         eta1 = jnp.asarray(d * np.arange(-m1, m1 + 1))
         # Any length >= n + 2 m1 gives the linear convolution; pick a fast one.
         n_conv = _fast_size(n + 2 * m1)
-        # fft_a[p][q]: FFT of the F_pq lattice, zero-padded for a linear convolution.
         # F~(s) = int du e^{s u} F carries e^{+i eta u}: the conjugate of the forward
         # FFT of the (real) tilted samples.
-        fft_a = [
-            [
-                jnp.fft.fft(
-                    dlog
-                    * jnp.conj(
-                        jnp.exp(-1j * eta1 * log_k[0])
-                        * jnp.fft.fft(
-                            jnp.exp(-(cp + cq) * jnp.asarray(log_k)) * weight * ap * aq
-                        )[idx1]
-                    ),
-                    n=n_conv,
-                )
-                for cq, aq in zip(cs, amps)
-            ]
-            for cp, ap in zip(cs, amps)
-        ]
+        lattice_f = dlog * jnp.conj(
+            jnp.exp(-1j * eta1 * log_k[0]) * jnp.fft.fft(tilted, axis=-1)[..., idx1]
+        )
+        # FFT of each F_pq lattice, zero-padded for a linear convolution.
+        fft_f = jnp.fft.fft(lattice_f, n=n_conv, axis=-1)  # (n_keys, n_keys, n_conv)
 
         ell_values = tuple(float(ell) for ell in np.asarray(ells, dtype=float))
-        tables = [
-            jnp.asarray(_kernel_table(ell_values, key[0], key[1], c, d, n))
-            for key, c in zip(keys, cs)
-        ]
+        tables = jnp.stack(
+            [
+                jnp.asarray(_kernel_table(ell_values, key[0], key[1], c, d, n))
+                for key, c in zip(keys, cs)
+            ]
+        )  # (n_keys, n_ell, n)
         ell_grid = jnp.asarray(ell_values)
 
-        members = [np.asarray(groups[key]) for key in keys]
-        member_obs = [jnp.asarray(slot_obs[idx]) for idx in members]
+        # One segment per (key, observable): segment_sum then reshape gives D per key.
+        n_keys = len(keys)
+        key_of_slot = np.empty(len(terms), dtype=int)
+        for p, key in enumerate(keys):
+            key_of_slot[groups[key]] = p
+        segments = jnp.asarray(key_of_slot * n_obs + slot_obs)
         scale = d * d / (2.0 * np.pi) ** 2
 
         def spectra_at(ell: Array, pref: Array) -> Array:
-            weighted = pref[:, None] * w_tilde
             row = jnp.argmin(jnp.abs(ell_grid - ell))  # ell is one of the static ells
-            # D_p[i]: Mellin transform of observable i's key-p sources, (n_obs, n).
-            dees = []
-            for table, idx, obs in zip(tables, members, member_obs):
-                kernel = table[row]
-                per_obs = jax.ops.segment_sum(
-                    weighted[idx], obs, num_segments=n_obs, indices_are_sorted=True
-                )
-                dees.append(kernel * per_obs)
-            fft_d = [jnp.fft.fft(dp, n=n_conv, axis=-1) for dp in dees]
-            out = jnp.zeros((n_obs, n_obs), dtype=complex)
-            for q, dq in enumerate(dees):
-                spec = sum(fft_d[p] * fft_a[p][q] for p in range(len(keys)))
-                conv = jnp.fft.ifft(spec, axis=-1)[:, m1 : m1 + n]
-                # D_q(-eta) = conj(D_q(eta)) for real sources.
-                out = out + conv @ jnp.conj(dq).T
-            cl = scale * jnp.real(out)
+            per_obs = jax.ops.segment_sum(
+                pref[:, None] * w_tilde, segments, num_segments=n_keys * n_obs
+            ).reshape(n_keys, n_obs, n)
+            # D[p, i]: Mellin transform of observable i's key-p sources.
+            dees = tables[:, row, None, :] * per_obs  # (n_keys, n_obs, n)
+            fft_d = jnp.fft.fft(dees, n=n_conv, axis=-1)
+            # Linear convolution with F_pq, summed over the first slot's key p. A
+            # broadcast product fuses; an einsum would batch tiny matmuls over n.
+            spec = jnp.sum(fft_d[:, None] * fft_f[:, :, None], axis=0)  # (q, i, n)
+            conv = jnp.fft.ifft(spec, axis=-1)[..., m1 : m1 + n]
+            # D_q(-eta) = conj(D_q(eta)) for real sources.
+            cl = scale * jnp.real(jnp.einsum("qin,qjn->ij", conv, jnp.conj(dees)))
             return 0.5 * (cl + cl.T)
 
         return spectra_at
