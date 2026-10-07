@@ -280,22 +280,40 @@ state.transfer(Transfer.WEYL, k, z)
 ### 5.5 Integrators
 
 A *slot* is one (tracer, term) pair. Integrators implement
-`source_fn(win, terms, state, ells, grids) -> (source_at, dlnk)`: all
-ℓ-independent setup happens once, and `source_at(ell)` returns the sources of one
-multipole, `(n_slots, n_k)`, with their k nodes `(n_k,)`. The terms'
-ℓ-prefactors are applied by the model.
+`spectra_fn(win, terms, slot_obs, n_obs, state, ells, grids) -> spectra_at`: all
+ℓ-independent setup happens once, and `spectra_at(ell, pref)` returns the
+`(n_obs, n_obs)` signal of one multipole, with `pref` the slots' ℓ-prefactors at
+`ell`. `Limber` and `FFTLog` build theirs from per-ℓ k-space sources
+(`source_fn(win, terms, state, ells, grids) -> (source_at, dlnk)`, still public
+for inspection) with `ct.integrate.spectra_from_sources`, the reduction below.
 
 - `Limber()`: χ = (ℓ + ½)/k on a fixed k grid.
 - `FFTLog(n_chi, bias=..., log_kr_offset=..., pad=...)`: one fftloggin plan per
   distinct `(derivative_order, fftlog_shift)` on the fixed log-χ grid, applied to
   all slots sharing it (`vmap`); paired k grid per ℓ.
+- `Mellin(n_chi, pad=..., period=None, eta1_max=..., k_taper=...)`: exact
+  non-Limber spectra without k-space sources. With `F_ab = 4π Δ²_ℛ f_a f_b`
+  (`f` = k-part × k-prefactor × k^(−shift)), Parseval for three functions gives
+  `C_ab = (2π)⁻² ∬ dη₁dη₂ F̃_ab(s₁) K̃_a(s₂) W̃_a(1−s₂) K̃_b(−s₁−s₂) W̃_b(1+s₁+s₂)`
+  with `K̃` fftloggin's Gamma-ratio kernels. Windows and `F` are FFT'd once per
+  call on a lattice whose ln k period covers the sources' band; per ℓ, the η₁
+  integral is a *linear* FFT convolution, so the bandwidth doubling of the
+  product `Δ_a Δ_b`, which aliases in a k-space sum, never does. Contours sit
+  at the mean of each amplitude's asymptotic slopes (`Term.k_prefactor_slopes`)
+  so that `k^α F_ab` decays at both ends for every pair. Accurate to 1e-5–1e-4
+  against brute-force j_ℓ quadrature where FFTLog misses narrow bins, velocity
+  and shear at high ℓ, and the low-k tails of RSD and PNG at ℓ = 2; about
+  4× FFTLog's cost at equal `n_chi`. `Mellin.window_resolution` flags windows
+  the χ grid does not resolve.
 - `Hybrid(fftlog, limber, ell_switch)`: static split of the ℓ grid. **Deferred**:
   FFTLog over all 500 multipoles is cheap on fixed grids, so it is added only if
   profiling shows a need.
 
-`Model.cl` maps over ℓ with `jax.lax.map(..., batch_size=ell_batch_size)`. For
-each ℓ, inside the map body, the slot sources are summed per observable and then
-squared and integrated over k:
+`Model.cl` maps `spectra_at` over ℓ with
+`jax.lax.map(..., batch_size=ell_batch_size)`. For the source-based integrators,
+inside the map body, the slot sources are summed per observable and then
+squared and integrated over k (`Mellin` sums its window transforms per
+observable in the same way):
 
 ```
 s[i, k] = Σ_{a: obs(a) = i} π_a(ℓ) S[a, k]                     # segment_sum over slot_obs
@@ -591,7 +609,7 @@ classDiagram
         <<protocol>>
         +is_limber bool
         +prepare(grids) Grids
-        +source_fn(win, terms, state, ells, grids) tuple
+        +spectra_fn(win, terms, slot_obs, n_obs, state, ells, grids) SpectraFn
     }
     class Limber {
         +n_k int
@@ -599,6 +617,10 @@ classDiagram
     class FFTLog {
         +n_chi int
         +bias float
+    }
+    class Mellin {
+        +n_chi int
+        +period int
     }
 
     class Cl {
@@ -648,6 +670,7 @@ classDiagram
 
     Integrator <|.. Limber
     Integrator <|.. FFTLog
+    Integrator <|.. Mellin
 
     fisher ..> Cl : jacfwd of cl_fn
     fisher ..> GaussianCovariance
@@ -663,7 +686,7 @@ flowchart LR
     cosmo --> state["CosmoState<br/>chi(z), H, D, f, T(k,z)"]
     params -->|"params[tracers] leaves"| win["Term windows W(chi)<br/>loop over tracers"]
     state --> win
-    win --> integ["Integrator.source_fn<br/>Limber / FFTLog"]
+    win --> integ["Integrator.spectra_fn<br/>Limber / FFTLog / Mellin"]
     state --> integ
     subgraph map["lax.map over ℓ (batches of ell_batch_size)"]
         src["sources S<br/>(slot, k)"] --> mix["segment_sum<br/>slot → observable"]
