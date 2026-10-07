@@ -1,5 +1,6 @@
 """Shared test configuration (corrtracers requires 64-bit JAX) and synthetic spectra."""
 
+import importlib.util
 from typing import Callable
 
 import jax
@@ -16,6 +17,11 @@ LABELS = ("g[0]", "g[1]", "bbh[0]")
 F_SKY = {"g": 0.4, "bbh": 1.0}
 
 ClFn = Callable[[dict], ct.Cl]
+
+#: Skip a test when pyccl (``notebooks`` group, not ``dev``) is not installed.
+requires_pyccl = pytest.mark.skipif(
+    importlib.util.find_spec("pyccl") is None, reason="pyccl not installed"
+)
 
 
 @pytest.fixture
