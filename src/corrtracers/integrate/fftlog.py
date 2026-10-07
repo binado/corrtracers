@@ -30,7 +30,7 @@ class FFTLog:
     The transform acts on the windows tabulated on the model's fixed
     log-:math:`\chi` grid and returns sources on the paired k grid
     :math:`k = \exp(\mathrm{log\_kr}) / \chi[::-1]` with
-    :math:`\mathrm{log\_kr} = \ln(\ell + 1/2) + \mathrm{log\_kr\_offset}`, so
+    :math:`\mathrm{log\_kr} = \ln\sqrt{\ell(\ell + 1)} + \mathrm{log\_kr\_offset}`, so
     the centre of the grids sits at the peak of :math:`j_\ell`. One transform plan is
     built per distinct ``(derivative_order, fftlog_shift)`` and shared by all
     slots with that pair. Sources are produced one multipole at a time; the
@@ -41,12 +41,12 @@ class FFTLog:
     n_chi
         Number of points of the log-:math:`\chi` grid.
     bias
-        FFTLog power-law bias for every kernel. ``None`` (default) picks 0, or
+        FFTLog power-law bias for every kernel. ``None`` (default) picks 0.1, or
         :math:`-0.3` for kernels with a negative shift (lensing), whose windows do not
         decay at small :math:`\chi` and need damping there. Either way the value is moved
         inside the Mellin strip of each kernel at the smallest multipole.
     log_kr_offset
-        Shift of ``log_kr`` away from :math:`\ln(\ell + 1/2)`.
+        Shift of ``log_kr`` away from :math:`\ln\sqrt{\ell(\ell + 1)}`.
     pad
         Fraction of ``n_chi`` added on each side of the log-:math:`\chi` grid, at constant
         :math:`d\ln\chi`, to keep the periodic images of the windows apart.
@@ -91,7 +91,7 @@ class FFTLog:
         lo, hi = lower + _STRIP_MARGIN, upper - _STRIP_MARGIN
         if lo >= hi:
             return 0.5 * (lower + upper)
-        preferred = self.bias if self.bias is not None else (-0.3 if shift < 0 else 0.0)
+        preferred = self.bias if self.bias is not None else (-0.3 if shift < 0 else 0.1)
         return float(np.clip(preferred, lo, hi))
 
     def source_fn(
@@ -121,7 +121,7 @@ class FFTLog:
         k_part_fns = {kind: state.transfer_factors(kind)[0] for kind in kinds}
 
         def source_at(ell: Array) -> tuple[Array, Array]:
-            log_kr = jnp.log(ell + 0.5) + self.log_kr_offset
+            log_kr = 0.5 * jnp.log(ell * (ell + 1.0)) + self.log_kr_offset
             k = jnp.exp(log_kr) / chi[::-1]
             k_parts = {kind: fn(k) for kind, fn in k_part_fns.items()}
             blocks = []

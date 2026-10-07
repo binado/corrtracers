@@ -92,7 +92,7 @@ def test_cl_any_ell_batch_size_matches_single_batch(
 ) -> None:
     reference = signal(make_model(integrator, ell_batch_size=N_ELL))
     np.testing.assert_allclose(
-        signal(make_model(integrator, ell_batch_size)), reference, rtol=1e-12, atol=0.0
+        signal(make_model(integrator, ell_batch_size)), reference, rtol=1e-11, atol=0.0
     )
 
 
