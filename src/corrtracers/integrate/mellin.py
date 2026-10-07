@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Sequence
 
 import fftloggin as fl
@@ -84,6 +85,39 @@ def _kernel_lattice(kernel: fl.Kernel, c: float, d: float, n: int) -> Array:
     return jnp.concatenate([jnp.conj(half[n // 2 : 0 : -1]), half[: n - n // 2]])
 
 
+def _fast_size(n: int) -> int:
+    r"""Smallest :math:`2^a 3^b 5^c \ge n`: FFTs of other lengths (large primes) are far slower."""
+    best = 2 ** int(np.ceil(np.log2(n)))
+    p5 = 1
+    while p5 < 2 * n:
+        p35 = p5
+        while p35 < 2 * n:
+            size = p35 * 2 ** max(0, int(np.ceil(np.log2(n / p35))))
+            best = min(best, size)
+            p35 *= 3
+        p5 *= 5
+    return best
+
+
+@lru_cache(maxsize=64)
+def _kernel_table(
+    ells: tuple[float, ...], order: int, shift: int, c: float, d: float, n: int
+) -> npt.NDArray:
+    """Kernel lattices of every multipole, shape ``(n_ell, n)``, evaluated once on the host.
+
+    The kernels depend only on the static multipoles and term kind, and their
+    complex log-Gamma functions dominate the cost of a multipole, so they are
+    tabulated eagerly (also while ``Model.cl`` is being traced) and cached.
+    """
+    with jax.ensure_compile_time_eval():
+        table = jax.jit(
+            jax.vmap(
+                lambda ell: _kernel_lattice(bessel_kernel(ell, order, shift), c, d, n)
+            )
+        )(jnp.asarray(ells))
+        return np.asarray(table)
+
+
 def amplitude_slopes(term: Term) -> tuple[float, float]:
     r"""Low- and high-k log-slopes of :math:`f = k_{\mathrm{part}}\, k_{\mathrm{prefactor}}\, k^{-\mathrm{shift}}`."""
     lo, hi = _TRANSFER_SLOPES[term.transfer]
@@ -124,7 +158,8 @@ class Mellin:
     costs one Gamma-ratio kernel per term kind and two FFTs per observable and
     term kind. The windows must be resolved by the :math:`\chi` grid (their
     transform must vanish at its Nyquist frequency); see
-    :meth:`window_resolution`.
+    :meth:`window_resolution`. The Gamma-ratio kernels depend only on the static
+    multipoles, so they are tabulated once on the host and cached.
 
     Parameters
     ----------
@@ -194,7 +229,8 @@ class Mellin:
         r"""``(eta, d, dlog)``: the :math:`\eta` lattice from :math:`-\pi/d\ln\chi`, its spacing and the :math:`\ln\chi` step."""
         assert grids.chi is not None
         _, _, dlog = self._band(grids, ells)
-        n = self.lattice_period(grids, ells) * grids.chi.shape[0]
+        # Zero-padding the windows further is free; a 5-smooth length keeps FFTs fast.
+        n = _fast_size(self.lattice_period(grids, ells) * grids.chi.shape[0])
         d = 2.0 * np.pi / (n * dlog)
         return d * (np.arange(n) - n // 2), d, dlog
 
@@ -310,7 +346,8 @@ class Mellin:
         m1 = int(min(np.ceil(self.eta1_max / d), n // 2 - 1))
         idx1 = np.arange(-m1, m1 + 1) % n
         eta1 = jnp.asarray(d * np.arange(-m1, m1 + 1))
-        n_conv = n + 2 * m1
+        # Any length >= n + 2 m1 gives the linear convolution; pick a fast one.
+        n_conv = _fast_size(n + 2 * m1)
         # fft_a[p][q]: FFT of the F_pq lattice, zero-padded for a linear convolution.
         # F~(s) = int du e^{s u} F carries e^{+i eta u}: the conjugate of the forward
         # FFT of the (real) tilted samples.
@@ -331,16 +368,24 @@ class Mellin:
             for cp, ap in zip(cs, amps)
         ]
 
+        ell_values = tuple(float(ell) for ell in np.asarray(ells, dtype=float))
+        tables = [
+            jnp.asarray(_kernel_table(ell_values, key[0], key[1], c, d, n))
+            for key, c in zip(keys, cs)
+        ]
+        ell_grid = jnp.asarray(ell_values)
+
         members = [np.asarray(groups[key]) for key in keys]
         member_obs = [jnp.asarray(slot_obs[idx]) for idx in members]
         scale = d * d / (2.0 * np.pi) ** 2
 
         def spectra_at(ell: Array, pref: Array) -> Array:
             weighted = pref[:, None] * w_tilde
+            row = jnp.argmin(jnp.abs(ell_grid - ell))  # ell is one of the static ells
             # D_p[i]: Mellin transform of observable i's key-p sources, (n_obs, n).
             dees = []
-            for key, c, idx, obs in zip(keys, cs, members, member_obs):
-                kernel = _kernel_lattice(bessel_kernel(ell, key[0], key[1]), c, d, n)
+            for table, idx, obs in zip(tables, members, member_obs):
+                kernel = table[row]
                 per_obs = jax.ops.segment_sum(
                     weighted[idx], obs, num_segments=n_obs, indices_are_sorted=True
                 )

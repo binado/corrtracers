@@ -302,9 +302,13 @@ for inspection) with `ct.integrate.spectra_from_sources`, the reduction below.
   at the mean of each amplitude's asymptotic slopes (`Term.k_prefactor_slopes`)
   so that `k^α F_ab` decays at both ends for every pair. Accurate to 1e-5–1e-4
   against brute-force j_ℓ quadrature where FFTLog misses narrow bins, velocity
-  and shear at high ℓ, and the low-k tails of RSD and PNG at ℓ = 2; about
-  4× FFTLog's cost at equal `n_chi`. `Mellin.window_resolution` flags windows
-  the χ grid does not resolve.
+  and shear at high ℓ, and the low-k tails of RSD and PNG at ℓ = 2. The
+  Gamma-ratio kernels are tabulated once per (ℓ set, term kind) on the host.
+  Cost (5 tracers, all term kinds, 50 ℓ, CPU): `cl` ~3× and `jacfwd` ~12×
+  FFTLog at equal `n_chi = 2048`; against FFTLog at `n_chi = 8192`, faster for
+  `cl` and ~2.7× for `jacfwd`. The per-ℓ cost is two complex FFTs per
+  observable and term kind on a lattice ~3× FFTLog's grid.
+  `Mellin.window_resolution` flags windows the χ grid does not resolve.
 - `Hybrid(fftlog, limber, ell_switch)`: static split of the ℓ grid. **Deferred**:
   FFTLog over all 500 multipoles is cheap on fixed grids, so it is added only if
   profiling shows a need.
