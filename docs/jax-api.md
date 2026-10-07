@@ -152,7 +152,7 @@ cov = ct.GaussianCovariance(
 
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
 names = ct.path_names(theta)
-F = ct.to_fimx(F, names)                          # optional: labelled fimx matrix
+F = ct.to_fimx(F, names)  # optional: labelled fimx matrix
 F = fimx.marginalize(F, ct.matching(names, "b_*"))
 fimx.errors(F).sel(parameter="cosmo.fNL")
 ```
