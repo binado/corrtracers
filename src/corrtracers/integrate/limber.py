@@ -136,6 +136,7 @@ class Limber:
         def source_at(ell: Array) -> tuple[Array, Array]:
             coeffs = {n: bessel_stencil(ell, n) for n in set(orders)}
             src = jnp.zeros_like(amp)
+            # jit unrolls this Python loop at trace time (at most 5 offsets).
             for m in offsets:
                 nu = ell + m + 0.5
                 # Windows interpolated onto χ = ν/k; zero outside the tabulated range.
