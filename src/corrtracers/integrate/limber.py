@@ -16,6 +16,7 @@ from corrtracers.cosmology.state import CosmoState
 from corrtracers.grids import Grids
 from corrtracers.integrate.base import SourceFn
 from corrtracers.terms import Term
+from corrtracers.utils.interpolate import hermite_cubic_interpolator
 
 
 def bessel_stencil(ell: ArrayLike, order: int) -> dict[int, Array]:
@@ -171,29 +172,9 @@ class Limber:
                 weight = jnp.where(pos, jnp.sqrt(jnp.pi / (2.0 * nu_safe)), 0.0)
                 # m = 0 reads the χ nodes; other orders interpolate, zero outside.
                 t = (jnp.log(nu_safe / k) - ln_chi0) / dlnchi
-                w = _hermite(t, win, dwin, dlnchi)
+                w = hermite_cubic_interpolator(t, win, dwin, dlnchi)
                 c = jnp.stack([coeffs[n].get(m, jnp.zeros(())) for n in orders])
                 src = src + (c * weight)[:, None] * w
             return src * amp, k
 
         return source_at, dlnchi
-
-
-def _hermite(t: Array, w: Array, dw: Array, h: float) -> Array:
-    r"""Cubic Hermite interpolation of rows ``w`` on a uniform grid, zero outside.
-
-    ``t`` is the fractional node index and ``dw`` the slopes per unit of the grid
-    variable (step ``h``). The interpolant is :math:`C^1`, so second differences
-    on scales below ``h`` converge to the window's curvature, unlike linear
-    interpolation, whose second differences vanish inside cells and spike at nodes.
-    """
-    n = w.shape[-1]
-    i = jnp.clip(jnp.floor(t).astype(int), 0, n - 2)
-    s = t - i
-    s2, s3 = s * s, s * s * s
-    h00, h10 = 2 * s3 - 3 * s2 + 1, s3 - 2 * s2 + s
-    h01, h11 = -2 * s3 + 3 * s2, s3 - s2
-    out = (
-        h00 * w[:, i] + h10 * h * dw[:, i] + h01 * w[:, i + 1] + h11 * h * dw[:, i + 1]
-    )
-    return jnp.where((t >= 0) & (t <= n - 1), out, 0.0)
