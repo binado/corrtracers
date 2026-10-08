@@ -10,6 +10,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - Terms `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`; tracers `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`; `noise` and `beam` modules.
 - `Limber` and `FFTLog` (via `fftloggin>=0.6`, whose `Padding` extends the log-χ grid) integrators.
 - `Limber` handles `RSD` and `Velocity` with the extended-Limber stencil (Tanidis & Camera 2019): `j'_ℓ` and `j''_ℓ` are expanded into `j_{ℓ±1}` / `j_{ℓ−2,ℓ,ℓ+2}`, each Limber-projected at its own `ν = ℓ' + 1/2` (`ct.integrate.limber.bessel_stencil`). FFTLog stays the reference; the stencil degrades at low ℓ, especially for velocities.
+- `Limber` integrates on the model's χ grid (`k = (ℓ + ½)/χ`), so windows are read at their own nodes instead of being aliased by a fixed k grid (ℓ-to-ℓ noise for windows narrower than `d ln k`); `k_min`/`k_max` and `Grids.k` are removed, and `n_k` sizes the ℓ-independent amplitude table. The stencil's shifted windows come from a C¹ cubic Hermite interpolant in ln χ.
 - `pyccl` moves out of the `dev` group (it stays in `notebooks`); `tests/conftest.py` provides a `requires_pyccl` skip marker.
 - `Model.cl_slots(params)`: slot-level (per-term) spectra `(n_ell, n_slots, n_slots)` labelled by `slot_labels`, for C_ℓ decompositions; summed per observable they give `Model.cl(params).signal`. Noise excluded.
 - `ct.fisher`: Fisher matrices from `jax.jacfwd`, with `GaussianCovariance`; the result is a `jax.Array` (see Changed for fimx labelling).

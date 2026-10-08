@@ -121,7 +121,7 @@ state = cosmology(
 )
 Z_STAR = float(np.asarray(state.z_of_chi(state.chi_star)))
 
-limber_integrator = ct.Limber(n_k=NPOINTS, k_min=float(K[0]), k_max=float(K[-1]))
+limber_integrator = ct.Limber(n_k=NPOINTS)
 fftlog_integrator = ct.FFTLog(n_chi=NPOINTS, bias=FFTLOG_BIAS)
 
 
@@ -273,9 +273,7 @@ class BaseTracerComparison:
         self.window_title = window_title
         self.spectrum_ylabel = spectrum_ylabel
         if limber_integrator is None:
-            limber_integrator = ct.Limber(
-                n_k=NPOINTS, k_min=float(K[0]), k_max=float(K[-1])
-            )
+            limber_integrator = ct.Limber(n_k=NPOINTS)
         if fftlog_integrator is None:
             fftlog_integrator = ct.FFTLog(n_chi=NPOINTS, bias=FFTLOG_BIAS)
         self.limber_integrator = limber_integrator

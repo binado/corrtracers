@@ -1,4 +1,4 @@
-"""Extended Limber stencil for Bessel-derivative terms (RSD, Velocity)."""
+"""Limber on the χ grid, with the extended stencil for Bessel-derivative terms (RSD, Velocity)."""
 
 from typing import Callable
 
@@ -133,3 +133,20 @@ def test_limber_derivative_terms_finite_with_gradient_below_ell_2() -> None:
 
     grad = jax.grad(total)(params["cosmo"]["omega_cdm"])
     assert np.isfinite(grad) and grad != 0.0
+
+
+def ell_roughness(cl: npt.NDArray) -> float:
+    """Median second difference across consecutive multipoles, relative to the spectrum."""
+    return float(np.median(np.abs(np.diff(cl, 2)) / np.abs(cl[1:-1])))
+
+
+def test_limber_narrow_window_smooth_in_ell() -> None:
+    """Windows are read at their χ nodes, so a narrow bin does not alias across ℓ."""
+    ells = np.arange(200.0, 240.0)
+    m = ct.Model(
+        tracers(sigma_z=0.01),
+        ells,
+        ct.Cosmology(pk=ct.pk.EisensteinHu()),
+        ct.Limber(n_k=256),
+    )
+    assert ell_roughness(slot_spectrum(m, "g.density", "g.rsd")) < 1e-3

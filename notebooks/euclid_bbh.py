@@ -653,7 +653,7 @@ tracers = {
 if settings.include_rsd:
     integrator: Any = ct.FFTLog(n_chi=settings.n_chi, bias=settings.fftlog_bias)
 else:
-    integrator = ct.Limber(n_k=settings.n_k, k_min=settings.kmin, k_max=settings.kmax)
+    integrator = ct.Limber(n_k=settings.n_k)
 ells = np.arange(settings.lmin, settings.lmax + 1)
 model = ct.Model(
     tracers,

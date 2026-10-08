@@ -285,7 +285,10 @@ A *slot* is one (tracer, term) pair. Integrators implement
 multipole, `(n_slots, n_k)`, with their k nodes `(n_k,)`. The terms'
 ℓ-prefactors are applied by the model.
 
-- `Limber()`: χ = (ℓ + ½)/k on a fixed k grid.
+- `Limber(n_k)`: k = (ℓ + ½)/χ on the model's χ grid, so windows are read at
+  their own nodes; Bessel-derivative terms use the extended-Limber stencil, with
+  the shifted windows read from a cubic Hermite interpolant in ln χ.
+  `n_k` sizes the ℓ-independent amplitude table.
 - `FFTLog(n_chi, bias=..., log_kr_offset=..., pad=...)`: one fftloggin plan per
   distinct `(derivative_order, fftlog_shift)` on the fixed log-χ grid, applied to
   all slots sharing it (`vmap`); paired k grid per ℓ.

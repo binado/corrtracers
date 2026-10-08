@@ -17,12 +17,13 @@
 # # Euclid × BBH: FFTLog vs Limber per term
 #
 # Compares the per-term $C_\ell$ of [notebooks/euclid_bbh.py](euclid_bbh.py) under
-# FFTLog (solid) and the extended Limber stencil (dashed). The Euclid photometric
+# FFTLog (solid) and Limber (dashed). The Euclid photometric
 # $n(z)$ and the ET 2L + 2CE BBH catalogue, binning and bias are copied from that
 # notebook; each `Model` holds only the selected galaxy bin and BBH bin so
-# `cl_slots` stays cheap. RSD has no classical Limber kernel: it uses the
-# Tanidis & Camera (2019) Bessel stencil, which is a near-cancellation and
-# degrades at low $\ell$.
+# `cl_slots` stays cheap. Limber integrates on the model's $\chi$ grid; RSD uses
+# the Tanidis & Camera (2019) Bessel stencil, a near-cancellation that is
+# $\mathcal{O}(\ell^{-2})$ of density and only reliable for
+# $\ell \gg 1/\sigma_{\ln\chi}$ of the window edges.
 #
 # Change `G_BIN` and `BBH_BIN` below to pick another pair. Run as a notebook or:
 #
@@ -78,9 +79,6 @@ N_Z_GAL = 1024
 N_Z_GW = 1536
 LMIN = 5
 LMAX = 1100
-KMIN = 1.0e-4
-KMAX = 20.0
-N_K = 512
 N_CHI = 2048
 ELL_BATCH_SIZE = 8
 EUCLID_SKY_AREA_DEG2 = 15_000.0
@@ -457,7 +455,7 @@ def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
 
 # %%
 model_fft, params = build(ct.FFTLog(n_chi=N_CHI))
-model_limber, _ = build(ct.Limber(n_k=N_K, k_min=KMIN, k_max=KMAX))
+model_limber, _ = build(ct.Limber())
 logger.info("labels: %s", model_fft.labels)
 
 slots_fft = jax.jit(model_fft.cl_slots)(params)

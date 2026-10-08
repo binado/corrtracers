@@ -154,7 +154,7 @@ def run_v1(out: Path) -> None:
         tracers,
         ELLS,
         ct.Cosmology(pk=ct.pk.EisensteinHu(), n_eff=N_EFF),
-        ct.Limber(k_min=1e-4, k_max=10.0, n_k=1024),
+        ct.Limber(n_k=1024),
         fiducial=fid,
     )
 
