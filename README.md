@@ -45,8 +45,8 @@ model = ct.Model(
     tracers,
     ells=np.arange(2, 501),
     cosmology=ct.Cosmology(pk=ct.pk.EisensteinHu()),  # or ct.pk.CosmoPowerJAX()
-    integrator=ct.FFTLog(n_chi=2048),  # or ct.Limber()
-    ell_batch_size=32,  # multipoles per lax.map step (bounds memory)
+    # or ct.Limber(); ell_batch_size = multipoles per lax.map step (bounds memory)
+    integrator=ct.FFTLog(n_chi=2048, ell_batch_size=32),
 )
 
 # {"cosmo": {...}, "tracers": {"g": [{"b": 1.2}], "kappa": [{}]}}
@@ -89,7 +89,7 @@ Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers
 - **Static vs traced.** Terms, ℓ, grids and FFTLog plans are fixed at construction; only θ is traced.
 - **Rank-1 transfers.** `T(k, z) = k_part(k) · z_part(z)`, so the FFTLog acts once per slot on `W(χ) z_part(z(χ))`.
 - **Units.** χ in Mpc, k and H in 1/Mpc (c = 1).
-- **Components.** Terms: `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`. Tracers: `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`. Power spectra: `EisensteinHu`, `CosmoPowerJAX`, `Tabulated`. Integrators: `Limber` (no `RSD`/`Velocity`), `FFTLog`.
+- **Components.** Terms: `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`. Tracers: `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`. Power spectra: `EisensteinHu`, `CosmoPowerJAX`, `Tabulated`. Integrators: `Limber` (on the χ grid; extended-Limber stencil for `RSD`/`Velocity`), `FFTLog`.
 
 ## Validation
 

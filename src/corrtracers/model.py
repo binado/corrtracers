@@ -130,18 +130,11 @@ class Model:
     integrator
         :class:`~corrtracers.integrate.Limber` or
         :class:`~corrtracers.integrate.FFTLog`.
+        Each owns its :math:`\chi` grid and ``ell_batch_size``.
     fiducial
-        Cosmological parameters fixing the quadrature grids only.
-    n_chi, n_lna
-        Sizes of the :math:`\chi` and ``ln a`` grids; ``n_chi`` defaults to the integrator's.
-    ell_batch_size
-        Multipoles processed at once. Each :math:`\ell` is reduced to its
-        ``(n_obs, n_obs)`` spectra inside a ``jax.lax.map``, so peak memory scales
-        with ``ell_batch_size * n_slots * n_k`` (times the number of tangents
-        under ``jacfwd``), not with the number of multipoles. The map body is
-        checkpointed, so reverse mode (``grad``) keeps the same bound: it stores
-        only each batch's inputs and recomputes the sources on the backward
-        sweep, at the cost of about one extra forward pass.
+        Cosmological parameters fixing the background grid and ``chi_range`` only.
+    n_lna
+        Size of the ``ln a`` grid for the background and growth.
     """
 
     def __init__(
@@ -152,24 +145,18 @@ class Model:
         integrator: Integrator,
         fiducial: Mapping[str, float] = PLANCK18,
         *,
-        n_chi: int | None = None,
         n_lna: int = 2048,
-        ell_batch_size: int = 32,
     ) -> None:
         if not jax.config.jax_enable_x64:
             raise RuntimeError(
                 "corrtracers requires 64-bit precision; call "
                 "`jax.config.update('jax_enable_x64', True)` before building a Model."
             )
-        if ell_batch_size < 1:
-            raise ValueError(f"ell_batch_size must be positive, got {ell_batch_size}")
-
         self.tracers = tracers
         self.ells = np.asarray(ells, dtype=float)
         self.cosmology = cosmology
         self.integrator = integrator
         self.fiducial = dict(fiducial)
-        self.ell_batch_size = int(ell_batch_size)
 
         leaves, self._treedef = tree_flatten_with_path(tracers, is_leaf=_is_tracer)
         if not leaves:
@@ -194,18 +181,16 @@ class Model:
         assert len(window_order) == len(self.slot_terms) and all(
             a is b for a, b in zip(window_order, self.slot_terms)
         )
-        self._ell_pref = np.stack(
-            [t.ell_prefactor(self.ells) for t in self.slot_terms], axis=1
-        )  # (n_ell, n_slots)
+        self._terms = tuple(tuple(t.terms.values()) for t in self._observables)
 
-        self._n_chi, self._n_lna = n_chi, n_lna  # as given, for `_slot_model`
-        self.grids = self._build_grids(n_chi, n_lna)
+        self._n_lna = n_lna  # as given, for `_slot_model`
+        self.grids = Grids.background_only(n_lna)
+        self.chi_range = self._chi_range()
 
-    def _build_grids(self, n_chi: int | None, n_lna: int) -> Grids:
-        n_chi = n_chi or getattr(self.integrator, "n_chi", 2048)
-        grids = Grids.background_only(n_lna)
+    def _chi_range(self) -> tuple[float, float]:
+        r""":math:`(\chi_{\min}, \chi_{\max})` covering every window, at the fiducial."""
         fid = {k: jnp.asarray(v) for k, v in self.fiducial.items()}
-        state = self.cosmology(fid, grids)
+        state = self.cosmology(fid, self.grids)
         chi_star = float(state.chi_star)
         z_maxes = [t.z_max for t in self._observables]
         z_support = [z for z in z_maxes if z is not None]
@@ -214,10 +199,7 @@ class Model:
         else:
             chi_max = min(float(state.chi(jnp.asarray(max(z_support)))), chi_star)
         chi_min = float(state.chi(jnp.asarray(Z_MIN)))
-        grids = grids.with_chi(chi_min, chi_max, n_chi)
-        if hasattr(self.integrator, "prepare"):
-            grids = self.integrator.prepare(grids)
-        return grids
+        return chi_min, chi_max
 
     def default_params(self) -> dict:
         """Fiducial parameters: ``{"cosmo": {...}, "tracers": <tree like tracers>}``."""
@@ -230,50 +212,26 @@ class Model:
 
     def cl(self, params: Mapping[str, Any]) -> Cl:
         """Angular spectra for ``params`` (pure; jit/grad/vmap-safe)."""
-        limber = bool(getattr(self.integrator, "is_limber", False))
         state = self.cosmology(params["cosmo"], self.grids)
-        chi = jnp.asarray(self.grids.chi)
         ells = jnp.asarray(self.ells)
 
         # Raises a structure-mismatch error if `params["tracers"]` is not shaped
         # like `tracers`.
         tracer_params = self._treedef.flatten_up_to(params["tracers"])
-        windows, noise, beams = [], [], []
-        for tracer, p in zip(self._observables, tracer_params):
-            windows.append(tracer.windows(chi, state, p, limber=limber))
-            noise.append(tracer.noise_spectrum(ells, state, p))
-            beams.append(tracer.beam_at(ells))
-        win = jnp.concatenate(windows, axis=0)
+        noise = [
+            t.noise_spectrum(ells, state, p)
+            for t, p in zip(self._observables, tracer_params)
+        ]
+        beams = [t.beam_at(ells) for t in self._observables]
 
-        source_at, dlnk = self.integrator.source_fn(
-            win, self.slot_terms, state, self.ells, self.grids
-        )
-        slot_obs = jnp.asarray(self.slot_obs)
-        n_obs = len(self.labels)
+        def windows(chi: Array, limber: bool) -> list[Array]:
+            return [
+                t.windows(chi, state, p, limber=limber)
+                for t, p in zip(self._observables, tracer_params)
+            ]
 
-        def one_ell(ell: Array, pref: Array) -> Array:
-            src, k = source_at(ell)  # (n_slots, n_k), (n_k,)
-            # Sum each tracer's terms before squaring: the k integral is bilinear,
-            # so this equals mixing the slot x slot spectra, at O(n_obs^2) per ell.
-            obs = jax.ops.segment_sum(
-                src * pref[:, None],
-                slot_obs,
-                num_segments=n_obs,
-                indices_are_sorted=True,
-            )
-            # Trapezoid weights on the uniform ln k grid.
-            w = jnp.full(k.shape[-1], dlnk).at[jnp.array([0, -1])].multiply(0.5)
-            weight = 4.0 * jnp.pi * state.primordial(k) * w
-            return jnp.einsum("ik,jk->ij", obs * weight, obs)
-
-        # Only the (n_obs, n_obs) spectra leave the map, never the sources. Under
-        # reverse mode the checkpoint keeps only each batch's inputs and recomputes
-        # the body on the backward sweep, instead of storing every batch's residuals.
-        signal = jax.lax.map(
-            # lax.map passes the slice as one pytree
-            jax.checkpoint(lambda xs: one_ell(*xs), prevent_cse=False),
-            (ells, jnp.asarray(self._ell_pref)),
-            batch_size=min(self.ell_batch_size, len(self.ells)),
+        signal = self.integrator.spectra(
+            self._terms, windows, self.ells, self.chi_range, state
         )
         beam = jnp.stack(beams, axis=1)
         signal = signal * beam[:, :, None] * beam[:, None, :]
@@ -286,7 +244,7 @@ class Model:
 
     @cached_property
     def _slot_model(self) -> Model:
-        """Model over :func:`_split_terms`: one observable per slot, same grids."""
+        """Model over :func:`_split_terms`: one observable per slot, same chi range."""
         # Grid setup is host-side; keep it eager when first reached under `jit`.
         with jax.ensure_compile_time_eval():
             slot = Model(
@@ -295,12 +253,10 @@ class Model:
                 self.cosmology,
                 self.integrator,
                 self.fiducial,
-                n_chi=self._n_chi,
                 n_lna=self._n_lna,
-                ell_batch_size=self.ell_batch_size,
             )
-        # Splitting keeps each tracer's z_max, hence the chi grid.
-        assert np.array_equal(np.asarray(slot.grids.chi), np.asarray(self.grids.chi))
+        # Splitting keeps each tracer's z_max, hence the chi range.
+        assert slot.chi_range == self.chi_range
         assert np.array_equal(slot.slot_obs, np.arange(len(self.slot_labels)))
         return slot
 
