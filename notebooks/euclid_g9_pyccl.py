@@ -161,7 +161,6 @@ ax.axvspan(Z_MIN, Z_MAX, color="0.9", zorder=0)
 ax.set(xlim=(0.6, 1.6), xlabel="$z$", ylabel=r"normalised $n(z)$")
 ax.legend(title="photo-z error")
 fig.savefig(OUTPUT_DIR / "redshift_distribution.pdf", dpi=300)
-plt.show()
 
 # %% [markdown]
 # ## Term-by-term spectra
@@ -327,7 +326,6 @@ def plot_comparison(photoz: str) -> plt.Figure:
 for photoz in NZ:
     fig = plot_comparison(photoz)
     fig.savefig(OUTPUT_DIR / f"comparison_{photoz}.pdf", dpi=300)
-    plt.show()
 
 # %% [markdown]
 # ### Summary at a few multipoles
@@ -382,4 +380,3 @@ ax.grid(alpha=0.3)
 ax.legend()
 fig.tight_layout()
 fig.savefig(OUTPUT_DIR / "cosmopower_ratio.pdf", dpi=300)
-plt.show()
