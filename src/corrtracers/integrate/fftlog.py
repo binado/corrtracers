@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Sequence
 
 import fftloggin as fl
 import jax
@@ -112,37 +112,56 @@ class FFTLog:
         preferred = self.bias if self.bias is not None else (-0.3 if shift < 0 else 0.1)
         return float(np.clip(preferred, lo, hi))
 
-    def spectra(
+    def sources(
         self,
-        terms: Sequence[Sequence[Term]],
-        windows: WindowFn,
-        ells: npt.NDArray,
-        chi_range: tuple[float, float],
+        terms: Sequence[Term],
+        win: Array,
+        chi: npt.NDArray,
+        ell_min: float,
         state: CosmoState,
-    ) -> Array:
-        r"""FFTLog spectra on the paired k grids; see :class:`~corrtracers.integrate.Integrator`."""
-        flat, obs_index = flatten_terms(terms)
-        chi_np = self.chi_grid(chi_range)
-        chi = jnp.asarray(chi_np)
-        win = jnp.concatenate(list(windows(chi, False)), axis=0)
-        n = chi.shape[0]
-        dlog = float(np.log(chi_np[-1] / chi_np[0]) / (n - 1))
+    ) -> Callable[[Array], tuple[Array, Array]]:
+        r"""Per-:math:`\ell` projected sources of each term, for diagnostics and :meth:`spectra`.
+
+        Parameters
+        ----------
+        terms
+            One term per window row.
+        win
+            Windows on ``chi``, shape ``(n_terms, n_chi)``.
+        chi
+            The log-:math:`\chi` grid of the windows (:meth:`chi_grid`).
+        ell_min
+            Smallest multipole, which places each kernel's bias (static).
+        state
+            Cosmological state for the current parameters.
+
+        Returns
+        -------
+        Callable
+            ``ell -> (sources, k)``: the sources
+            :math:`\mathrm{amp}_a(k) \int d\chi\, W_a(\chi)\, j_\ell^{(n_a)}(k\chi)`,
+            shape ``(n_terms, n_chi)``, without the terms' ``ell_prefactor``, and
+            their k grid ``(n_chi,)``. Integrated against
+            :math:`4\pi \Delta^2_\mathcal{R}(k)` with trapezoid weights in
+            :math:`d\ln\chi` they give :meth:`spectra`.
+        """
+        chi_j = jnp.asarray(chi)
+        n = chi_j.shape[0]
+        dlog = float(np.log(chi[-1] / chi[0]) / (n - 1))
 
         groups: dict[tuple[int, int], list[int]] = defaultdict(list)
-        for s, term in enumerate(flat):
+        for s, term in enumerate(terms):
             groups[(term.derivative_order, term.fftlog_shift)].append(s)
         order_of_terms = np.concatenate([idx for idx in groups.values()])
         inverse = np.argsort(order_of_terms)
-        ell_min = float(np.min(ells))  # static: ells are never traced
         biases = {key: self.bias_for(ell_min, *key) for key in groups}
 
-        kinds = sorted({t.transfer for t in flat}, key=lambda kind: kind.value)
+        kinds = sorted({t.transfer for t in terms}, key=lambda kind: kind.value)
         k_part_fns = {kind: state.transfer_factors(kind)[0] for kind in kinds}
-        weights = trapezoid_weights(n, dlog)
 
-        def one_ell(ell: Array, pref: Array) -> Array:
+        def source_at(ell: Array) -> tuple[Array, Array]:
             log_kr = 0.5 * jnp.log(ell * (ell + 1.0)) + self.log_kr_offset
-            k = jnp.exp(log_kr) / chi[::-1]
+            k = jnp.exp(log_kr) / chi_j[::-1]
             k_parts = {kind: fn(k) for kind, fn in k_part_fns.items()}
             blocks = []
             for (order, shift), idx in groups.items():
@@ -157,9 +176,33 @@ class FFTLog:
                 blocks.append(res * k ** (-1.0 - shift))
             raw = jnp.concatenate(blocks, axis=0)[inverse]  # (n_terms, n)
             amp = jnp.stack(
-                [k_parts[term.transfer] * term.k_prefactor(k, state) for term in flat]
+                [k_parts[term.transfer] * term.k_prefactor(k, state) for term in terms]
             )
+            return raw * amp, k
+
+        return source_at
+
+    def spectra(
+        self,
+        terms: Sequence[Sequence[Term]],
+        windows: WindowFn,
+        ells: npt.NDArray,
+        chi_range: tuple[float, float],
+        state: CosmoState,
+    ) -> Array:
+        r"""FFTLog spectra on the paired k grids; see :class:`~corrtracers.integrate.Integrator`."""
+        flat, obs_index = flatten_terms(terms)
+        chi = self.chi_grid(chi_range)
+        win = jnp.concatenate(list(windows(jnp.asarray(chi), False)), axis=0)
+        ell_min = float(np.min(ells))  # static: ells are never traced
+        source_at = self.sources(flat, win, chi, ell_min, state)
+        weights = trapezoid_weights(
+            chi.shape[0], float(np.log(chi[-1] / chi[0]) / (chi.shape[0] - 1))
+        )
+
+        def one_ell(ell: Array, pref: Array) -> Array:
+            src, k = source_at(ell)
             weight = 4.0 * jnp.pi * state.primordial(k) * weights
-            return pair_spectra(raw * amp, pref, obs_index, len(terms), weight)
+            return pair_spectra(src, pref, obs_index, len(terms), weight)
 
         return map_ells(one_ell, ells, ell_prefactors(flat, ells), self.ell_batch_size)
