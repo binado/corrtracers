@@ -50,6 +50,12 @@ AA_JOINT_PARAMETERS_OVERRIDE = {
     name: [parameter for parameter in parameters if parameter != "b_bbh[5]"]
     for name, parameters in CORNER_PARAMETERS_OVERRIDE.items()
 }
+# PNG runs fit fNL in both AA and joint; baseline fixes it, so it is absent
+# from the baseline overlay's shared parameter list above.
+for name in ("fnl-positive", "fnl-negative", "fnl-p16"):
+    AA_JOINT_PARAMETERS_OVERRIDE[name] = [
+        *AA_JOINT_PARAMETERS[:5], "cosmo.fNL", *AA_JOINT_PARAMETERS[5:]
+    ]
 # Fisher matrix that goes into the corner plot: joint, AA or BB.
 FISHER_MATRIX = "joint"
 # Vector output for the corner plots. Keep the rule targets and outputs tied
