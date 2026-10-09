@@ -23,7 +23,7 @@ from corrtracers.integrate.base import (
     validate_batch_size,
 )
 from corrtracers.terms import Term
-from corrtracers.utils.interpolate import hermite_cubic_interpolator
+from corrtracers.utils.interpolate import hermite_cubic_shift
 
 
 def bessel_stencil(ell: ArrayLike, order: int) -> dict[int, Array]:
@@ -99,9 +99,14 @@ class Limber:
         \sqrt{\frac{\pi}{2(\ell+1/2)}}\, W(\chi) \;\to\;
         \sum_m c^{(n)}_m(\ell) \sqrt{\frac{\pi}{2\nu_m}}\, W(\nu_m / k).
 
-    The shifted distances :math:`\chi\,\nu_m/\nu` fall between the :math:`\chi`
+    The :math:`m = 0` order reads the windows at their nodes. On the log-spaced
+    grid the other orders' distances :math:`\chi\,\nu_m/\nu` are every node shifted
+    by the same :math:`\ln(\nu_m/\nu)/\Delta\ln\chi` nodes, which fall between the
     nodes and are read from a :math:`C^1` cubic Hermite interpolant in
-    :math:`\ln\chi`: at high :math:`\ell` the shifts drop below the grid step, where
+    :math:`\ln\chi` with weights shared by all nodes
+    (:func:`~corrtracers.utils.interpolate.hermite_cubic_shift`), so the windows
+    are combined as shifted slices rather than gathered per node, which is what
+    keeps ``jax.jacfwd`` cheap. At high :math:`\ell` the shifts drop below the grid step, where
     second differences of a linear interpolant would vanish inside cells and spike
     at nodes. (Integrating by parts onto :math:`W^{(n)}` avoids the shifts, but its
     :math:`(\chi/\nu)^n W^{(n)}` diverges at low :math:`\ell` for windows with sharp
@@ -169,8 +174,18 @@ class Limber:
         # Static: which Bessel orders ℓ + m the terms need (raises for unsupported n).
         offsets = sorted({m for n in set(orders) for m in bessel_stencil(0.0, n)})
         chi_desc = jnp.asarray(chi[::-1])  # so k ascends
-        dwin = jnp.asarray(jnp.gradient(win, dlnchi, axis=-1))
-        ln_chi0 = float(np.log(chi[0]))
+        win_desc = win[:, ::-1]
+        shifts = [m for m in offsets if m != 0]
+        if shifts:
+            # ν_m/ν shifts every node by the same ln(ν_m/ν)/dlnχ; pad by the largest.
+            nu_shift = nu[:, None] + np.asarray(shifts)
+            nu_shift = np.where(nu_shift > 0, nu_shift, 1.0)
+            ln_ratio = np.abs(np.log(nu_shift / nu[:, None])).max()
+            pad = int(np.ceil(ln_ratio / dlnchi)) + 1
+            dwin = jnp.asarray(jnp.gradient(win, dlnchi, axis=-1))
+            win_pad, dwin_pad = (
+                jnp.pad(x, ((0, 0), (pad, pad + 1))) for x in (win, dwin)
+            )
 
         weights = trapezoid_weights(self.n_chi, dlnchi)
 
@@ -186,9 +201,13 @@ class Limber:
                 pos = nu_m > 0
                 nu_safe = jnp.where(pos, nu_m, 1.0)
                 proj = jnp.where(pos, jnp.sqrt(jnp.pi / (2.0 * nu_safe)), 0.0)
-                # m = 0 reads the χ nodes; other orders interpolate, zero outside.
-                t = (jnp.log(nu_safe / k) - ln_chi0) / dlnchi
-                w = hermite_cubic_interpolator(t, win, dwin, dlnchi)
+                # χ' = χ ν_m/ν: m = 0 reads the nodes, other orders a constant shift.
+                if m == 0:
+                    w = win_desc
+                else:
+                    delta = jnp.log(nu_safe / (ell + 0.5)) / dlnchi
+                    w = hermite_cubic_shift(win_pad, dwin_pad, delta, dlnchi, pad)
+                    w = w[:, ::-1]
                 c = jnp.stack([coeffs[n].get(m, jnp.zeros(())) for n in orders])
                 src = src + (c * proj)[:, None] * w
             weight = 4.0 * jnp.pi * state.primordial(k) * weights

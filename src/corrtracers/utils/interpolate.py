@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import jax.numpy as jnp
-from jax import Array
+from jax import Array, lax
 from jax.typing import ArrayLike
 
 
@@ -51,6 +51,66 @@ def hermite_cubic_interpolator(t: Array, w: Array, dw: Array, h: float) -> Array
     out = (
         h00 * w[:, i] + h10 * h * dw[:, i] + h01 * w[:, i + 1] + h11 * h * dw[:, i + 1]
     )
+    return jnp.where((t >= 0) & (t <= n - 1), out, 0.0)
+
+
+def hermite_cubic_shift(
+    w_padded: Array, dw_padded: Array, delta: ArrayLike, h: float, pad: int
+) -> Array:
+    r"""Rows of :func:`hermite_cubic_interpolator` read at every node shifted by ``delta``.
+
+    Equals ``hermite_cubic_interpolator(arange(n) + delta, w, dw, h)``. A constant
+    shift :math:`\delta = a + s`, with :math:`a = \lfloor\delta\rfloor`, puts every
+    query in a cell at the same offset :math:`s`, so the Hermite weights are
+    scalars and
+
+    .. math::
+
+        w(j + \delta) = h_{00}(s)\, w_{j+a} + h_{10}(s)\, h\, w'_{j+a}
+            + h_{01}(s)\, w_{j+a+1} + h_{11}(s)\, h\, w'_{j+a+1}
+
+    combines two contiguous slices of the rows instead of gathering each query.
+    That matters under ``jax.jacfwd``, where per-element gathers act on rows with
+    a leading tangent axis.
+
+    Parameters
+    ----------
+    w_padded
+        Values at the nodes, zero-padded by ``pad`` on the left and ``pad + 1`` on
+        the right, shape ``(n_rows, n + 2 * pad + 1)``.
+    dw_padded
+        Slopes :math:`dw/dx` at the nodes, padded as ``w_padded``.
+    delta
+        Shift in nodes, a scalar with :math:`|\delta| \le` ``pad``.
+    h
+        Grid step in :math:`x`.
+    pad
+        Static pad width; shifts beyond it are clamped silently.
+
+    Returns
+    -------
+    Array
+        Shifted rows, shape ``(n_rows, n)``; zero where :math:`j + \delta` is
+        outside :math:`[0, n - 1]`.
+    """
+    n = w_padded.shape[-1] - 2 * pad - 1
+    delta = jnp.asarray(delta)
+    a = jnp.floor(delta)
+    s = delta - a
+    s2, s3 = s * s, s * s * s
+    h00, h10 = 2 * s3 - 3 * s2 + 1, s3 - 2 * s2 + s
+    h01, h11 = -2 * s3 + 3 * s2, s3 - s2
+    start = pad + a.astype(int)
+    blk = lax.dynamic_slice_in_dim(w_padded, start, n + 1, axis=-1)
+    dblk = lax.dynamic_slice_in_dim(dw_padded, start, n + 1, axis=-1)
+    out = (
+        h00 * blk[:, :-1]
+        + h10 * h * dblk[:, :-1]
+        + h01 * blk[:, 1:]
+        + h11 * h * dblk[:, 1:]
+    )
+    # The boundary cells read the zero pad; mask as hermite_cubic_interpolator does.
+    t = jnp.arange(n) + delta
     return jnp.where((t >= 0) & (t <= n - 1), out, 0.0)
 
 

@@ -7,7 +7,11 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from corrtracers.utils.interpolate import cubic_interp, hermite_cubic_interpolator
+from corrtracers.utils.interpolate import (
+    cubic_interp,
+    hermite_cubic_interpolator,
+    hermite_cubic_shift,
+)
 
 
 @pytest.fixture
@@ -42,6 +46,27 @@ def test_hermite_cubic_interpolator_outside_grid_is_zero(
         t, jnp.asarray(w), jnp.asarray(np.ones_like(w)), 0.1
     )
     np.testing.assert_array_equal(got, 0.0)
+
+
+@pytest.mark.parametrize(
+    "delta",
+    [0.0, 0.37, -0.37, 3.0, -2.0, 17.81, -17.81, 298.6, -298.6, 299.0, -299.0, 305.2],
+)
+def test_hermite_cubic_shift_matches_interpolator(
+    window_rows: tuple[npt.NDArray, npt.NDArray], delta: float
+) -> None:
+    """Constant shifts, including integer ones, boundary cells and rows fully outside."""
+    x, w = window_rows
+    n, h, pad = len(x), float(x[1] - x[0]), 310
+    # Nonzero at both ends, so the boundary cells are exercised.
+    w = w + np.linspace(1.0, 2.0, n)
+    dw = np.gradient(w, h, axis=-1)
+    padded = [jnp.pad(jnp.asarray(r), ((0, 0), (pad, pad + 1))) for r in (w, dw)]
+    expected = hermite_cubic_interpolator(
+        jnp.arange(n) + delta, jnp.asarray(w), jnp.asarray(dw), h
+    )
+    got = hermite_cubic_shift(*padded, delta, h, pad)
+    np.testing.assert_allclose(got, expected, rtol=0.0, atol=1e-13)
 
 
 @pytest.fixture
