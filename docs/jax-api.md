@@ -309,6 +309,8 @@ reduction, and calls `windows(chi, limber)` on its own grid. The terms'
 - `FFTLog(n_chi, bias=..., log_kr_offset=..., pad=..., ell_batch_size=...)`: one
   fftloggin plan per distinct `(derivative_order, fftlog_shift)` on its padded
   log-χ grid, applied to all terms sharing it (`vmap`); paired k grid per ℓ.
+  `FFTLog.sources(terms, win, chi, ell_min, state)` exposes the per-term sources
+  behind `spectra` for diagnostics (`notebooks/fftlog_terms.py`).
 - `Hybrid(fftlog, limber, ell_switch)`: static split of the ℓ grid. **Deferred**:
   under `spectra` it is a split of `ells` and a concatenation, added when
   profiling shows a need.
