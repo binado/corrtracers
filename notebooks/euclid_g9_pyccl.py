@@ -32,6 +32,7 @@
 # are overplotted; they are rough (about 20%).
 
 # %%
+from pathlib import Path
 from typing import Any
 
 import jax
@@ -48,6 +49,14 @@ from corrtracers.utils.windows import lognormal_bin_probability, photoz_bin_prob
 jax.config.update("jax_enable_x64", True)
 
 # %config InlineBackend.figure_format = 'retina'
+
+try:
+    ROOT_DIR = Path(__file__).resolve().parent.parent
+except NameError:  # running as a notebook
+    cwd = Path.cwd()
+    ROOT_DIR = cwd.parent if cwd.name == "notebooks" else cwd
+OUTPUT_DIR = ROOT_DIR / "outputs/euclid_g9_pyccl"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # %% [markdown]
 # ## Setup
@@ -150,6 +159,7 @@ for name, nz in NZ.items():
 ax.axvspan(Z_MIN, Z_MAX, color="0.9", zorder=0)
 ax.set(xlim=(0.6, 1.6), xlabel="$z$", ylabel=r"normalised $n(z)$")
 ax.legend(title="photo-z error")
+fig.savefig(OUTPUT_DIR / "redshift_distribution.pdf", dpi=300)
 plt.show()
 
 # %% [markdown]
@@ -318,7 +328,8 @@ def plot_comparison(photoz: str) -> plt.Figure:
 
 
 for photoz in NZ:
-    plot_comparison(photoz)
+    fig = plot_comparison(photoz)
+    fig.savefig(OUTPUT_DIR / f"comparison_{photoz}.pdf", dpi=300)
     plt.show()
 
 # %% [markdown]
@@ -373,4 +384,5 @@ ax.axhline(0.0, color="0.5", lw=0.8)
 ax.grid(alpha=0.3)
 ax.legend()
 fig.tight_layout()
+fig.savefig(OUTPUT_DIR / "cosmopower_ratio.pdf", dpi=300)
 plt.show()
