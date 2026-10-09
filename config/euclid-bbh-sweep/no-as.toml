@@ -40,5 +40,6 @@ N_eff = 3.044
 m_nu = 0.0
 active_cosmology_parameters = ["h", "Omega_b", "Omega_c", "n_s"]
 
+integrator = "limber"
 n_chi = 2048
 ell_batch_size = 8
