@@ -13,6 +13,7 @@ from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
 from corrtracers.terms import Term
+from corrtracers.utils.interpolate import cubic_interp
 
 
 class Tracer:
@@ -130,8 +131,14 @@ def nz_support_max(z: npt.ArrayLike, nz: npt.ArrayLike) -> float:
 def nz_selection(
     z_grid: ArrayLike, nz_grid: ArrayLike, z: ArrayLike, state: CosmoState
 ) -> Array:
-    r""":math:`dN/d\chi = n(z(\chi)) H(z(\chi))` with ``n`` interpolated at the current :math:`z(\chi)`."""
-    nz = jnp.interp(z, jnp.asarray(z_grid), jnp.asarray(nz_grid), left=0.0, right=0.0)
+    r""":math:`dN/d\chi = n(z(\chi)) H(z(\chi))` with ``n`` interpolated at the current :math:`z(\chi)`.
+
+    ``n`` is read with the :math:`C^1` :func:`~corrtracers.utils.interpolate.cubic_interp`:
+    :math:`\partial_\theta n = n'(z)\, \partial_\theta z` needs a continuous
+    :math:`n'`, or the :math:`\chi` quadrature of the derivative aliases against the
+    ``z_grid`` nodes (and Fisher matrices depend on the :math:`\chi` grid).
+    """
+    nz = cubic_interp(z, z_grid, nz_grid)
     return nz * state.H(z)
 
 
@@ -150,12 +157,11 @@ def dl_selection(
 
         \frac{dN}{d\chi} = n\big(d_L(\chi)\big)\,\big[(1 + z) + \chi H(z)\big],
 
-    with ``n`` interpolated at the current :math:`d_L(\chi)`.
+    with ``n`` interpolated (:math:`C^1`, see :func:`nz_selection`) at the current
+    :math:`d_L(\chi)`.
     """
     chi = jnp.asarray(chi)
     z = jnp.asarray(z)
     dl = (1.0 + z) * chi
-    ndl = jnp.interp(
-        dl, jnp.asarray(dl_grid), jnp.asarray(ndl_grid), left=0.0, right=0.0
-    )
+    ndl = cubic_interp(dl, dl_grid, ndl_grid)
     return ndl * ((1.0 + z) + chi * state.H(z))

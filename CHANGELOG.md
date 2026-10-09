@@ -37,5 +37,8 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - `GaussianCovariance.f_sky` and `ell_ranges` keys are label path prefixes (`"lsst"`, `"lsst.g"`, `"g[3]"`); the longest matching key wins, and a key naming a missing leaf under a present prefix raises `ValueError` (`GaussianCovariance.resolve_ell_ranges`).
 - NumPy array annotations use `numpy.typing.NDArray` (`npt.NDArray`) instead of `np.ndarray`, following the `utils.windows` convention; JAX-side inputs keep `jax.typing.ArrayLike`.
 
+### Fixed
+- `NumberCounts` and `DistanceCounts` read their tabulated `n(z)` / `n(d_L)` with a C¹ cubic Hermite interpolant (`ct.utils.interpolate.cubic_interp`, three-point slopes) instead of `jnp.interp`. The selection is evaluated at the traced `z(χ; θ)`, so `∂_θ dN/dχ = n' ∂_θ z`; with linear interpolation `n'` is piecewise constant, and on a χ grid as coarse as the table it aliased, making `∂C_ℓ/∂h` depend erratically on `n_chi` (10–30% for Euclid-like photo-z bins) while `C_ℓ` moved by 1e-4. The galaxy-only (AA) Fisher of `euclid_bbh.py` swung between σ(h)/h = 1.3% and 3.8% over `n_chi = 1024…8192`; it now gives 4.0–4.1% (FFTLog: 4.1–4.3%).
+
 ### Removed
 - numba kernels, CAMB/CLASS backends, `Kernel`/`Observable`/`Parameter`, survey loaders, `camb`/`numba`/`pydantic-settings`/`tomli`/`h5py` runtime dependencies, and the v0 test suite (to be rebuilt).
