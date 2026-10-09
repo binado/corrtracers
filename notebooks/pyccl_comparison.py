@@ -34,6 +34,7 @@
 # converted into the same Weyl-potential convention used by `corrtracers`.
 
 # %%
+from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
@@ -176,7 +177,7 @@ def plot_curves_with_residuals(
     residual_ylabel: str,
     xlabel: str,
     title: str,
-    styles: tuple[dict[str, object], dict[str, object]] | None = None,
+    styles: tuple[Mapping[str, Any], Mapping[str, Any]] | None = None,
 ) -> None:
     ax_main, ax_residual = axes
     reference = arrays[1]

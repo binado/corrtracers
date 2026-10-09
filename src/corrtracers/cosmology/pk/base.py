@@ -22,7 +22,9 @@ class PowerSpectrum(Protocol):
         transfer function.
     """
 
-    k_range: tuple[float, float]
+    # Read-only, so backends may implement it as a field or a property.
+    @property
+    def k_range(self) -> tuple[float, float]: ...
 
     def __call__(self, cosmo: Mapping[str, ArrayLike], k: ArrayLike) -> Array:
         r"""Return ``P_lin(k, z=0)`` in :math:`\mathrm{Mpc}^3` for wavenumbers ``k`` in 1/Mpc."""

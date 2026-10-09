@@ -668,7 +668,9 @@ logger.info(
 # each bin's own multipole range.
 
 # %%
-theta_cosmo = {name: fid_basis[name] for name in settings.active_cosmology_parameters}
+theta_cosmo: dict[str, float] = {
+    name: fid_basis[name] for name in settings.active_cosmology_parameters
+}
 if settings.include_fnl_png:
     theta_cosmo["fNL"] = settings.f_nl_fiducial
 theta = {
