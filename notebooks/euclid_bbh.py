@@ -584,7 +584,7 @@ def plot_windows() -> plt.Figure:
 
 
 if settings.make_plots:
-    plot_windows().savefig(settings.output_dir / "windows.png", dpi=150)
+    plot_windows().savefig(settings.output_dir / "windows.pdf", dpi=300)
 galaxy_bins[["z_min", "z_max", "N_bin", "shot_noise"]]
 
 # %% [markdown]
@@ -809,7 +809,7 @@ def plot_snr_maps() -> plt.Figure:
 
 if settings.make_plots:
     plot_snr_maps().savefig(
-        settings.output_dir / "snr.png", dpi=150, bbox_inches="tight"
+        settings.output_dir / "snr.pdf", dpi=300, bbox_inches="tight"
     )
 
 # %% [markdown]
@@ -921,7 +921,7 @@ def plot_decomposition(slots: ct.Cl, g: str, bbh: str) -> plt.Figure:
 if settings.make_plots:
     slots = jax.jit(model.cl_slots)(fiducial_params)
     plot_decomposition(slots, "g[9]", "bbh[9]").savefig(
-        settings.output_dir / "cl_decomposition.png", dpi=150
+        settings.output_dir / "cl_decomposition.pdf", dpi=300
     )
 
 # %% [markdown]
