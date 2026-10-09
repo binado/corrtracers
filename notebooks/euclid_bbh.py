@@ -44,7 +44,6 @@ import argparse
 import hashlib
 import json
 import logging
-import re
 import subprocess
 import time
 import tomllib
@@ -1078,15 +1077,19 @@ COSMO_LATEX = {
     "cosmo.fNL": r"f_\mathrm{NL}",
 }
 
+BIAS_LATEX = {
+    **{f"b_g[{index}]": rf"b_{{g,{index + 1}}}" for index in range(len(tracers["g"]))},
+    **{
+        f"b_bbh[{index}]": rf"b_{{GW,{index + 1}}}"
+        for index in range(len(tracers["bbh"]))
+    },
+}
+LATEX_SYMBOLS = COSMO_LATEX | BIAS_LATEX
+
 
 def latex_label(name: str) -> str:
     """LaTeX axis label (without ``$``) for a parameter path name."""
-    if name in COSMO_LATEX:
-        return COSMO_LATEX[name]
-    if match := re.fullmatch(r"b_(g|bbh)\[(\d+)\]", name):
-        group = r"\mathrm{BBH}" if match[1] == "bbh" else r"\mathrm{g}"
-        return rf"b_{{{group},{match[2]}}}"
-    return name.replace("_", r"\_")
+    return LATEX_SYMBOLS.get(name, name.replace("_", r"\_"))
 
 
 fiducials = xr.DataArray(
