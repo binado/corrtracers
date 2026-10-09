@@ -44,7 +44,6 @@ import argparse
 import hashlib
 import json
 import logging
-import re
 import subprocess
 import time
 import tomllib
@@ -584,7 +583,7 @@ def plot_windows() -> plt.Figure:
 
 
 if settings.make_plots:
-    plot_windows().savefig(settings.output_dir / "windows.png", dpi=150)
+    plot_windows().savefig(settings.output_dir / "windows.pdf", dpi=300)
 galaxy_bins[["z_min", "z_max", "N_bin", "shot_noise"]]
 
 # %% [markdown]
@@ -809,7 +808,7 @@ def plot_snr_maps() -> plt.Figure:
 
 if settings.make_plots:
     plot_snr_maps().savefig(
-        settings.output_dir / "snr.png", dpi=150, bbox_inches="tight"
+        settings.output_dir / "snr.pdf", dpi=300, bbox_inches="tight"
     )
 
 # %% [markdown]
@@ -921,7 +920,7 @@ def plot_decomposition(slots: ct.Cl, g: str, bbh: str) -> plt.Figure:
 if settings.make_plots:
     slots = jax.jit(model.cl_slots)(fiducial_params)
     plot_decomposition(slots, "g[9]", "bbh[9]").savefig(
-        settings.output_dir / "cl_decomposition.png", dpi=150
+        settings.output_dir / "cl_decomposition.pdf", dpi=300
     )
 
 # %% [markdown]
@@ -1078,15 +1077,19 @@ COSMO_LATEX = {
     "cosmo.fNL": r"f_\mathrm{NL}",
 }
 
+BIAS_LATEX = {
+    **{f"b_g[{index}]": rf"b_{{g,{index + 1}}}" for index in range(len(tracers["g"]))},
+    **{
+        f"b_bbh[{index}]": rf"b_{{GW,{index + 1}}}"
+        for index in range(len(tracers["bbh"]))
+    },
+}
+LATEX_SYMBOLS = COSMO_LATEX | BIAS_LATEX
+
 
 def latex_label(name: str) -> str:
     """LaTeX axis label (without ``$``) for a parameter path name."""
-    if name in COSMO_LATEX:
-        return COSMO_LATEX[name]
-    if match := re.fullmatch(r"b_(g|bbh)\[(\d+)\]", name):
-        group = r"\mathrm{BBH}" if match[1] == "bbh" else r"\mathrm{g}"
-        return rf"b_{{{group},{match[2]}}}"
-    return name.replace("_", r"\_")
+    return LATEX_SYMBOLS.get(name, name.replace("_", r"\_"))
 
 
 fiducials = xr.DataArray(

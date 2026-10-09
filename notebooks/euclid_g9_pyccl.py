@@ -29,9 +29,11 @@
 # Both photo-z conventions of `euclid_bbh.py` are compared: `"relative"`
 # ($\sigma_z = 0.05\,z$, which reproduces the paper's Fig. 3) and `"euclid"`
 # ($\sigma_z = 0.05\,(1+z)$). Pedrotti+25 values read by eye off their Fig. 1
-# are overplotted; they are rough (about 20%).
+# are used only for the printed density×RSD ratio below; they are rough
+# (about 20%).
 
 # %%
+from pathlib import Path
 from typing import Any
 
 import jax
@@ -48,6 +50,14 @@ from corrtracers.utils.windows import lognormal_bin_probability, photoz_bin_prob
 jax.config.update("jax_enable_x64", True)
 
 # %config InlineBackend.figure_format = 'retina'
+
+try:
+    ROOT_DIR = Path(__file__).resolve().parent.parent
+except NameError:  # running as a notebook
+    cwd = Path.cwd()
+    ROOT_DIR = cwd.parent if cwd.name == "notebooks" else cwd
+OUTPUT_DIR = ROOT_DIR / "outputs/euclid_g9_pyccl"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # %% [markdown]
 # ## Setup
@@ -150,7 +160,7 @@ for name, nz in NZ.items():
 ax.axvspan(Z_MIN, Z_MAX, color="0.9", zorder=0)
 ax.set(xlim=(0.6, 1.6), xlabel="$z$", ylabel=r"normalised $n(z)$")
 ax.legend(title="photo-z error")
-plt.show()
+fig.savefig(OUTPUT_DIR / "redshift_distribution.pdf", dpi=300)
 
 # %% [markdown]
 # ## Term-by-term spectra
@@ -268,7 +278,7 @@ PAPER = {
 # %% [markdown]
 # ## Comparison
 #
-# Top: $|C_\ell|$ per contribution. Bottom: relative residual against pyccl's
+# Top: $|C_\ell|$ per contribution. Bottom: absolute relative residual against pyccl's
 # non-Limber (FKEM) spectra, the exact reference, for both corrtracers
 # integrators and for pyccl's own Limber (whose RSD terms are far off).
 
@@ -296,21 +306,17 @@ def plot_comparison(photoz: str) -> plt.Figure:
         for method, style in STYLES.items():
             cl = results[photoz, method][label]
             ax.plot(ELLS, np.abs(cl), label=method, **style)
-        if label in PAPER:
-            ells_p, cl_p = zip(*PAPER[label].items(), strict=True)
-            ax.plot(ells_p, cl_p, "k^", ms=5, label="Pedrotti+25 (by eye)")
         b = results[photoz, REFERENCE][label]
         for method in ("ct limber", "ct fftlog", "ccl limber"):
             a = results[photoz, method][label]
             res = np.divide(a - b, b, out=np.full_like(a, np.nan), where=b != 0)
-            ax_res.plot(ELLS, res, **STYLES[method])
+            ax_res.plot(ELLS, np.abs(res) + 1e-30, **STYLES[method])
         ax.set(yscale="log", title=label.replace("×", r" $\times$ "))
-        ax_res.axhline(0.0, color="0.5", lw=0.8)
-        ax_res.set(ylim=(-0.5, 0.5), xlabel=r"$\ell$")
+        ax_res.set(yscale="log", xlabel=r"$\ell$")
         ax.grid(alpha=0.3)
         ax_res.grid(alpha=0.3)
     axes[0, 0].set_ylabel(r"$|C_\ell|$")
-    axes[1, 0].set_ylabel("/ ccl non-Limber $-$ 1")
+    axes[1, 0].set_ylabel("Residuals")
     axes[0, 0].legend(fontsize=7)
     fig.suptitle(rf"g[9], $z \in [{Z_MIN}, {Z_MAX}]$, photo-z error: {photoz}")
     fig.tight_layout()
@@ -318,8 +324,8 @@ def plot_comparison(photoz: str) -> plt.Figure:
 
 
 for photoz in NZ:
-    plot_comparison(photoz)
-    plt.show()
+    fig = plot_comparison(photoz)
+    fig.savefig(OUTPUT_DIR / f"comparison_{photoz}.pdf", dpi=300)
 
 # %% [markdown]
 # ### Summary at a few multipoles
@@ -373,4 +379,4 @@ ax.axhline(0.0, color="0.5", lw=0.8)
 ax.grid(alpha=0.3)
 ax.legend()
 fig.tight_layout()
-plt.show()
+fig.savefig(OUTPUT_DIR / "cosmopower_ratio.pdf", dpi=300)

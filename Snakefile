@@ -19,15 +19,49 @@ OUTPUT_ROOT = Path("outputs/euclid_bbh_sweep_v1")
 
 # Config every other config is compared against in the corner plots.
 BASELINE = "baseline"
-# Cosmological parameters in the corner plots; the bias parameters are
-# marginalized over. fimx plot needs each plotted parameter in both files, so a
-# config that fixes one (no-as fixes A_s) overrides the list.
-COSMO_PARAMETERS = ["cosmo.H0", "cosmo.Omega_m", "cosmo.omega_b", "cosmo.A_s", "cosmo.n_s"]
-COSMO_PARAMETERS_OVERRIDE = {
-    "no-as": ["cosmo.H0", "cosmo.Omega_m", "cosmo.omega_b", "cosmo.n_s"],
+# Corner plots show these cosmological parameters and the sixth galaxy and GW
+# bin biases; the other bias parameters are marginalized over. fimx plot needs
+# each plotted parameter in both files, so a config that fixes one (no-as fixes
+# A_s) overrides the list.
+CORNER_PARAMETERS = [
+    "cosmo.H0",
+    "cosmo.Omega_m",
+    "cosmo.omega_b",
+    "cosmo.A_s",
+    "cosmo.n_s",
+    "b_g[5]",
+    "b_bbh[5]",
+]
+CORNER_PARAMETERS_OVERRIDE = {
+    "no-as": [
+        "cosmo.H0",
+        "cosmo.Omega_m",
+        "cosmo.omega_b",
+        "cosmo.n_s",
+        "b_g[5]",
+        "b_bbh[5]",
+    ],
 }
+# The AA Fisher matrices contain galaxy biases but no BBH biases.
+AA_JOINT_PARAMETERS = [
+    parameter for parameter in CORNER_PARAMETERS if parameter != "b_bbh[5]"
+]
+AA_JOINT_PARAMETERS_OVERRIDE = {
+    name: [parameter for parameter in parameters if parameter != "b_bbh[5]"]
+    for name, parameters in CORNER_PARAMETERS_OVERRIDE.items()
+}
+# PNG runs fit fNL in both AA and joint; baseline fixes it, so it is absent
+# from the baseline overlay's shared parameter list above.
+for name in ("fnl-positive", "fnl-negative", "fnl-p16"):
+    AA_JOINT_PARAMETERS_OVERRIDE[name] = [
+        *AA_JOINT_PARAMETERS[:5], "cosmo.fNL", *AA_JOINT_PARAMETERS[5:]
+    ]
 # Fisher matrix that goes into the corner plot: joint, AA or BB.
 FISHER_MATRIX = "joint"
+# Vector output for the corner plots. Keep the rule targets and outputs tied
+# to the same extension so Snakemake requests the format fimx writes.
+CORNER_FORMAT = ".pdf"
+CORNER_DPI = 300
 
 
 def output_metadata(config_path: Path) -> str:
@@ -69,10 +103,15 @@ if BASELINE not in OUTPUTS:
 
 VARIATIONS = [name for name in OUTPUTS if name != BASELINE]
 CORNER_FIGURES = [
-    str(OUTPUT_ROOT / "corner" / f"{name}_vs_{BASELINE}.png") for name in VARIATIONS
+    str(
+        OUTPUT_ROOT
+        / name
+        / f"comparison_baseline_{FISHER_MATRIX}{CORNER_FORMAT}"
+    )
+    for name in VARIATIONS
 ]
 AA_JOINT_CORNER_FIGURES = [
-    str(OUTPUT_ROOT / name / "corner_AA_vs_joint.png") for name in OUTPUTS
+    str(OUTPUT_ROOT / name / f"corner_AA_vs_joint{CORNER_FORMAT}") for name in OUTPUTS
 ]
 
 # Cheap steps that need no SLURM allocation.
@@ -129,18 +168,22 @@ rule corner_cosmo:
         baseline=fisher_file(BASELINE),
         variation=lambda wildcards: fisher_file(wildcards.name),
     output:
-        str(OUTPUT_ROOT / "corner" / f"{{name}}_vs_{BASELINE}.png"),
+        str(
+            OUTPUT_ROOT
+            / "{name}"
+            / f"comparison_baseline_{FISHER_MATRIX}{CORNER_FORMAT}"
+        ),
     params:
         parameters=lambda wildcards: " ".join(
             f"--parameters {p}"
-            for p in COSMO_PARAMETERS_OVERRIDE.get(wildcards.name, COSMO_PARAMETERS)
+            for p in CORNER_PARAMETERS_OVERRIDE.get(wildcards.name, CORNER_PARAMETERS)
         ),
     shell:
         """
         uv run --active --no-sync fimx plot \
             --file {input.baseline:q} --file {input.variation:q} \
             --analysis-label {BASELINE:q} --analysis-label {wildcards.name:q} \
-            --figure-file {output:q} {params.parameters}
+            --figure-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
         """
 
 
@@ -150,16 +193,18 @@ rule corner_aa_joint:
         aa=lambda wildcards: fisher_file(wildcards.name, "AA"),
         joint=lambda wildcards: fisher_file(wildcards.name, "joint"),
     output:
-        str(OUTPUT_ROOT / "{name}" / "corner_AA_vs_joint.png"),
+        str(OUTPUT_ROOT / "{name}" / f"corner_AA_vs_joint{CORNER_FORMAT}"),
     params:
         parameters=lambda wildcards: " ".join(
             f"--parameters {p}"
-            for p in COSMO_PARAMETERS_OVERRIDE.get(wildcards.name, COSMO_PARAMETERS)
+            for p in AA_JOINT_PARAMETERS_OVERRIDE.get(
+                wildcards.name, AA_JOINT_PARAMETERS
+            )
         ),
     shell:
         """
         uv run --active --no-sync fimx plot \
             --file {input.aa:q} --file {input.joint:q} \
             --analysis-label gg --analysis-label joint \
-            --figure-file {output:q} {params.parameters}
+            --figure-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
         """
