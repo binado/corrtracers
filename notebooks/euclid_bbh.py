@@ -973,13 +973,26 @@ if settings.fisher:
     }
 
 fiducial_values = dict(zip(ct.path_names(theta), np.asarray(ravel_pytree(theta)[0])))
+# Cholesky (fimx's default) fails loudly on a matrix that is not positive
+# definite, where a plain inverse would return one anyway.
 inverses = {
-    label: fimx.inv(r, method="inv", return_diagnostics=True)
+    label: fimx.inv(r, method="cholesky", return_diagnostics=True)
     for label, r in fisher_results.items()
 }
 covariances = {label: covariance for label, (covariance, _) in inverses.items()}
 diagnostics = {
     label: inversion_summary(summary) for label, (_, summary) in inverses.items()
+}
+# Marginalized errors from the covariances above, not a second inversion.
+marginalized_errors = {
+    label: dict(
+        zip(
+            covariance.row.values.tolist(),
+            np.sqrt(np.diag(covariance.values)),
+            strict=True,
+        )
+    )
+    for label, covariance in covariances.items()
 }
 uncertainties = pd.DataFrame(
     [
@@ -988,10 +1001,9 @@ uncertainties = pd.DataFrame(
             "parameter": name,
             "value": fiducial_values[name],
             "fixed_uncertainty": 1.0 / np.sqrt(result.values[i, i]),
-            "marginalized_uncertainty": marginalized[name],
+            "marginalized_uncertainty": marginalized_errors[label][name],
         }
         for label, result in fisher_results.items()
-        for marginalized in [dict(fimx.errors(result, method="inv").to_series())]
         for i, name in enumerate(result.row.values.tolist())
     ],
     # Explicit columns keep the empty table (fisher = false) well-formed.
