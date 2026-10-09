@@ -113,7 +113,7 @@ class DetectorNetwork(StrEnum):
         )
 
 
-CosmologyParameter = Literal["h", "Omega_b", "Omega_c", "A_s", "n_s"]
+CosmologyParameter = Literal["H0", "Omega_m", "omega_b", "A_s", "n_s"]
 
 
 def get_root_dir() -> Path:
@@ -172,9 +172,9 @@ class NotebookSettings(BaseSettings):
     N_eff: float = 3.044
     m_nu: float = 0.0
     active_cosmology_parameters: tuple[CosmologyParameter, ...] = (
-        "h",
-        "Omega_b",
-        "Omega_c",
+        "H0",
+        "Omega_m",
+        "omega_b",
         "A_s",
         "n_s",
     )
@@ -408,16 +408,18 @@ binning_df
 # %% [markdown]
 # ## Fiducial cosmology
 #
-# The Fisher matrix is computed in v0's basis $(h, \Omega_b, \Omega_c, 10^9 A_s,
-# n_s)$, with $\Omega_x$ held fixed while $h$ varies; `reparam` maps it onto the
+# The Fisher matrix is computed in the basis of Pedrotti et al. (2025), Fig. 4:
+# $(H_0, \Omega_m, \omega_b = \Omega_b h^2, 10^9 A_s, n_s)$, with $H_0$ in
+# km/s/Mpc and $\Omega_m$ held fixed while $H_0$ varies (massless neutrinos, so
+# $\omega_\mathrm{cdm} = \Omega_m h^2 - \omega_b$); `reparam` maps it onto the
 # emulator basis. The only background quantity the data preparation needs is
 # $d_L(z) = (1 + z)\, \chi(z)$, from the fiducial `CosmoState`.
 
 # %%
 fid_basis = {
-    "h": settings.h,
-    "Omega_b": settings.Omega_b_h2 / settings.h**2,
-    "Omega_c": settings.Omega_c_h2 / settings.h**2,
+    "H0": 100.0 * settings.h,
+    "Omega_m": (settings.Omega_b_h2 + settings.Omega_c_h2) / settings.h**2,
+    "omega_b": settings.Omega_b_h2,
     "A_s": 1e9 * settings.A_s,
     "n_s": settings.n_s,
 }
@@ -668,7 +670,7 @@ logger.info(
 # %% [markdown]
 # ### Free parameters and covariance
 #
-# θ holds one bias per bin, the active cosmological parameters (in v0's basis)
+# θ holds one bias per bin, the active cosmological parameters (in the paper's basis)
 # and, with PNG, $f_\mathrm{NL}$; inactive parameters stay at their fiducial
 # values inside `reparam`. The Gaussian covariance uses Euclid's sky fraction
 # for galaxies and the full sky for BBH (the smaller of the two for a pair), and
@@ -688,13 +690,13 @@ theta = {
 
 
 def reparam(theta: dict) -> dict:
-    """Map θ in v0's basis onto the model's parameter pytree."""
+    """Map θ in the paper's basis onto the model's parameter pytree."""
     c = {**fid_basis, "fNL": settings.f_nl_fiducial, **theta["cosmo"]}
-    h = c["h"]
+    h = c["H0"] / 100.0
     params = model.default_params()
     params["cosmo"] = {
-        "omega_b": c["Omega_b"] * h**2,
-        "omega_cdm": c["Omega_c"] * h**2,
+        "omega_b": c["omega_b"],
+        "omega_cdm": c["Omega_m"] * h**2 - c["omega_b"],
         "h": h,
         "n_s": c["n_s"],
         "ln10As": jnp.log(10.0 * c["A_s"]),
@@ -1056,9 +1058,9 @@ with h5py.File(settings.output_dir / "results.h5", "w") as f:
     f.create_dataset("snr_squared_summed", data=snr_squared_summed)
 
 COSMO_LATEX = {
-    "cosmo.h": r"h",
-    "cosmo.Omega_b": r"\Omega_\mathrm{b}",
-    "cosmo.Omega_c": r"\Omega_\mathrm{c}",
+    "cosmo.H0": r"H_0",
+    "cosmo.Omega_m": r"\Omega_\mathrm{m}",
+    "cosmo.omega_b": r"\Omega_\mathrm{b} h^2",
     "cosmo.A_s": r"A_\mathrm{s}",
     "cosmo.n_s": r"n_\mathrm{s}",
     "cosmo.fNL": r"f_\mathrm{NL}",

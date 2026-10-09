@@ -39,7 +39,7 @@ A_s = 2.10e-9
 n_s = 0.965
 N_eff = 3.044
 m_nu = 0.0
-active_cosmology_parameters = ["h", "Omega_b", "Omega_c", "A_s", "n_s"]
+active_cosmology_parameters = ["H0", "Omega_m", "omega_b", "A_s", "n_s"]
 
 integrator = "limber"
 n_chi = 2048

@@ -22,9 +22,9 @@ BASELINE = "baseline"
 # Cosmological parameters in the corner plots; the bias parameters are
 # marginalized over. fimx plot needs each plotted parameter in both files, so a
 # config that fixes one (no-as fixes A_s) overrides the list.
-COSMO_PARAMETERS = ["cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c", "cosmo.A_s", "cosmo.n_s"]
+COSMO_PARAMETERS = ["cosmo.H0", "cosmo.Omega_m", "cosmo.omega_b", "cosmo.A_s", "cosmo.n_s"]
 COSMO_PARAMETERS_OVERRIDE = {
-    "no-as": ["cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c", "cosmo.n_s"],
+    "no-as": ["cosmo.H0", "cosmo.Omega_m", "cosmo.omega_b", "cosmo.n_s"],
 }
 # Fisher matrix that goes into the corner plot: joint, AA or BB.
 FISHER_MATRIX = "joint"
