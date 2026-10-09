@@ -28,6 +28,10 @@ COSMO_PARAMETERS_OVERRIDE = {
 }
 # Fisher matrix that goes into the corner plot: joint, AA or BB.
 FISHER_MATRIX = "joint"
+# Vector output for the corner plots. Keep the rule targets and outputs tied
+# to the same extension so Snakemake requests the format fimx writes.
+CORNER_FORMAT = ".pdf"
+CORNER_DPI = 300
 
 
 def output_metadata(config_path: Path) -> str:
@@ -69,10 +73,11 @@ if BASELINE not in OUTPUTS:
 
 VARIATIONS = [name for name in OUTPUTS if name != BASELINE]
 CORNER_FIGURES = [
-    str(OUTPUT_ROOT / "corner" / f"{name}_vs_{BASELINE}.png") for name in VARIATIONS
+    str(OUTPUT_ROOT / "corner" / f"{name}_vs_{BASELINE}{CORNER_FORMAT}")
+    for name in VARIATIONS
 ]
 AA_JOINT_CORNER_FIGURES = [
-    str(OUTPUT_ROOT / name / "corner_AA_vs_joint.png") for name in OUTPUTS
+    str(OUTPUT_ROOT / name / f"corner_AA_vs_joint{CORNER_FORMAT}") for name in OUTPUTS
 ]
 
 # Cheap steps that need no SLURM allocation.
@@ -129,7 +134,7 @@ rule corner_cosmo:
         baseline=fisher_file(BASELINE),
         variation=lambda wildcards: fisher_file(wildcards.name),
     output:
-        str(OUTPUT_ROOT / "corner" / f"{{name}}_vs_{BASELINE}.png"),
+        str(OUTPUT_ROOT / "corner" / f"{{name}}_vs_{BASELINE}{CORNER_FORMAT}"),
     params:
         parameters=lambda wildcards: " ".join(
             f"--parameters {p}"
@@ -140,7 +145,7 @@ rule corner_cosmo:
         uv run --active --no-sync fimx plot \
             --file {input.baseline:q} --file {input.variation:q} \
             --analysis-label {BASELINE:q} --analysis-label {wildcards.name:q} \
-            --figure-file {output:q} {params.parameters}
+            --figure-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
         """
 
 
@@ -150,7 +155,7 @@ rule corner_aa_joint:
         aa=lambda wildcards: fisher_file(wildcards.name, "AA"),
         joint=lambda wildcards: fisher_file(wildcards.name, "joint"),
     output:
-        str(OUTPUT_ROOT / "{name}" / "corner_AA_vs_joint.png"),
+        str(OUTPUT_ROOT / "{name}" / f"corner_AA_vs_joint{CORNER_FORMAT}"),
     params:
         parameters=lambda wildcards: " ".join(
             f"--parameters {p}"
@@ -161,5 +166,5 @@ rule corner_aa_joint:
         uv run --active --no-sync fimx plot \
             --file {input.aa:q} --file {input.joint:q} \
             --analysis-label gg --analysis-label joint \
-            --figure-file {output:q} {params.parameters}
+            --figure-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
         """
