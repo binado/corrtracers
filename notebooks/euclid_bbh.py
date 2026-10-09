@@ -69,7 +69,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from scipy.interpolate import CubicSpline
 
 import corrtracers as ct
-from corrtracers.utils.windows import lognormal_bin_probability
+from corrtracers.utils.windows import lognormal_bin_probability, photoz_bin_probability
 
 jax.config.update("jax_enable_x64", True)
 
@@ -147,7 +147,10 @@ class NotebookSettings(BaseSettings):
 
     # Surveys.
     euclid_sky_area_deg2: float = 15_000.0
-    photoz_sigma_ln_z: float = 0.05
+    # Photo-z error: "relative" is Gaussian in ln z, sigma_z = photoz_sigma * z
+    # (Pedrotti+25 Fig. 3); "euclid" is sigma_z = photoz_sigma * (1 + z).
+    photoz_error: Literal["relative", "euclid"] = "relative"
+    photoz_sigma: float = 0.05
     observation_time_years: float = 5.0
     network: DetectorNetwork = DetectorNetwork.ET_2L_2CE
     ell_min_gal: int | None = None
@@ -444,7 +447,10 @@ def luminosity_distance(z: npt.NDArray | float) -> npt.NDArray:
 # ## Redshift distributions
 #
 # Galaxies: the tabulated $n(z)$, interpolated with a periodic spline (as in v0)
-# and selected with the log-normal photo-z window (Eq. 2.17). BBH: $dN/dd_L$
+# and selected with a photo-z error set by `photoz_error`: `"relative"` is
+# log-normal, $\sigma_z = 0.05\,z$ (Eq. 2.17; reproduces the paper's Fig. 3),
+# `"euclid"` is Gaussian with $\sigma_z = 0.05\,(1+z)$, about 2x wider at
+# $z \sim 1$. BBH: $dN/dd_L$
 # times the observing time, selected with a log-normal window in $d_L$ whose
 # width is read off Fig. 9 of the paper, and converted to $dN/dz$.
 #
@@ -505,12 +511,15 @@ bbh_bins = bbh_bins.assign(
     ]
 )
 
+photoz_selection = (
+    photoz_bin_probability
+    if settings.photoz_error == "euclid"
+    else lognormal_bin_probability
+)
 nz_gal = np.stack(
     [
         galaxy_density(z_gal)
-        * lognormal_bin_probability(
-            z_gal, row.z_min, row.z_max, settings.photoz_sigma_ln_z
-        )
+        * photoz_selection(z_gal, row.z_min, row.z_max, settings.photoz_sigma)
         for row in galaxy_bins.itertuples()
     ]
 )
@@ -900,7 +909,7 @@ def plot_decomposition(slots: ct.Cl, g: str, bbh: str) -> plt.Figure:
 
 if settings.make_plots:
     slots = jax.jit(model.cl_slots)(fiducial_params)
-    plot_decomposition(slots, "g[5]", "bbh[5]").savefig(
+    plot_decomposition(slots, "g[9]", "bbh[9]").savefig(
         settings.output_dir / "cl_decomposition.png", dpi=150
     )
 

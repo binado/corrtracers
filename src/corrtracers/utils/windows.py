@@ -2,8 +2,9 @@
 Host-side (NumPy) helpers for redshift binning.
 
 Window functions select or weight sources in redshift space for tomographic
-binning; ``get_distribution_bins`` and ``lognormal_bin_probability`` build
-equal-probability bins and photo-z/distance-error bin selections. They run
+binning; ``get_distribution_bins`` builds equal-probability bins,
+``photoz_bin_probability`` the photo-z bin selection and
+``lognormal_bin_probability`` a relative-error (e.g. distance) bin selection. They run
 before a :class:`~corrtracers.Model` is constructed and are not traced by JAX.
 
 Examples
@@ -284,3 +285,40 @@ def lognormal_bin_probability(
     u_hi = (np.log(xmax) - np.log(x)) / scale
     u_lo = (np.log(xmin) - np.log(x)) / scale
     return 0.5 * (erf(u_hi) - erf(u_lo))
+
+
+def photoz_bin_probability(
+    z: npt.ArrayLike, z_min: float, z_max: float, sigma_0: float
+) -> npt.NDArray:
+    r"""Probability that a source at true ``z`` has its photo-z inside ``[z_min, z_max]``.
+
+    Gaussian photo-z error of width :math:`\sigma_z = \sigma_0 (1 + z)`, the
+    Euclid convention (:math:`\sigma_0 = 0.05`), so
+
+    .. math::
+
+        p(z) = \frac{1}{2}\left[
+            \mathrm{erf}\left(\frac{z_{\max} - z}{\sqrt{2}\,\sigma_z}\right)
+            - \mathrm{erf}\left(\frac{z_{\min} - z}{\sqrt{2}\,\sigma_z}\right)
+        \right].
+
+    Unlike :func:`lognormal_bin_probability` (:math:`\sigma_z = \sigma\, z`), the
+    scatter stays finite as :math:`z \to 0`.
+
+    Parameters
+    ----------
+    z
+        True redshifts.
+    z_min, z_max
+        Photo-z bin edges.
+    sigma_0
+        Photo-z scatter at :math:`z = 0`.
+
+    Returns
+    -------
+    numpy.ndarray
+        Selection probability at each ``z``.
+    """
+    z = np.asarray(z, dtype=float)
+    scale = sigma_0 * (1.0 + z) * np.sqrt(2.0)
+    return 0.5 * (erf((z_max - z) / scale) - erf((z_min - z) / scale))

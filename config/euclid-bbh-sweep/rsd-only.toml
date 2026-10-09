@@ -20,7 +20,8 @@ kmax = 20.0
 n_k = 512
 
 euclid_sky_area_deg2 = 15000.0
-photoz_sigma_ln_z = 0.05
+photoz_error = "relative"
+photoz_sigma = 0.05
 observation_time_years = 5.0
 network = "ET 2L + 2CE"
 
