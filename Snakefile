@@ -42,6 +42,14 @@ CORNER_PARAMETERS_OVERRIDE = {
         "b_bbh[5]",
     ],
 }
+# The AA Fisher matrices contain galaxy biases but no BBH biases.
+AA_JOINT_PARAMETERS = [
+    parameter for parameter in CORNER_PARAMETERS if parameter != "b_bbh[5]"
+]
+AA_JOINT_PARAMETERS_OVERRIDE = {
+    name: [parameter for parameter in parameters if parameter != "b_bbh[5]"]
+    for name, parameters in CORNER_PARAMETERS_OVERRIDE.items()
+}
 # Fisher matrix that goes into the corner plot: joint, AA or BB.
 FISHER_MATRIX = "joint"
 # Vector output for the corner plots. Keep the rule targets and outputs tied
@@ -183,7 +191,9 @@ rule corner_aa_joint:
     params:
         parameters=lambda wildcards: " ".join(
             f"--parameters {p}"
-            for p in CORNER_PARAMETERS_OVERRIDE.get(wildcards.name, CORNER_PARAMETERS)
+            for p in AA_JOINT_PARAMETERS_OVERRIDE.get(
+                wildcards.name, AA_JOINT_PARAMETERS
+            )
         ),
     shell:
         """
