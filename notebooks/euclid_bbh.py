@@ -827,36 +827,74 @@ def term_contributions(slots: ct.Cl, a: str, b: str) -> list[tuple[str, npt.NDAr
     return out
 
 
+# Colours follow Fig. 1 of Pedrotti et al. (arXiv:2504.10482). Keys are the sorted
+# term names of a pair, so ``rsd-lensing`` and ``lensing-rsd`` share a style.
+TERM_STYLE: dict[tuple[str, ...], dict[str, Any]] = {
+    ("density",): {"color": "#2ec4a6", "lw": 1.5, "label": "Density"},
+    ("rsd",): {"color": "#00a2e8", "lw": 2.5, "label": "RSD"},
+    ("lensing",): {"color": "#1b2a6b", "lw": 1.5, "label": "Lensing"},
+    ("density", "lensing"): {"color": "#8e44ad", "lw": 1.5, "label": "Density×Lensing"},
+    ("density", "rsd"): {"color": "#2e8b57", "lw": 1.5, "label": "Density×RSD"},
+}
+_FALLBACK_COLORS = ["#d98c1f", "#b5495b", "#7f7f7f", "#9c755f", "#e377c2"]
+ELL_MAX_PLOT = 300
+
+
+def term_style(name: str, n: int) -> dict[str, Any]:
+    """Style of a term-pair label (``"rsd-lensing"``), with a muted fallback."""
+    key = tuple(
+        sorted("lensing" if t == "magnification" else t for t in name.split("-"))
+    )
+    if key in TERM_STYLE:
+        return TERM_STYLE[key]
+    return {
+        "color": _FALLBACK_COLORS[n % len(_FALLBACK_COLORS)],
+        "lw": 1.5,
+        "label": name,
+    }
+
+
 def plot_decomposition(slots: ct.Cl, g: str, bbh: str) -> plt.Figure:
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), sharex=True, sharey=True)
+    keep = ells <= ELL_MAX_PLOT
+    x = ells[keep]
+    handles: dict[str, Any] = {}
     for ax, (title, a, b) in zip(
         axes,
         [
-            (rf"$C_\ell^{{gg}}$ {g}", g, g),
-            (rf"$C_\ell^{{bb}}$ {bbh}", bbh, bbh),
-            (r"$C_\ell^{gb}$", g, bbh),
+            ("Galaxy – Galaxy", g, g),
+            ("BBH – BBH", bbh, bbh),
+            ("Galaxy – BBH", g, bbh),
         ],
     ):
-        for n, (name, c) in enumerate(term_contributions(slots, a, b)):
-            ls = "--" if np.mean(c) < 0 else "-"
-            ax.loglog(ells, np.abs(c), ls=ls, color=f"C{n}", label=name)
         i, j = labels.index(a), labels.index(b)
-        sigma = np.sqrt(cl_variance[:, i, j])
-        signal = cl_signal[:, i, j]
-        ax.plot(ells, np.abs(signal), "k", lw=1.5, label="total signal")
-        ax.fill_between(
-            ells,
-            np.abs(signal) - sigma,
-            np.abs(signal) + sigma,
-            color="tab:orange",
-            alpha=0.25,
-            label=r"$1\sigma$",
-        )
-        ax.set(title=title, xlabel=r"$\ell$")
-        ax.grid(alpha=0.2)
-        ax.legend(fontsize="x-small")
-    axes[0].set(ylabel=r"$|C_\ell|$", ylim=(1e-10, 1e-3))
-    fig.tight_layout()
+        sigma = np.sqrt(cl_variance[:, i, j])[keep]
+        signal = np.abs(cl_signal[:, i, j])[keep]
+        ax.fill_between(x, signal - sigma, signal + sigma, color="0.85", zorder=0)
+        for n, (name, c) in enumerate(term_contributions(slots, a, b)):
+            style = term_style(name, n)
+            (line,) = ax.plot(
+                x,
+                np.abs(c)[keep],
+                ls="--" if np.mean(c) < 0 else "-",
+                color=style["color"],
+                lw=style["lw"],
+            )
+            handles.setdefault(style["label"], line)
+        (total,) = ax.plot(x, signal, "k", lw=1)
+        handles.setdefault("Total", total)
+        ax.set(title=title, xlabel=r"$\ell$", yscale="log")
+    axes[0].set(ylabel=r"$C_\ell$", xlim=(x[0], x[-1]), ylim=(1e-10, 1e-3))
+    fig.suptitle(f"{g}, {bbh}", y=0.99)
+    fig.legend(
+        list(handles.values()),
+        list(handles),
+        ncol=4,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.94),
+        frameon=True,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.85))
     return fig
 
 
