@@ -20,7 +20,7 @@ OUTPUT_ROOT = Path("outputs/euclid_bbh_sweep_v1")
 # Config every other config is compared against in the corner plots.
 BASELINE = "baseline"
 # Cosmological parameters in the corner plots; the bias parameters are
-# marginalized over. fimx-plot needs each plotted parameter in both files, so a
+# marginalized over. fimx plot needs each plotted parameter in both files, so a
 # config that fixes one (no-as fixes A_s) overrides the list.
 COSMO_PARAMETERS = ["cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c", "cosmo.A_s", "cosmo.n_s"]
 COSMO_PARAMETERS_OVERRIDE = {
@@ -28,9 +28,6 @@ COSMO_PARAMETERS_OVERRIDE = {
 }
 # Fisher matrix that goes into the corner plot: joint, AA or BB.
 FISHER_MATRIX = "joint"
-# The corner plot shows the cosmological parameters (`cosmo.<name>`) that every
-# config varies, since fimx-plot needs each plotted parameter in every file. The
-# bias parameters are marginalized over.
 
 
 def output_metadata(config_path: Path) -> str:
@@ -92,7 +89,7 @@ rule run_euclid_bbh:
         "config/euclid-bbh-sweep/{name}.toml",
     output:
         "outputs/euclid_bbh_sweep_v1/{name}/metadata.json",
-        # The Fisher matrix in fimx's NetCDF format, for fimx-plot.
+        # The Fisher matrix in fimx's NetCDF format, for fimx plot.
         f"outputs/euclid_bbh_sweep_v1/{{name}}/{{name}}_{FISHER_MATRIX}.nc",
     threads: 1
     shell:
@@ -128,11 +125,12 @@ rule corner_cosmo:
         str(OUTPUT_ROOT / "corner" / f"{{name}}_vs_{BASELINE}.png"),
     params:
         parameters=lambda wildcards: " ".join(
-            COSMO_PARAMETERS_OVERRIDE.get(wildcards.name, COSMO_PARAMETERS)
+            f"--parameters {p}"
+            for p in COSMO_PARAMETERS_OVERRIDE.get(wildcards.name, COSMO_PARAMETERS)
         ),
     shell:
         """
-        uv run --active --no-sync fimx-plot \
+        uv run --active --no-sync fimx plot \
             --file {input.baseline:q} --file {input.variation:q} \
-            --figure-file {output:q} --parameters {params.parameters}
+            --figure-file {output:q} {params.parameters}
         """

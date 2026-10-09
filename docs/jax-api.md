@@ -467,8 +467,8 @@ nothing (which raises).
   `xarray.DataArray`; then `fimx.fix`, `fimx.marginalize`, `fimx.combine` with
   `fimx.gaussian_prior`, `fimx.inv` and `fimx.errors`. These take explicit names;
   `ct.matching(names, *globs)` resolves `fnmatch` globs. I/O is NetCDF:
-  `fimx.dataset(F, {"fiducials": ...}).to_netcdf(path, engine="h5netcdf")`, and
-  `fimx-plot --file a.nc --file b.nc` overlays forecasts (it needs `fiducials`).
+  `fimx.io.save_dataset(path, F, fiducials=...)`, and
+  `fimx plot --file a.nc --file b.nc` (extra `fimx[cli]`) overlays forecasts (it needs `fiducials`).
 
 ### 5.9 Likelihood
 

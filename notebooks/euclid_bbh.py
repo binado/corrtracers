@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, Literal, Sequence
 
 import fimx
+import fimx.io
 import h5py
 import jax
 import jax.numpy as jnp
@@ -875,14 +876,14 @@ if settings.make_plots:
 
 
 # %%
-def inversion_diagnostics(F: xr.DataArray) -> dict[str, float]:
-    """Condition number, inversion residual and extreme eigenvalues of a Fisher matrix."""
-    matrix = F.values
-    eigenvalues = np.linalg.eigvalsh(matrix)
-    residual = matrix @ fimx.inv(F, method="inv").values - np.eye(len(matrix))
+def inversion_summary(diagnostics: xr.Dataset) -> dict[str, float | int | bool]:
+    """Scalar summary of the ``fimx.inv`` diagnostics, plus the extreme eigenvalues."""
+    eigenvalues = diagnostics["eigenvalues"].values
     return {
-        "condition_number": float(np.linalg.cond(matrix)),
-        "residual": float(np.max(np.abs(residual))),
+        "condition_number": float(diagnostics["condition_number"]),
+        "residual": float(diagnostics["residual"]),
+        "rank": int(diagnostics["rank"]),
+        "positive_definite": bool(diagnostics["positive_definite"]),
         "eigenvalue_min": float(eigenvalues[0]),
         "eigenvalue_max": float(eigenvalues[-1]),
     }
@@ -913,7 +914,14 @@ if settings.fisher:
     }
 
 fiducial_values = dict(zip(ct.path_names(theta), np.asarray(ravel_pytree(theta)[0])))
-diagnostics = {label: inversion_diagnostics(r) for label, r in fisher_results.items()}
+inverses = {
+    label: fimx.inv(r, method="inv", return_diagnostics=True)
+    for label, r in fisher_results.items()
+}
+covariances = {label: covariance for label, (covariance, _) in inverses.items()}
+diagnostics = {
+    label: inversion_summary(summary) for label, (_, summary) in inverses.items()
+}
 uncertainties = pd.DataFrame(
     [
         {
@@ -938,10 +946,11 @@ uncertainties[~uncertainties["parameter"].str.startswith("b_")]
 #
 # `results.h5` holds the spectra and the SNR, with the settings in its
 # attributes. Each Fisher matrix is its own NetCDF file,
-# `<output_dir name>_<label>.nc` (a `fimx.dataset` with `fisher` and
-# `fiducials`, diagnostics as attributes). `fimx-plot` labels overlays by file
-# stem, so the stems are unique across a sweep. `metadata.json` is written last:
-# the Snakefile treats it as the completion marker.
+# `<output_dir name>_<label>.nc`, written with `fimx.io.save_dataset` (`fisher`,
+# `covariance` and `fiducials`). `fimx plot` labels overlays by file stem, so the
+# stems are unique across a sweep. The `fimx.inv` diagnostics of each matrix go
+# to `metadata.json`, which is written last: the Snakefile treats it as the
+# completion marker.
 
 
 # %%
@@ -987,11 +996,11 @@ fiducials = xr.DataArray(
     coords={"row": list(ct.path_names(theta))},
 )
 for label, result in fisher_results.items():
-    forecast = fimx.dataset(result, {"fiducials": fiducials.sel(row=result.row)})
-    forecast.attrs.update(diagnostics[label])
-    forecast.to_netcdf(
+    fimx.io.save_dataset(
         settings.output_dir / f"{settings.output_dir.name}_{label}.nc",
-        engine="h5netcdf",
+        result,
+        covariance=covariances[label],
+        fiducials=fiducials.sel(row=result.row),
     )
 
 metadata = {
@@ -1008,6 +1017,7 @@ metadata = {
         label: r.row.values.tolist() for label, r in fisher_results.items()
     },
     "matrix_labels": list(fisher_results),
+    "diagnostics": diagnostics,
 }
 (settings.output_dir / "metadata.json").write_text(
     json.dumps(metadata, indent=2) + "\n"
