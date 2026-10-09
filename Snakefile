@@ -89,7 +89,11 @@ if BASELINE not in OUTPUTS:
 
 VARIATIONS = [name for name in OUTPUTS if name != BASELINE]
 CORNER_FIGURES = [
-    str(OUTPUT_ROOT / "corner" / f"{name}_vs_{BASELINE}{CORNER_FORMAT}")
+    str(
+        OUTPUT_ROOT
+        / name
+        / f"comparison_baseline_{FISHER_MATRIX}{CORNER_FORMAT}"
+    )
     for name in VARIATIONS
 ]
 AA_JOINT_CORNER_FIGURES = [
@@ -150,7 +154,11 @@ rule corner_cosmo:
         baseline=fisher_file(BASELINE),
         variation=lambda wildcards: fisher_file(wildcards.name),
     output:
-        str(OUTPUT_ROOT / "corner" / f"{{name}}_vs_{BASELINE}{CORNER_FORMAT}"),
+        str(
+            OUTPUT_ROOT
+            / "{name}"
+            / f"comparison_baseline_{FISHER_MATRIX}{CORNER_FORMAT}"
+        ),
     params:
         parameters=lambda wildcards: " ".join(
             f"--parameters {p}"
