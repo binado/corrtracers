@@ -982,7 +982,15 @@ uncertainties = pd.DataFrame(
         for label, result in fisher_results.items()
         for marginalized in [dict(fimx.errors(result, method="inv").to_series())]
         for i, name in enumerate(result.row.values.tolist())
-    ]
+    ],
+    # Explicit columns keep the empty table (fisher = false) well-formed.
+    columns=[
+        "matrix",
+        "parameter",
+        "value",
+        "fixed_uncertainty",
+        "marginalized_uncertainty",
+    ],
 )
 pd.DataFrame(diagnostics).T
 
