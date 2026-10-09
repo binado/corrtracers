@@ -121,7 +121,7 @@ state = cosmology(
 )
 Z_STAR = float(np.asarray(state.z_of_chi(state.chi_star)))
 
-limber_integrator = ct.Limber(n_k=NPOINTS)
+limber_integrator = ct.Limber(n_k=NPOINTS, n_chi=NPOINTS)
 fftlog_integrator = ct.FFTLog(n_chi=NPOINTS, bias=FFTLOG_BIAS)
 
 
@@ -273,7 +273,7 @@ class BaseTracerComparison:
         self.window_title = window_title
         self.spectrum_ylabel = spectrum_ylabel
         if limber_integrator is None:
-            limber_integrator = ct.Limber(n_k=NPOINTS)
+            limber_integrator = ct.Limber(n_k=NPOINTS, n_chi=NPOINTS)
         if fftlog_integrator is None:
             fftlog_integrator = ct.FFTLog(n_chi=NPOINTS, bias=FFTLOG_BIAS)
         self.limber_integrator = limber_integrator
@@ -322,7 +322,6 @@ class BaseTracerComparison:
                 cosmology,
                 integrator,
                 fiducial=FIDUCIAL,
-                n_chi=NPOINTS,
             )
             cl = jax.jit(model.cl)(model_params(model))
             self._cl_cache[method] = np.asarray(cl["t[0]", "t[0]"])

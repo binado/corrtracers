@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
@@ -22,16 +22,10 @@ class Grids:
     ----------
     lna
         Uniform ``ln a`` grid for the background and growth, ending at ``a = 1``.
-    chi
-        Log-spaced comoving distances in Mpc on which windows are evaluated.
     """
 
     lna: npt.NDArray
-    chi: npt.NDArray | None = None
 
     @classmethod
     def background_only(cls, n_lna: int = 2048, a_min: float = A_MIN) -> Grids:
         return cls(lna=np.linspace(np.log(a_min), 0.0, n_lna))
-
-    def with_chi(self, chi_min: float, chi_max: float, n_chi: int) -> Grids:
-        return replace(self, chi=np.geomspace(chi_min, chi_max, n_chi))

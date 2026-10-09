@@ -38,7 +38,7 @@ static metadata in `meta_fields`, and free functions over plan-like objects.
 | Fisher derivatives | `jax.jacfwd` (few inputs, large output). `hessian` only as a cross-check |
 | Linear P(k) | CosmoPower-JAX by default; Eisenstein–Hu to bootstrap; tabulated CAMB/CCL as reference |
 | Non-Limber | JAX fftloggin on a **fixed** log-χ grid set by a fiducial cosmology. `Hybrid` (Limber above an ℓ switch) is deferred until profiling asks for it |
-| Memory control | `Model.cl` maps over ℓ with `jax.lax.map(..., batch_size=ell_batch_size)` and reduces each ℓ to `(n_obs, n_obs)` inside the map; sources never exist for all ℓ at once |
+| Memory control | Each integrator maps over ℓ with `jax.lax.map(..., batch_size=ell_batch_size)` and reduces each ℓ to `(n_obs, n_obs)` inside the map; sources never exist for all ℓ at once |
 | ℓ range | 1–500 |
 | Tracer granularity | **one tracer instance per tomographic bin**; tracers given as any pytree whose leaves are `Tracer`s (e.g. `{"lsst": [g0, g1], "cmb": kappa}`) |
 | Compute granularity | same as user granularity: a plain Python loop over tracers inside `jit` (unrolled at trace time). No grouping or stacking |
@@ -112,9 +112,9 @@ model = ct.Model(
     tracers,
     ells=jnp.arange(1, 501),
     cosmology=ct.Cosmology(pk=ct.pk.CosmoPowerJAX()),  # or ct.pk.EisensteinHu()
-    integrator=ct.FFTLog(n_chi=2048),  # or ct.Limber()
-    fiducial=ct.PLANCK18,  # fixes grids only
-    ell_batch_size=32,  # multipoles per lax.map step (bounds memory)
+    # or ct.Limber(); ell_batch_size = multipoles per lax.map step (bounds memory)
+    integrator=ct.FFTLog(n_chi=2048, ell_batch_size=32),
+    fiducial=ct.PLANCK18,  # fixes the background grid and chi range only
 )
 
 params = model.default_params()
@@ -279,29 +279,46 @@ state.transfer(Transfer.WEYL, k, z)
 
 ### 5.5 Integrators
 
-A *slot* is one (tracer, term) pair. Integrators implement
-`source_fn(win, terms, state, ells, grids) -> (source_at, dlnk)`: all
-ℓ-independent setup happens once, and `source_at(ell)` returns the sources of one
-multipole, `(n_slots, n_k)`, with their k nodes `(n_k,)`. The terms'
-ℓ-prefactors are applied by the model.
+Integrators take windows and return spectra:
 
-- `Limber(n_k)`: k = (ℓ + ½)/χ on the model's χ grid, so windows are read at
-  their own nodes; Bessel-derivative terms use the extended-Limber stencil, with
-  the shifted windows read from a cubic Hermite interpolant in ln χ.
-  `n_k` sizes the ℓ-independent amplitude table.
-- `FFTLog(n_chi, bias=..., log_kr_offset=..., pad=...)`: one fftloggin plan per
-  distinct `(derivative_order, fftlog_shift)` on the fixed log-χ grid, applied to
-  all slots sharing it (`vmap`); paired k grid per ℓ.
+```python
+WindowFn = Callable[[Array, bool], Sequence[Array]]  # (chi, limber) -> per observable
+
+
+class Integrator(Protocol):
+    def spectra(
+        self,
+        terms: Sequence[Sequence[Term]],  # the terms of each observable
+        windows: WindowFn,  # θ closed over by Model
+        ells: NDArray,  # static
+        chi_range: tuple[float, float],  # window support at the fiducial
+        state: CosmoState,
+    ) -> Array: ...  # (n_ell, n_obs, n_obs), beams and noise excluded
+```
+
+Each integrator owns its χ grid (built from `chi_range`), its ℓ batching and its
+reduction, and calls `windows(chi, limber)` on its own grid. The terms'
+ℓ-prefactors are applied inside. Shared helpers in `corrtracers.integrate.base`:
+`flatten_terms`, `ell_prefactors`, `pair_spectra` (the reduction below),
+`trapezoid_weights` and `map_ells` (the checkpointed, batched `lax.map`).
+
+- `Limber(n_k, n_chi, ell_batch_size)`: k = (ℓ + ½)/χ on its own log-spaced χ
+  grid, so windows are read at their own nodes; Bessel-derivative terms use the
+  extended-Limber stencil, with the shifted windows read from a cubic Hermite
+  interpolant in ln χ. `n_k` sizes the ℓ-independent amplitude table.
+- `FFTLog(n_chi, bias=..., log_kr_offset=..., pad=..., ell_batch_size=...)`: one
+  fftloggin plan per distinct `(derivative_order, fftlog_shift)` on its padded
+  log-χ grid, applied to all terms sharing it (`vmap`); paired k grid per ℓ.
 - `Hybrid(fftlog, limber, ell_switch)`: static split of the ℓ grid. **Deferred**:
-  FFTLog over all 500 multipoles is cheap on fixed grids, so it is added only if
+  under `spectra` it is a split of `ells` and a concatenation, added when
   profiling shows a need.
 
-`Model.cl` maps over ℓ with `jax.lax.map(..., batch_size=ell_batch_size)`. For
-each ℓ, inside the map body, the slot sources are summed per observable and then
-squared and integrated over k:
+Both integrators map over ℓ with `jax.lax.map(..., batch_size=ell_batch_size)`.
+For each ℓ, inside the map body, the term sources are summed per observable and
+then squared and integrated over k:
 
 ```
-s[i, k] = Σ_{a: obs(a) = i} π_a(ℓ) S[a, k]                     # segment_sum over slot_obs
+s[i, k] = Σ_{a: obs(a) = i} π_a(ℓ) S[a, k]                     # segment_sum over obs_index
 C[i, j] = 4π Σ_k w_k Δ²_ℛ(k) s[i, k] s[j, k]                   # (n_obs, n_obs)
 ```
 
@@ -312,7 +329,7 @@ integral is bilinear:
 Σ_ab M_ia M_jb Σ_k w Δ² S_a S_b = Σ_k w Δ² (Σ_a M_ia S_a)(Σ_b M_jb S_b)
 ```
 
-Here `M` is the slot → observable indicator (`slot_obs` as an index array). This
+Here `M` is the term → observable indicator (`obs_index` as an index array). This
 replaces the numba `assemble_*` loops and their symmetry-factor bookkeeping, and
 the size kept for all ℓ is `n_obs²` rather than `n_slots × n_k` (§8).
 
@@ -325,9 +342,9 @@ class Model:
     tracers: PyTree[Tracer]  # any pytree with Tracer leaves
     ells: Array  # static
     cosmology: Cosmology
-    integrator: Integrator
-    grids: Grids  # built from `fiducial` in the constructor
-    ell_batch_size: int  # multipoles per lax.map step
+    integrator: Integrator  # owns its chi grid and ell_batch_size
+    grids: Grids  # background ln a grid
+    chi_range: tuple[float, float]  # from `fiducial` and the tracers' z support
 
     def default_params(self) -> Params: ...
     def cl(self, params) -> Cl: ...
@@ -336,8 +353,8 @@ class Model:
 
 At construction the model:
 
-1. computes fixed grids (background z, log-χ, k) from `fiducial` and the tracers'
-   redshift support;
+1. builds the background ln a grid and, from `fiducial` and the tracers'
+   redshift support, the χ range every integrator grid must cover;
 2. flattens `tracers` once with `Tracer`s as leaves. Each leaf's pytree path is
    its observable label (`g[0]`, `lsst.g[1]`, `cmb`) and the flatten order is the
    observable order. For dicts that is sorted key order, so the layout does not
@@ -508,7 +525,7 @@ classDiagram
         +cosmology Cosmology
         +integrator Integrator
         +grids Grids
-        +ell_batch_size int
+        +chi_range tuple
         +default_params() Params
         +cl(params) Cl
     }
@@ -592,16 +609,17 @@ classDiagram
 
     class Integrator {
         <<protocol>>
-        +is_limber bool
-        +prepare(grids) Grids
-        +source_fn(win, terms, state, ells, grids) tuple
+        +spectra(terms, windows, ells, chi_range, state) Array
     }
     class Limber {
         +n_k int
+        +n_chi int
+        +ell_batch_size int
     }
     class FFTLog {
         +n_chi int
         +bias float
+        +ell_batch_size int
     }
 
     class Cl {
@@ -666,10 +684,10 @@ flowchart LR
     cosmo --> state["CosmoState<br/>chi(z), H, D, f, T(k,z)"]
     params -->|"params[tracers] leaves"| win["Term windows W(chi)<br/>loop over tracers"]
     state --> win
-    win --> integ["Integrator.source_fn<br/>Limber / FFTLog"]
+    win --> integ["Integrator.spectra<br/>Limber / FFTLog"]
     state --> integ
     subgraph map["lax.map over ℓ (batches of ell_batch_size)"]
-        src["sources S<br/>(slot, k)"] --> mix["segment_sum<br/>slot → observable"]
+        src["sources S<br/>(term, k)"] --> mix["segment_sum<br/>term → observable"]
         mix --> pair["k integral<br/>with Δ²_ℛ → (obs, obs)"]
     end
     integ --> src
@@ -688,7 +706,7 @@ flowchart LR
 | SVD low-rank decomposition of T(k,z) | unstable gradients near degenerate singular values | rank-1 T(k)·D(z) by construction (flat ΛCDM, fixed m_ν) |
 | `np.nan_to_num` for lensing χ→0 | NaN gradients through `where` | double-`where`, grid starts at z_min > 0 |
 | numba `batch_interp` | not traceable | vmapped `jnp.interp` (or `interpax`) |
-| numba assembly loops | not traceable | per-ℓ `segment_sum` over slots + einsum |
+| numba assembly loops | not traceable | per-ℓ `segment_sum` over terms + einsum (`pair_spectra`) |
 | masked Fisher inversion | variable sizes | identity padding of C, zero padding of ∂C, plain inverse |
 | mutable `Parameter` values | side effects | params pytree + `reparam` |
 | `jax_enable_x64` set on import | global side effect in the host process | checked at `Model` construction, set by the caller |
@@ -701,7 +719,7 @@ and a batch of b multipoles, memory under `jacfwd` has two parts:
 | | size | scales with |
 |---|---|---|
 | kept for all ℓ (map output and its tangents) | `L · O² · (1 + P)` | L |
-| per batch (sources, FFTLog work arrays, tangents) | `b · A · N · (1 + P)` | `ell_batch_size` |
+| per batch (sources, FFTLog work arrays, tangents) | `b · A · N · (1 + P)` | the integrator's `ell_batch_size` |
 
 The per-ℓ reduction (§5.5) keeps the first term at `O²` per ℓ. Stacking the
 sources instead (`L · A · N · (1 + P)`) costs ≈ 95 GB for the Euclid × BBH

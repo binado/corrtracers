@@ -3,7 +3,7 @@ r"""Non-Limber integration with FFTLog on a fixed log-:math:`\chi` grid."""
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Sequence
 
 import fftloggin as fl
@@ -15,8 +15,15 @@ from jax import Array
 from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
-from corrtracers.grids import Grids
-from corrtracers.integrate.base import SourceFn
+from corrtracers.integrate.base import (
+    WindowFn,
+    ell_prefactors,
+    flatten_terms,
+    map_ells,
+    pair_spectra,
+    trapezoid_weights,
+    validate_batch_size,
+)
 from corrtracers.terms import Term
 
 # Keep the bias this far inside the Mellin strip of the kernel.
@@ -27,14 +34,15 @@ _STRIP_MARGIN = 0.3
 class FFTLog:
     r"""Exact projection :math:`\int d\chi\, W(\chi)\, T(k, z(\chi))\, j_\ell(k\chi)` via FFTLog.
 
-    The transform acts on the windows tabulated on the model's fixed
-    log-:math:`\chi` grid and returns sources on the paired k grid
+    The transform acts on the windows tabulated on a fixed log-:math:`\chi` grid
+    spanning the model's ``chi_range`` and returns sources on the paired k grid
     :math:`k = \exp(\mathrm{log\_kr}) / \chi[::-1]` with
     :math:`\mathrm{log\_kr} = \ln\sqrt{\ell(\ell + 1)} + \mathrm{log\_kr\_offset}`, so
     the centre of the grids sits at the peak of :math:`j_\ell`. One transform plan is
     built per distinct ``(derivative_order, fftlog_shift)`` and shared by all
-    slots with that pair. Sources are produced one multipole at a time; the
-    model maps them over :math:`\ell` in batches.
+    terms with that pair. Sources are produced one multipole at a time and reduced
+    to that multipole's spectra inside a ``jax.lax.map`` over batches of
+    ``ell_batch_size`` multipoles, so sources never exist for all :math:`\ell`.
 
     Parameters
     ----------
@@ -50,17 +58,25 @@ class FFTLog:
     pad
         Fraction of ``n_chi`` added on each side of the log-:math:`\chi` grid, at constant
         :math:`d\ln\chi`, to keep the periodic images of the windows apart.
+    ell_batch_size
+        Multipoles processed at once. Peak memory scales with
+        ``ell_batch_size * n_terms * n_chi`` (times the number of tangents under
+        ``jacfwd``), not with the number of multipoles. The map body is
+        checkpointed, so reverse mode (``grad``) keeps the same bound at the cost
+        of about one extra forward pass.
     """
 
     n_chi: int = 2048
     bias: float | None = None
     log_kr_offset: float = 0.0
     pad: float = 0.15
+    ell_batch_size: int = 32
 
-    is_limber = False
+    def __post_init__(self) -> None:
+        validate_batch_size(self.ell_batch_size)
 
-    def prepare(self, grids: Grids) -> Grids:
-        r"""Pad the log-:math:`\chi` grid on both sides, at constant :math:`d\ln\chi`.
+    def chi_grid(self, chi_range: tuple[float, float]) -> npt.NDArray:
+        r"""``n_chi`` log-spaced points over ``chi_range``, padded on both sides.
 
         The transform treats the window as periodic, so a window that is
         nonzero at a grid edge leaks into the other end of the output. The
@@ -69,9 +85,11 @@ class FFTLog:
         while one that does not, such as lensing at small :math:`\chi`, keeps
         its values.
         """
-        assert grids.chi is not None
-        padding = fl.Padding(int(np.ceil(self.pad * grids.chi.shape[0])))
-        return replace(grids, chi=np.asarray(padding.grid(grids.chi)))
+        chi = np.geomspace(*chi_range, self.n_chi)
+        padding = fl.Padding(int(np.ceil(self.pad * self.n_chi)))
+        # Host-side constants: evaluate eagerly even when called during tracing.
+        with jax.ensure_compile_time_eval():
+            return np.asarray(padding.grid(chi))
 
     def _kernel(self, ell: ArrayLike, order: int, shift: int) -> fl.Kernel:
         kernel: fl.Kernel = fl.SphericalBesselJKernel(ell)
@@ -94,33 +112,35 @@ class FFTLog:
         preferred = self.bias if self.bias is not None else (-0.3 if shift < 0 else 0.1)
         return float(np.clip(preferred, lo, hi))
 
-    def source_fn(
+    def spectra(
         self,
-        win: ArrayLike,
-        terms: Sequence[Term],
+        terms: Sequence[Sequence[Term]],
+        windows: WindowFn,
+        ells: npt.NDArray,
+        chi_range: tuple[float, float],
         state: CosmoState,
-        ells: npt.ArrayLike,
-        grids: Grids,
-    ) -> tuple[SourceFn, float]:
-        r"""Per-:math:`\ell` FFTLog sources on the paired k grid; see :class:`~corrtracers.integrate.Integrator`."""
-        assert grids.chi is not None
-        chi = jnp.asarray(grids.chi)
-        win = jnp.asarray(win)
+    ) -> Array:
+        r"""FFTLog spectra on the paired k grids; see :class:`~corrtracers.integrate.Integrator`."""
+        flat, obs_index = flatten_terms(terms)
+        chi_np = self.chi_grid(chi_range)
+        chi = jnp.asarray(chi_np)
+        win = jnp.concatenate(list(windows(chi, False)), axis=0)
         n = chi.shape[0]
-        dlog = float(np.log(grids.chi[-1] / grids.chi[0]) / (n - 1))
+        dlog = float(np.log(chi_np[-1] / chi_np[0]) / (n - 1))
 
         groups: dict[tuple[int, int], list[int]] = defaultdict(list)
-        for s, term in enumerate(terms):
+        for s, term in enumerate(flat):
             groups[(term.derivative_order, term.fftlog_shift)].append(s)
-        order_of_slots = np.concatenate([idx for idx in groups.values()])
-        inverse = np.argsort(order_of_slots)
+        order_of_terms = np.concatenate([idx for idx in groups.values()])
+        inverse = np.argsort(order_of_terms)
         ell_min = float(np.min(ells))  # static: ells are never traced
         biases = {key: self.bias_for(ell_min, *key) for key in groups}
 
-        kinds = sorted({t.transfer for t in terms}, key=lambda kind: kind.value)
+        kinds = sorted({t.transfer for t in flat}, key=lambda kind: kind.value)
         k_part_fns = {kind: state.transfer_factors(kind)[0] for kind in kinds}
+        weights = trapezoid_weights(n, dlog)
 
-        def source_at(ell: Array) -> tuple[Array, Array]:
+        def one_ell(ell: Array, pref: Array) -> Array:
             log_kr = 0.5 * jnp.log(ell * (ell + 1.0)) + self.log_kr_offset
             k = jnp.exp(log_kr) / chi[::-1]
             k_parts = {kind: fn(k) for kind, fn in k_part_fns.items()}
@@ -135,10 +155,11 @@ class FFTLog:
                 )
                 res = jax.vmap(lambda a, p=p: fl.forward(a, p))(win[np.asarray(idx)])
                 blocks.append(res * k ** (-1.0 - shift))
-            raw = jnp.concatenate(blocks, axis=0)[inverse]  # (n_slots, n)
+            raw = jnp.concatenate(blocks, axis=0)[inverse]  # (n_terms, n)
             amp = jnp.stack(
-                [k_parts[term.transfer] * term.k_prefactor(k, state) for term in terms]
+                [k_parts[term.transfer] * term.k_prefactor(k, state) for term in flat]
             )
-            return raw * amp, k
+            weight = 4.0 * jnp.pi * state.primordial(k) * weights
+            return pair_spectra(raw * amp, pref, obs_index, len(terms), weight)
 
-        return source_at, dlog
+        return map_ells(one_ell, ells, ell_prefactors(flat, ells), self.ell_batch_size)

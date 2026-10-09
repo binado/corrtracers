@@ -651,9 +651,15 @@ tracers = {
 }
 
 if settings.include_rsd:
-    integrator: Any = ct.FFTLog(n_chi=settings.n_chi, bias=settings.fftlog_bias)
+    integrator: Any = ct.FFTLog(
+        n_chi=settings.n_chi,
+        bias=settings.fftlog_bias,
+        ell_batch_size=settings.ell_batch_size,
+    )
 else:
-    integrator = ct.Limber(n_k=settings.n_k)
+    integrator = ct.Limber(
+        n_k=settings.n_k, n_chi=settings.n_chi, ell_batch_size=settings.ell_batch_size
+    )
 ells = np.arange(settings.lmin, settings.lmax + 1)
 model = ct.Model(
     tracers,
@@ -661,8 +667,6 @@ model = ct.Model(
     cosmology,
     integrator,
     fiducial=fid_emulator,
-    n_chi=settings.n_chi,
-    ell_batch_size=settings.ell_batch_size,
 )
 logger.info(
     "%d observables, %d slots, %d multipoles, %s",

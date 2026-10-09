@@ -13,8 +13,15 @@ from jax import Array
 from jax.typing import ArrayLike
 
 from corrtracers.cosmology.state import CosmoState
-from corrtracers.grids import Grids
-from corrtracers.integrate.base import SourceFn
+from corrtracers.integrate.base import (
+    WindowFn,
+    ell_prefactors,
+    flatten_terms,
+    map_ells,
+    pair_spectra,
+    trapezoid_weights,
+    validate_batch_size,
+)
 from corrtracers.terms import Term
 from corrtracers.utils.interpolate import hermite_cubic_interpolator
 
@@ -62,7 +69,7 @@ def bessel_stencil(ell: ArrayLike, order: int) -> dict[int, Array]:
 
 @dataclass(frozen=True)
 class Limber:
-    r"""Limber approximation, :math:`k = (\ell + 1/2)/\chi`, on the model's :math:`\chi` grid.
+    r"""Limber approximation, :math:`k = (\ell + 1/2)/\chi`, on a log-spaced :math:`\chi` grid.
 
     With the shared :math:`4\pi \int d\ln k\, \Delta^2_R S_a S_b` convention, the source is
 
@@ -74,7 +81,8 @@ class Limber:
 
     which reproduces the usual :math:`2\pi^2 / ((\ell+1/2) k^2)` Limber weight.
 
-    The nodes are the :math:`\chi` grid itself, :math:`k_i = (\ell + 1/2)/\chi_i`.
+    The nodes are ``n_chi`` log-spaced distances over the model's ``chi_range``,
+    :math:`k_i = (\ell + 1/2)/\chi_i`.
     The grid is log-spaced, so the :math:`\ln k` step is the :math:`\ln\chi` step at
     every :math:`\ell` and the windows are read at their own nodes. (A fixed k grid
     would sample :math:`W(\nu/k)` with a step of :math:`d\ln k` in :math:`\ln\chi`
@@ -100,7 +108,7 @@ class Limber:
     edges, where the stencil stays bounded.)
     The window rows already carry the transfer z-part (e.g. :math:`f D`), so the
     whole source is sampled at the shifted distances. The terms' ``ell_prefactor``
-    (the minus sign of ``RSD``) is still applied by the model. FFTLog remains the
+    (the minus sign of ``RSD``) multiplies the sources. FFTLog remains the
     reference: the stencil is a near-cancellation, projected RSD is
     :math:`\mathcal{O}(\ell^{-2})` of density, and Limber needs
     :math:`\ell \gg 1/\sigma_{\ln\chi}` for windows with edges of width
@@ -114,26 +122,33 @@ class Limber:
     ----------
     n_k
         Size of the log-spaced amplitude table.
+    n_chi
+        Number of log-spaced :math:`\chi` nodes over the model's ``chi_range``.
+    ell_batch_size
+        Multipoles processed at once inside a ``jax.lax.map``; peak memory scales
+        with ``ell_batch_size * n_terms * n_chi``. The map body is checkpointed,
+        as for :class:`~corrtracers.integrate.FFTLog`.
     """
 
     n_k: int = 1024
+    n_chi: int = 2048
+    ell_batch_size: int = 32
 
-    is_limber = True
+    def __post_init__(self) -> None:
+        validate_batch_size(self.ell_batch_size)
 
-    def prepare(self, grids: Grids) -> Grids:
-        return grids
-
-    def source_fn(
+    def spectra(
         self,
-        win: ArrayLike,
-        terms: Sequence[Term],
+        terms: Sequence[Sequence[Term]],
+        windows: WindowFn,
+        ells: npt.NDArray,
+        chi_range: tuple[float, float],
         state: CosmoState,
-        ells: npt.ArrayLike,
-        grids: Grids,
-    ) -> tuple[SourceFn, float]:
-        r"""Per-:math:`\ell` Limber sources; see :class:`~corrtracers.integrate.Integrator`."""
-        assert grids.chi is not None
-        chi = np.asarray(grids.chi)
+    ) -> Array:
+        r"""Limber spectra on the :math:`\chi` nodes; see :class:`~corrtracers.integrate.Integrator`."""
+        flat, obs_index = flatten_terms(terms)
+        chi = np.geomspace(*chi_range, self.n_chi)
+        win = jnp.concatenate(list(windows(jnp.asarray(chi), True)), axis=0)
         dlnchi = float(np.log(chi[1] / chi[0]))
         nu = np.asarray(ells, dtype=float) + 0.5
         k_tab = jnp.asarray(
@@ -143,22 +158,23 @@ class Limber:
         # θ-dependent but ℓ-independent k amplitudes, computed once.
         k_parts = {
             kind: state.transfer_factors(kind)[0](k_tab)
-            for kind in {t.transfer for t in terms}
+            for kind in {t.transfer for t in flat}
         }
         amp_tab = jnp.stack(
-            [k_parts[t.transfer] * t.k_prefactor(k_tab, state) / k_tab for t in terms]
-        )  # (n_slots, n_k)
+            [k_parts[t.transfer] * t.k_prefactor(k_tab, state) / k_tab for t in flat]
+        )  # (n_terms, n_k)
         ln_k_tab = jnp.log(k_tab)
 
-        orders = [t.derivative_order for t in terms]
-        # Static: which Bessel orders ℓ + m the slots need (raises for unsupported n).
+        orders = [t.derivative_order for t in flat]
+        # Static: which Bessel orders ℓ + m the terms need (raises for unsupported n).
         offsets = sorted({m for n in set(orders) for m in bessel_stencil(0.0, n)})
         chi_desc = jnp.asarray(chi[::-1])  # so k ascends
-        win = jnp.asarray(win)
         dwin = jnp.asarray(jnp.gradient(win, dlnchi, axis=-1))
         ln_chi0 = float(np.log(chi[0]))
 
-        def source_at(ell: Array) -> tuple[Array, Array]:
+        weights = trapezoid_weights(self.n_chi, dlnchi)
+
+        def one_ell(ell: Array, pref: Array) -> Array:
             k = (ell + 0.5) / chi_desc
             amp = jax.vmap(lambda a: jnp.interp(jnp.log(k), ln_k_tab, a))(amp_tab)
             coeffs = {n: bessel_stencil(ell, n) for n in set(orders)}
@@ -169,12 +185,13 @@ class Limber:
                 # Orders ℓ + m < 0 have c_m = 0; guard ν ≤ 0 so 0 · NaN never appears.
                 pos = nu_m > 0
                 nu_safe = jnp.where(pos, nu_m, 1.0)
-                weight = jnp.where(pos, jnp.sqrt(jnp.pi / (2.0 * nu_safe)), 0.0)
+                proj = jnp.where(pos, jnp.sqrt(jnp.pi / (2.0 * nu_safe)), 0.0)
                 # m = 0 reads the χ nodes; other orders interpolate, zero outside.
                 t = (jnp.log(nu_safe / k) - ln_chi0) / dlnchi
                 w = hermite_cubic_interpolator(t, win, dwin, dlnchi)
                 c = jnp.stack([coeffs[n].get(m, jnp.zeros(())) for n in orders])
-                src = src + (c * weight)[:, None] * w
-            return src * amp, k
+                src = src + (c * proj)[:, None] * w
+            weight = 4.0 * jnp.pi * state.primordial(k) * weights
+            return pair_spectra(src * amp, pref, obs_index, len(terms), weight)
 
-        return source_at, dlnchi
+        return map_ells(one_ell, ells, ell_prefactors(flat, ells), self.ell_batch_size)

@@ -443,8 +443,6 @@ def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
         cosmology,
         integrator,
         fiducial=FID_EMULATOR,
-        n_chi=N_CHI,
-        ell_batch_size=ELL_BATCH_SIZE,
     )
     params = model.default_params()
     params["cosmo"] = {**FID_EMULATOR, "fNL": 0.0}
@@ -454,8 +452,8 @@ def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
 
 
 # %%
-model_fft, params = build(ct.FFTLog(n_chi=N_CHI))
-model_limber, _ = build(ct.Limber())
+model_fft, params = build(ct.FFTLog(n_chi=N_CHI, ell_batch_size=ELL_BATCH_SIZE))
+model_limber, _ = build(ct.Limber(n_chi=N_CHI, ell_batch_size=ELL_BATCH_SIZE))
 logger.info("labels: %s", model_fft.labels)
 
 slots_fft = jax.jit(model_fft.cl_slots)(params)

@@ -136,10 +136,10 @@ print("ln L(fid) =", float(loglike(theta_fid)))
 # ## Forward vs reverse mode
 #
 # For a scalar likelihood with $P$ parameters, `jax.grad` costs a few forward
-# passes whatever $P$ is, while `jacfwd` carries $P$ tangents. `Model.cl`
+# passes whatever $P$ is, while `jacfwd` carries $P$ tangents. The integrator
 # checkpoints its multipole map, so `grad` stores only each batch's inputs and
-# recomputes the sources on the backward sweep: memory stays bounded by
-# `ell_batch_size` as under `jacfwd`.
+# recomputes the sources on the backward sweep: memory stays bounded by the
+# integrator's `ell_batch_size` as under `jacfwd`.
 
 # %%
 flat_fid, unravel = ravel_pytree(theta_fid)

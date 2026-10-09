@@ -72,11 +72,15 @@ def make_model(ells: npt.NDArray, make_tracers: TracerFactory) -> ModelFactory:
         ell_batch_size: int = 8,
         tracers: Tracers | None = None,
     ) -> ct.Model:
-        integ = ct.Limber(n_k=256) if integrator == "limber" else ct.FFTLog(n_chi=256)
+        integ = (
+            ct.Limber(n_k=256, ell_batch_size=ell_batch_size)
+            if integrator == "limber"
+            else ct.FFTLog(n_chi=256, ell_batch_size=ell_batch_size)
+        )
         if tracers is None:
             tracers = make_tracers(integrator)
         cosmology = ct.Cosmology(pk=ct.pk.EisensteinHu())
-        return ct.Model(tracers, ells, cosmology, integ, ell_batch_size=ell_batch_size)
+        return ct.Model(tracers, ells, cosmology, integ)
 
     return factory
 
@@ -230,12 +234,13 @@ def test_cl_reverse_mode_grad_matches_jacfwd(
     )
 
 
+@pytest.mark.parametrize("integrator", [ct.Limber, ct.FFTLog])
 @pytest.mark.parametrize("ell_batch_size", [0, -1])
-def test_model_non_positive_ell_batch_size_raises(
-    make_model: ModelFactory, ell_batch_size: int
+def test_integrator_non_positive_ell_batch_size_raises(
+    integrator: type[ct.Limber] | type[ct.FFTLog], ell_batch_size: int
 ) -> None:
     with pytest.raises(ValueError, match="ell_batch_size"):
-        make_model("limber", ell_batch_size)
+        integrator(ell_batch_size=ell_batch_size)
 
 
 def distinct_bias_params(model: ct.Model) -> dict:

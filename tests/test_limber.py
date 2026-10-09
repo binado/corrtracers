@@ -150,3 +150,18 @@ def test_limber_narrow_window_smooth_in_ell() -> None:
         ct.Limber(n_k=256),
     )
     assert ell_roughness(slot_spectrum(m, "g.density", "g.rsd")) < 1e-3
+
+
+def test_limber_own_chi_grid_converges() -> None:
+    """Limber sets its own χ resolution; density converges well below FFTLog's 2048."""
+    ells = np.array([20.0, 200.0])
+    cosmology = ct.Cosmology(pk=ct.pk.EisensteinHu())
+    coarse, fine = (
+        ct.Model(tracers(), ells, cosmology, ct.Limber(n_chi=n_chi))
+        for n_chi in (512, 4096)
+    )
+    np.testing.assert_allclose(
+        slot_spectrum(coarse, "g.density", "g.density"),
+        slot_spectrum(fine, "g.density", "g.density"),
+        rtol=1e-3,
+    )
