@@ -67,7 +67,6 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 ELLS = np.array([5, 10, 20, 50])
 BIN = 5  # g[5]
-PK = "cosmopower"  # or "camb" (needs the notebooks group)
 N_CHI = 2048
 N_REF_K = 80  # k points of the brute-force reference
 
@@ -163,31 +162,7 @@ logger.info(
 # `g[5]` slots. Slots are ordered by sorted group name, so the dummy `bbh` comes first.
 
 # %%
-if PK == "camb":
-    import camb
-
-    def camb_linear_pk(k):
-        pars = camb.set_params(
-            H0=100.0 * h,
-            ombh2=Omega_b_h2,
-            omch2=Omega_c_h2,
-            mnu=0.0,
-            nnu=N_eff,
-            As=A_s,
-            ns=n_s,
-            WantTransfer=True,
-        )
-        pars.set_matter_power(redshifts=[0.0], kmax=1.1 * float(k[-1]))
-        res = camb.get_results(pars)
-        interp = res.get_matter_power_interpolator(
-            nonlinear=False, hubble_units=False, k_hunit=False, kmax=1.1 * float(k[-1])
-        )
-        return np.asarray(interp.P(0.0, k))
-
-    _k = np.geomspace(1e-4, 20.0, 512)
-    power_spectrum = ct.pk.Tabulated(jnp.asarray(_k), jnp.asarray(camb_linear_pk(_k)))
-else:
-    power_spectrum = ct.pk.CosmoPowerJAX()
+power_spectrum = ct.pk.CosmoPowerJAX()
 cosmology = ct.Cosmology(pk=power_spectrum, n_eff=N_eff, m_nu=0.0)
 
 z_gw = np.linspace(ZMIN, 8.0, N_Z_GW)
