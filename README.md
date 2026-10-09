@@ -77,7 +77,7 @@ F = fimx.marginalize(F, ct.matching(F.row.values.tolist(), "b_*"))
 fimx.errors(F).sel(parameter="cosmo.fNL")
 ```
 
-Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g[3].b`), `ct.fisher` returns a plain `jax.Array` in that order. [fimx](https://github.com/binado/fimx) (`pip install corrtracers[fimx]`, Python ≥ 3.12) does the labelled post-processing: `ct.to_fimx` attaches the names, `ct.matching(names, "b_*")` turns `fnmatch` globs into the names `fimx.marginalize`, `fimx.fix` and `fimx.combine` take, and `fimx.dataset` plus `fimx-plot --file a.nc --file b.nc` save and overlay runs.
+Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g[3].b`), `ct.fisher` returns a plain `jax.Array` in that order. [fimx](https://github.com/binado/fimx) (`pip install corrtracers[fimx]`, Python ≥ 3.12) does the labelled post-processing: `ct.to_fimx` attaches the names, `ct.matching(names, "b_*")` turns `fnmatch` globs into the names `fimx.marginalize`, `fimx.fix` and `fimx.combine` take, and `fimx.io.save_dataset` plus `fimx plot --file a.nc --file b.nc` (extra `fimx[cli]`) save and overlay runs.
 
 ### Likelihood
 

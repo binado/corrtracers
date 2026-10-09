@@ -6,9 +6,8 @@ executor: slurm
 jobs: 32
 # The all-target is a local rule on the submit host.
 local-cores: 2
-# threads sets --cpus-per-task. The analysis pins BLAS/OpenMP to this value.
-set-threads:
-  - run_euclid_bbh=1
+# Pass --cores N when invoking Snakemake; the analysis rule requests all N
+# threads, and Snakemake therefore schedules one analysis job at a time.
 set-resources:
   run_euclid_bbh:
     slurm_partition: short

@@ -44,6 +44,7 @@ import argparse
 import hashlib
 import json
 import logging
+import re
 import subprocess
 import time
 import tomllib
@@ -53,6 +54,7 @@ from pathlib import Path
 from typing import Any, Literal, Sequence
 
 import fimx
+import fimx.io
 import h5py
 import jax
 import jax.numpy as jnp
@@ -875,14 +877,14 @@ if settings.make_plots:
 
 
 # %%
-def inversion_diagnostics(F: xr.DataArray) -> dict[str, float]:
-    """Condition number, inversion residual and extreme eigenvalues of a Fisher matrix."""
-    matrix = F.values
-    eigenvalues = np.linalg.eigvalsh(matrix)
-    residual = matrix @ fimx.inv(F, method="inv").values - np.eye(len(matrix))
+def inversion_summary(diagnostics: xr.Dataset) -> dict[str, float | int | bool]:
+    """Scalar summary of the ``fimx.inv`` diagnostics, plus the extreme eigenvalues."""
+    eigenvalues = diagnostics["eigenvalues"].values
     return {
-        "condition_number": float(np.linalg.cond(matrix)),
-        "residual": float(np.max(np.abs(residual))),
+        "condition_number": float(diagnostics["condition_number"]),
+        "residual": float(diagnostics["residual"]),
+        "rank": int(diagnostics["rank"]),
+        "positive_definite": bool(diagnostics["positive_definite"]),
         "eigenvalue_min": float(eigenvalues[0]),
         "eigenvalue_max": float(eigenvalues[-1]),
     }
@@ -913,7 +915,14 @@ if settings.fisher:
     }
 
 fiducial_values = dict(zip(ct.path_names(theta), np.asarray(ravel_pytree(theta)[0])))
-diagnostics = {label: inversion_diagnostics(r) for label, r in fisher_results.items()}
+inverses = {
+    label: fimx.inv(r, method="inv", return_diagnostics=True)
+    for label, r in fisher_results.items()
+}
+covariances = {label: covariance for label, (covariance, _) in inverses.items()}
+diagnostics = {
+    label: inversion_summary(summary) for label, (_, summary) in inverses.items()
+}
 uncertainties = pd.DataFrame(
     [
         {
@@ -937,10 +946,12 @@ uncertainties[~uncertainties["parameter"].str.startswith("b_")]
 # ## Outputs
 #
 # `results.h5` holds the spectra and the SNR, with the settings in its
-# attributes. Each Fisher matrix is its own NetCDF file, `<label>.nc` (a
-# `fimx.dataset` with `fisher` and `fiducials`, diagnostics as attributes), so
-# runs overlay with `fimx-plot --file run_a/AA.nc --file run_b/AA.nc`. `metadata.json` is written last: the Snakefile
-# treats it as the completion marker.
+# attributes. Each Fisher matrix is its own NetCDF file,
+# `<output_dir name>_<label>.nc`, written with `fimx.io.save_dataset` (`fisher`,
+# `covariance` and `fiducials`); the Snakefile labels `fimx plot` overlays with
+# `--analysis-label`. The `fimx.inv` diagnostics of each matrix go
+# to `metadata.json`, which is written last: the Snakefile treats it as the
+# completion marker.
 
 
 # %%
@@ -980,15 +991,39 @@ with h5py.File(settings.output_dir / "results.h5", "w") as f:
     f.create_dataset("cl_noise", data=cl_noise)
     f.create_dataset("snr_squared_summed", data=snr_squared_summed)
 
+COSMO_LATEX = {
+    "cosmo.h": r"h",
+    "cosmo.Omega_b": r"\Omega_\mathrm{b}",
+    "cosmo.Omega_c": r"\Omega_\mathrm{c}",
+    "cosmo.A_s": r"A_\mathrm{s}",
+    "cosmo.n_s": r"n_\mathrm{s}",
+    "cosmo.fNL": r"f_\mathrm{NL}",
+}
+
+
+def latex_label(name: str) -> str:
+    """LaTeX axis label (without ``$``) for a parameter path name."""
+    if name in COSMO_LATEX:
+        return COSMO_LATEX[name]
+    if match := re.fullmatch(r"b_(g|bbh)\[(\d+)\]", name):
+        group = r"\mathrm{BBH}" if match[1] == "bbh" else r"\mathrm{g}"
+        return rf"b_{{{group},{match[2]}}}"
+    return name.replace("_", r"\_")
+
+
 fiducials = xr.DataArray(
     np.asarray(ravel_pytree(theta)[0]),
     dims="row",
     coords={"row": list(ct.path_names(theta))},
 )
 for label, result in fisher_results.items():
-    forecast = fimx.dataset(result, {"fiducials": fiducials.sel(row=result.row)})
-    forecast.attrs.update(diagnostics[label])
-    forecast.to_netcdf(settings.output_dir / f"{label}.nc", engine="h5netcdf")
+    fimx.io.save_dataset(
+        settings.output_dir / f"{settings.output_dir.name}_{label}.nc",
+        result,
+        covariance=covariances[label],
+        fiducials=fiducials.sel(row=result.row),
+        labels=[latex_label(name) for name in result.row.values.tolist()],
+    )
 
 metadata = {
     "run_id": run_id,
@@ -1004,6 +1039,7 @@ metadata = {
         label: r.row.values.tolist() for label, r in fisher_results.items()
     },
     "matrix_labels": list(fisher_results),
+    "diagnostics": diagnostics,
 }
 (settings.output_dir / "metadata.json").write_text(
     json.dumps(metadata, indent=2) + "\n"

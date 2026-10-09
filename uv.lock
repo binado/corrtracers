@@ -26,6 +26,15 @@ wheels = [
 ]
 
 [[package]]
+name = "annotated-doc"
+version = "0.0.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/8e/38aa427ed5402449e226975b649c5dc73ccadfefeb95e6aecb8f8ea4b6b6/annotated_doc-0.0.5.tar.gz", hash = "sha256:c7e58ce09192557605d8bbd92836d7e1d520ac9580096042c0bfd197efacf1bb", size = 10758, upload-time = "2026-07-28T13:50:58.129Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3e/30/e900b21425a860e195f32e37657aa1f7c7f2b1bfb26f03ca209b90933c06/annotated_doc-0.0.5-py3-none-any.whl", hash = "sha256:117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101", size = 5302, upload-time = "2026-07-28T13:50:57.239Z" },
+]
+
+[[package]]
 name = "annotated-types"
 version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
@@ -507,7 +516,7 @@ dev = [
 notebooks = [
     { name = "blackjax" },
     { name = "camb" },
-    { name = "fimx", extra = ["io", "plotting"], marker = "python_full_version >= '3.12'" },
+    { name = "fimx", extra = ["cli", "plotting"], marker = "python_full_version >= '3.12'" },
     { name = "getdist" },
     { name = "h5py" },
     { name = "ipython" },
@@ -523,7 +532,7 @@ notebooks = [
 requires-dist = [
     { name = "cosmopower-jax", marker = "extra == 'emulator'" },
     { name = "fftloggin", specifier = ">=0.6" },
-    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12' and extra == 'fimx'", specifier = ">=0.2" },
+    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12' and extra == 'fimx'", specifier = ">=0.4" },
     { name = "jax", specifier = ">=0.10" },
     { name = "numpy", specifier = ">=2" },
 ]
@@ -532,7 +541,7 @@ provides-extras = ["emulator", "fimx"]
 [package.metadata.requires-dev]
 dev = [
     { name = "cosmopower-jax", specifier = ">=0.5.8" },
-    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12'", specifier = ">=0.2" },
+    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12'", specifier = ">=0.4" },
     { name = "interpax", specifier = ">=0.3.15" },
     { name = "matplotlib", specifier = ">=3.10.9" },
     { name = "prek", specifier = ">=0.5.3" },
@@ -545,7 +554,7 @@ dev = [
 notebooks = [
     { name = "blackjax", specifier = ">=1.6.2" },
     { name = "camb", specifier = ">=1.6.5,<2" },
-    { name = "fimx", extras = ["io", "plotting"], marker = "python_full_version >= '3.12'", specifier = ">=0.2" },
+    { name = "fimx", extras = ["cli", "plotting"], marker = "python_full_version >= '3.12'", specifier = ">=0.4" },
     { name = "getdist", specifier = ">=1.7.7" },
     { name = "h5py", specifier = ">=3.16.0,<4" },
     { name = "ipython", specifier = ">=9.13.0" },
@@ -669,19 +678,23 @@ wheels = [
 
 [[package]]
 name = "fimx"
-version = "0.2.0"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "xarray" },
     { name = "xarray-einstats" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/27/f2/75a7a1c3d7d75ad88a0482bec0d25cf691f792322293298ea2e67d4691f3/fimx-0.2.0.tar.gz", hash = "sha256:01b8b50fedee01c81686bded46545fcfeb9a39e720a4005143c16a55885ea294", size = 13941, upload-time = "2026-10-02T16:23:45.257Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2d/49/88acaa7ede67865d1da7e9062fd769f349d0c8a3b7acd0dda6a1a4d942f1/fimx-0.4.0.tar.gz", hash = "sha256:1c4a0d935e99b2673f61edd4cb1d242b57ee7f688edff9902247d33f74c41780", size = 23503, upload-time = "2026-10-09T01:46:17.163Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/05/a4/2653f67ea2a9c73c28d87d76f1557dee45239c409ab5764a29c62b669387/fimx-0.2.0-py3-none-any.whl", hash = "sha256:631b4578c44a1674bfb3dc8194b205d6d953166e43156433fc2ac1f851287f8f", size = 19367, upload-time = "2026-10-02T16:23:43.793Z" },
+    { url = "https://files.pythonhosted.org/packages/95/dc/3489c4b85dbeaf8e931b7f8fd0cad5edabe7ff348bcd5cdbe49207e17064/fimx-0.4.0-py3-none-any.whl", hash = "sha256:36e090ecde6d3c6fee921a50b797794213d1cf5278e597a7f0358c11b941acba", size = 30318, upload-time = "2026-10-09T01:46:15.911Z" },
 ]
 
 [package.optional-dependencies]
+cli = [
+    { name = "h5netcdf", extra = ["h5py"] },
+    { name = "typer" },
+]
 io = [
     { name = "h5netcdf", extra = ["h5py"] },
 ]
@@ -2451,6 +2464,19 @@ wheels = [
 ]
 
 [[package]]
+name = "rich"
+version = "15.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "markdown-it-py" },
+    { name = "pygments" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c0/8f/0722ca900cc807c13a6a0c696dacf35430f72e0ec571c4275d2371fca3e9/rich-15.0.0.tar.gz", hash = "sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36", size = 230680, upload-time = "2026-04-12T08:24:00.75Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/82/3b/64d4899d73f91ba49a8c18a8ff3f0ea8f1c1d75481760df8c68ef5235bf5/rich-15.0.0-py3-none-any.whl", hash = "sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb", size = 310654, upload-time = "2026-04-12T08:24:02.83Z" },
+]
+
+[[package]]
 name = "rpds-py"
 version = "0.30.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2652,6 +2678,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/52/52/e57eceff0e342a1f50e274264ed47497b59e6a4e3118808ee58ddda7b74a/scipy-1.17.1-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:a77cbd07b940d326d39a1d1b37817e2ee4d79cb30e7338f3d0cddffae70fcaa2", size = 37682317, upload-time = "2026-02-23T00:22:18.513Z" },
     { url = "https://files.pythonhosted.org/packages/11/2f/b29eafe4a3fbc3d6de9662b36e028d5f039e72d345e05c250e121a230dd4/scipy-1.17.1-cp314-cp314t-win_amd64.whl", hash = "sha256:eb092099205ef62cd1782b006658db09e2fed75bffcae7cc0d44052d8aa0f484", size = 37345327, upload-time = "2026-02-23T00:22:24.442Z" },
     { url = "https://files.pythonhosted.org/packages/07/39/338d9219c4e87f3e708f18857ecd24d22a0c3094752393319553096b98af/scipy-1.17.1-cp314-cp314t-win_arm64.whl", hash = "sha256:200e1050faffacc162be6a486a984a0497866ec54149a01270adc8a59b7c7d21", size = 25489165, upload-time = "2026-02-23T00:22:29.563Z" },
+]
+
+[[package]]
+name = "shellingham"
+version = "1.5.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/58/15/8b3609fd3830ef7b27b655beb4b4e9c62313a4e8da8c676e142cc210d58e/shellingham-1.5.4.tar.gz", hash = "sha256:8dbca0739d487e5bd35ab3ca4b36e11c4078f3a234bfce294b0a0291363404de", size = 10310, upload-time = "2023-10-24T04:13:40.426Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e0/f9/0595336914c5619e5f28a1fb793285925a8cd4b432c9da0a987836c7f822/shellingham-1.5.4-py2.py3-none-any.whl", hash = "sha256:7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686", size = 9755, upload-time = "2023-10-24T04:13:38.866Z" },
 ]
 
 [[package]]
@@ -3017,6 +3052,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/63/06/8932833a4eca2df49c997a29afb26721612de8078ae79074c8fe87e17516/ty-0.0.13-py3-none-win32.whl", hash = "sha256:c1f2ec40daa405508b053e5b8e440fbae5fdb85c69c9ab0ee078f8bc00eeec3d", size = 9433482, upload-time = "2026-01-21T13:20:58.717Z" },
     { url = "https://files.pythonhosted.org/packages/aa/fd/e8d972d1a69df25c2cecb20ea50e49ad5f27a06f55f1f5f399a563e71645/ty-0.0.13-py3-none-win_amd64.whl", hash = "sha256:8b7b1ab9f187affbceff89d51076038363b14113be29bda2ddfa17116de1d476", size = 10319156, upload-time = "2026-01-21T13:21:03.266Z" },
     { url = "https://files.pythonhosted.org/packages/2d/c2/05fdd64ac003a560d4fbd1faa7d9a31d75df8f901675e5bed1ee2ceeff87/ty-0.0.13-py3-none-win_arm64.whl", hash = "sha256:1c9630333497c77bb9bcabba42971b96ee1f36c601dd3dcac66b4134f9fa38f0", size = 9808316, upload-time = "2026-01-21T13:20:54.053Z" },
+]
+
+[[package]]
+name = "typer"
+version = "0.27.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "annotated-doc" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "rich" },
+    { name = "shellingham" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/03/51/d33db42cc72ffd8c30777547b42d01f0cbf9d95a770457698d0174b3ed71/typer-0.27.3.tar.gz", hash = "sha256:d0396f770a560ab1b0a8504e13b5f254b728cedb05c61cf0359e944e50ce8901", size = 205303, upload-time = "2026-10-06T17:24:16.61Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/07/ea/2e31b67051e91a133189e9c000c222502ddc6969856416de0d095de4c0b0/typer-0.27.3-py3-none-any.whl", hash = "sha256:e50022f28b82a86313e54501317a1db64bf8f8d036ff8cfe5ca7e47675454aff", size = 123312, upload-time = "2026-10-06T17:24:15.054Z" },
 ]
 
 [[package]]

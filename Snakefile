@@ -1,16 +1,34 @@
 # One SLURM job per config in config/euclid-bbh-sweep.
 #
 # Submit from the repo root:
-#     uv run snakemake --profile profiles/slurm
+#     uv run snakemake --profile profiles/slurm --cores N
+# Replace N with the number of CPU cores to allocate to each analysis job.
 #
 # Local dry-run (does not submit):
 #     uv run snakemake -n
+#
+# After the SLURM jobs, `corner_cosmo` runs on the submit host: for each config
+# other than the baseline it overlays that config's fimx NetCDF Fisher matrix on
+# the baseline's in a corner plot of the cosmological parameters
+# (outputs/euclid_bbh_sweep_v1/corner/<name>_vs_baseline.png).
 
 from pathlib import Path
 import tomllib
 
 CONFIG_DIR = Path("config/euclid-bbh-sweep")
 OUTPUT_ROOT = Path("outputs/euclid_bbh_sweep_v1")
+
+# Config every other config is compared against in the corner plots.
+BASELINE = "baseline"
+# Cosmological parameters in the corner plots; the bias parameters are
+# marginalized over. fimx plot needs each plotted parameter in both files, so a
+# config that fixes one (no-as fixes A_s) overrides the list.
+COSMO_PARAMETERS = ["cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c", "cosmo.A_s", "cosmo.n_s"]
+COSMO_PARAMETERS_OVERRIDE = {
+    "no-as": ["cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c", "cosmo.n_s"],
+}
+# Fisher matrix that goes into the corner plot: joint, AA or BB.
+FISHER_MATRIX = "joint"
 
 
 def output_metadata(config_path: Path) -> str:
@@ -43,9 +61,28 @@ if not CONFIGS:
 OUTPUTS = {cfg.stem: output_metadata(cfg) for cfg in CONFIGS}
 
 
+def fisher_file(name: str) -> str:
+    return str(OUTPUT_ROOT / name / f"{name}_{FISHER_MATRIX}.nc")
+
+
+if BASELINE not in OUTPUTS:
+    raise SystemExit(f"No {BASELINE}.toml in {CONFIG_DIR}")
+
+VARIATIONS = [name for name in OUTPUTS if name != BASELINE]
+CORNER_FIGURES = [
+    str(OUTPUT_ROOT / "corner" / f"{name}_vs_{BASELINE}.png") for name in VARIATIONS
+]
+
+# Cheap steps that need no SLURM allocation.
+localrules:
+    all,
+    corner_cosmo,
+
+
 rule all:
     input:
         list(OUTPUTS.values()),
+        CORNER_FIGURES,
 
 
 rule run_euclid_bbh:
@@ -53,7 +90,11 @@ rule run_euclid_bbh:
         "config/euclid-bbh-sweep/{name}.toml",
     output:
         "outputs/euclid_bbh_sweep_v1/{name}/metadata.json",
-    threads: 1
+        # The Fisher matrix in fimx's NetCDF format, for fimx plot.
+        f"outputs/euclid_bbh_sweep_v1/{{name}}/{{name}}_{FISHER_MATRIX}.nc",
+    # Each analysis job takes the full core allotment, so these jobs run one
+    # at a time and use all cores requested with --cores.
+    threads: workflow.cores
     shell:
         """
         export INPUT="*"
@@ -75,4 +116,25 @@ rule run_euclid_bbh:
         # not installed on the fly, so the venv must already include it
         # (`uv sync --group notebooks`).
         $NANNY uv run --active --no-sync --group notebooks python notebooks/euclid_bbh.py --config {input:q}
+        """
+
+
+rule corner_cosmo:
+    """Corner plot of one config's cosmological constraints over the baseline's."""
+    input:
+        baseline=fisher_file(BASELINE),
+        variation=lambda wildcards: fisher_file(wildcards.name),
+    output:
+        str(OUTPUT_ROOT / "corner" / f"{{name}}_vs_{BASELINE}.png"),
+    params:
+        parameters=lambda wildcards: " ".join(
+            f"--parameters {p}"
+            for p in COSMO_PARAMETERS_OVERRIDE.get(wildcards.name, COSMO_PARAMETERS)
+        ),
+    shell:
+        """
+        uv run --active --no-sync fimx plot \
+            --file {input.baseline:q} --file {input.variation:q} \
+            --analysis-label {BASELINE:q} --analysis-label {wildcards.name:q} \
+            --figure-file {output:q} {params.parameters}
         """

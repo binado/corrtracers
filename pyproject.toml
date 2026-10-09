@@ -12,8 +12,8 @@ dependencies = [
 
 [project.optional-dependencies]
 emulator = ["cosmopower-jax"]
-# Labelled Fisher matrices, NetCDF I/O and `fimx-plot` (fimx needs Python >= 3.12).
-fimx = ["fimx[io]>=0.2; python_version >= '3.12'"]
+# Labelled Fisher matrices, NetCDF I/O and `fimx plot` (fimx needs Python >= 3.12).
+fimx = ["fimx[io]>=0.4; python_version >= '3.12'"]
 
 [build-system]
 requires = ["hatchling"]
@@ -34,7 +34,7 @@ include = ["src", "notebooks/pyccl_comparison.py", "notebooks/euclid_bbh.py", "n
 
 [dependency-groups]
 dev = [
-    "fimx[io]>=0.2; python_version >= '3.12'",
+    "fimx[io]>=0.4; python_version >= '3.12'",
     "cosmopower-jax>=0.5.8",
     "matplotlib>=3.10.9",
     "prek>=0.5.3",
@@ -48,7 +48,7 @@ dev = [
 notebooks = [
     "camb>=1.6.5,<2",
     "matplotlib>=3.10.9",
-    "fimx[io,plotting]>=0.2; python_version >= '3.12'",
+    "fimx[cli,plotting]>=0.4; python_version >= '3.12'",
     "getdist>=1.7.7",
     "h5py>=3.16.0,<4",
     "ipython>=9.13.0",
