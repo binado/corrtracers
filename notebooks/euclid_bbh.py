@@ -137,6 +137,7 @@ class NotebookSettings(BaseSettings):
     zmin: float = 1.0e-3
     zmax: float = 8.0
     n_z_gal: int = 1024
+    # Points of the log-spaced BBH luminosity-distance grid.
     n_z_gw: int = 1536
     lmin: int = 5
     lmax: int = 1100
@@ -452,11 +453,14 @@ def luminosity_distance(z: npt.NDArray | float) -> npt.NDArray:
 # `"euclid"` is Gaussian with $\sigma_z = 0.05\,(1+z)$, about 2x wider at
 # $z \sim 1$. BBH: $dN/dd_L$
 # times the observing time, selected with a log-normal window in $d_L$ whose
-# width is read off Fig. 9 of the paper, and converted to $dN/dz$.
+# width is read off Fig. 9 of the paper. The BBH bins stay in $d_L$ (edges from
+# the fiducial $d_L(z)$ of the galaxy bin edges): `DistanceCounts` maps them to
+# redshift with the current cosmology, so their overlap with the galaxy bins
+# carries the $d_L(z)$ information (Eq. 8 of the paper).
 #
 # The counts per bin $N_\mathrm{bin}$ set the shot noise $1/\bar n_\Omega$ with
 # $\bar n_\Omega = N_\mathrm{bin} / \Omega$, and must be taken here, before
-# `NumberCounts` normalises each $n(z)$.
+# the tracers normalise each distribution.
 #
 # The galaxy $dN/dz$ is rescaled so that it integrates to the table's total
 # number of galaxies (see the comment in the next cell). v0 did not rescale,
@@ -465,8 +469,11 @@ def luminosity_distance(z: npt.NDArray | float) -> npt.NDArray:
 
 # %%
 z_gal = np.linspace(settings.zmin, galaxy_bins["z_max"].max(), settings.n_z_gal)
-z_gw = np.linspace(settings.zmin, bbh_bins["z_max"].max(), settings.n_z_gw)
-dl_gw = luminosity_distance(z_gw)
+dl_gw = np.geomspace(
+    float(luminosity_distance(settings.zmin)),
+    float(luminosity_distance(bbh_bins["z_max"].max())),
+    settings.n_z_gw,
+)
 
 _galaxy_density_spline = CubicSpline(
     euclid_table["z_bar"], euclid_table["n_z"], bc_type="periodic"
@@ -523,8 +530,7 @@ nz_gal = np.stack(
         for row in galaxy_bins.itertuples()
     ]
 )
-_ddl_dz = np.gradient(dl_gw, z_gw)
-nz_bbh = np.stack(
+ndl_bbh = np.stack(
     [
         bbh_dndl(dl_gw)
         * lognormal_bin_probability(
@@ -533,13 +539,12 @@ nz_bbh = np.stack(
             float(luminosity_distance(row.z_max)),
             row.sigma_ln_dl,
         )
-        * _ddl_dz
         for row in bbh_bins.itertuples()
     ]
 )
 sky_area = {"g": settings.euclid_sky_area_sr, "bbh": 4.0 * np.pi}
 galaxy_bins = galaxy_bins.assign(N_bin=np.trapezoid(nz_gal, z_gal, axis=1))
-bbh_bins = bbh_bins.assign(N_bin=np.trapezoid(nz_bbh, z_gw, axis=1))
+bbh_bins = bbh_bins.assign(N_bin=np.trapezoid(ndl_bbh, dl_gw, axis=1))
 galaxy_bins = galaxy_bins.assign(shot_noise=sky_area["g"] / galaxy_bins["N_bin"])
 bbh_bins = bbh_bins.assign(shot_noise=sky_area["bbh"] / bbh_bins["N_bin"])
 logger.info(
@@ -561,8 +566,8 @@ def plot_windows() -> plt.Figure:
 
     dl_gpc = 1e-3 * dl_gw
     ax_gw.semilogx(dl_gpc, bbh_dndl(dl_gw), "k--", lw=2, label="all")
-    for row, nz in zip(bbh_bins.itertuples(), nz_bbh):
-        ax_gw.semilogx(dl_gpc, nz / _ddl_dz, alpha=0.85)
+    for row, ndl in zip(bbh_bins.itertuples(), ndl_bbh):
+        ax_gw.semilogx(dl_gpc, ndl, alpha=0.85)
         ax_gw.axvline(
             1e-3 * luminosity_distance(row.z_min), color="0.8", lw=0.8, ls="--"
         )
@@ -583,8 +588,10 @@ galaxy_bins[["z_min", "z_max", "N_bin", "shot_noise"]]
 # %% [markdown]
 # ## Tracers and model
 #
-# One `NumberCounts` per bin, with the fiducial bias and magnification slope at
-# the bin centre. The BBH signal is damped by the sky-localisation beam
+# One tracer per bin (`NumberCounts` for galaxies, `DistanceCounts` for BBH),
+# with the fiducial bias and magnification slope at the bin centre. The BBH RSD
+# and magnification terms use their redshift-space forms: the luminosity-distance
+# versions (LSD, distance-space lensing) are not implemented. The BBH signal is damped by the sky-localisation beam
 # $\exp(-\ell(\ell+1)/\ell_d^2)$, with the area that gives the tabulated
 # $\ell_\mathrm{damp}$ (Eq. D.11). The integrator is chosen by `integrator`
 # (Limber or FFTLog), independently of which terms are on.
@@ -619,15 +626,15 @@ tracers = {
         for row, nz in zip(galaxy_bins.itertuples(), nz_gal)
     ],
     "bbh": [
-        ct.NumberCounts(
-            z_gw,
-            nz,
+        ct.DistanceCounts(
+            dl_gw,
+            ndl,
             bin_terms(float(s_gw(row.z_center, settings.network))),
             ct.bias.Linear(float(b_gw(row.z_center))),
             noise=ct.noise.Shot(n_bar=row.N_bin / sky_area["bbh"]),
             beam=ct.beam.SkyLocalization(sky_localization_deg2(row.ell_damp)),
         )
-        for row, nz in zip(bbh_bins.itertuples(), nz_bbh)
+        for row, ndl in zip(bbh_bins.itertuples(), ndl_bbh)
     ],
 }
 

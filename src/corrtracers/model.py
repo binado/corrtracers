@@ -192,12 +192,12 @@ class Model:
         fid = {k: jnp.asarray(v) for k, v in self.fiducial.items()}
         state = self.cosmology(fid, self.grids)
         chi_star = float(state.chi_star)
-        z_maxes = [t.z_max for t in self._observables]
-        z_support = [z for z in z_maxes if z is not None]
-        if len(z_support) < len(z_maxes):  # a tracer without n(z), e.g. CMB lensing
+        chi_maxes = [t.chi_max(state) for t in self._observables]
+        chi_support = [chi for chi in chi_maxes if chi is not None]
+        if len(chi_support) < len(chi_maxes):  # a tracer without n(z), e.g. CMB lensing
             chi_max = chi_star
         else:
-            chi_max = min(float(state.chi(jnp.asarray(max(z_support)))), chi_star)
+            chi_max = min(max(chi_support), chi_star)
         chi_min = float(state.chi(jnp.asarray(Z_MIN)))
         return chi_min, chi_max
 
@@ -255,7 +255,7 @@ class Model:
                 self.fiducial,
                 n_lna=self._n_lna,
             )
-        # Splitting keeps each tracer's z_max, hence the chi range.
+        # Splitting keeps each tracer's chi support, hence the chi range.
         assert slot.chi_range == self.chi_range
         assert np.array_equal(slot.slot_obs, np.arange(len(self.slot_labels)))
         return slot
