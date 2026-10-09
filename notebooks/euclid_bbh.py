@@ -174,6 +174,7 @@ class NotebookSettings(BaseSettings):
     )
 
     # Numerics.
+    integrator: Literal["limber", "fftlog"] = "fftlog"
     n_chi: int = 2048
     fftlog_bias: float | None = None
     ell_batch_size: int = 8
@@ -574,8 +575,8 @@ galaxy_bins[["z_min", "z_max", "N_bin", "shot_noise"]]
 # One `NumberCounts` per bin, with the fiducial bias and magnification slope at
 # the bin centre. The BBH signal is damped by the sky-localisation beam
 # $\exp(-\ell(\ell+1)/\ell_d^2)$, with the area that gives the tabulated
-# $\ell_\mathrm{damp}$ (Eq. D.11). RSD has no Limber form, so FFTLog is used
-# whenever RSD is on (as in v0).
+# $\ell_\mathrm{damp}$ (Eq. D.11). The integrator is chosen by `integrator`
+# (Limber or FFTLog), independently of which terms are on.
 
 
 # %%
@@ -619,8 +620,9 @@ tracers = {
     ],
 }
 
-if settings.include_rsd:
-    integrator: Any = ct.FFTLog(
+integrator: Any
+if settings.integrator == "fftlog":
+    integrator = ct.FFTLog(
         n_chi=settings.n_chi,
         bias=settings.fftlog_bias,
         ell_batch_size=settings.ell_batch_size,
