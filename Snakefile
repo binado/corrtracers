@@ -1,7 +1,8 @@
 # One SLURM job per config in config/euclid-bbh-sweep.
 #
 # Submit from the repo root:
-#     uv run snakemake --profile profiles/slurm
+#     uv run snakemake --profile profiles/slurm --cores N
+# Replace N with the number of CPU cores to allocate to each analysis job.
 #
 # Local dry-run (does not submit):
 #     uv run snakemake -n
@@ -91,7 +92,9 @@ rule run_euclid_bbh:
         "outputs/euclid_bbh_sweep_v1/{name}/metadata.json",
         # The Fisher matrix in fimx's NetCDF format, for fimx plot.
         f"outputs/euclid_bbh_sweep_v1/{{name}}/{{name}}_{FISHER_MATRIX}.nc",
-    threads: 1
+    # Each analysis job takes the full core allotment, so these jobs run one
+    # at a time and use all cores requested with --cores.
+    threads: workflow.cores
     shell:
         """
         export INPUT="*"
