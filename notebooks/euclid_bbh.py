@@ -52,7 +52,6 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, Sequence
 
-import camb
 import fimx
 import h5py
 import jax
@@ -80,11 +79,8 @@ logger = logging.getLogger("euclid_bbh")
 # %% [markdown]
 # ## Settings
 #
-# Flat ΛCDM only. The power spectrum comes from CosmoPower-JAX by default, which
-# is trained with massless neutrinos, so `m_nu` must be 0. `pk = "camb"` instead
-# tabulates CAMB's linear $P(k, z=0)$ at the fiducial (any `m_nu`): use it to
-# compare $C_\ell$ with v0 like for like, not for the Fisher matrix, since its
-# cosmological derivatives vanish.
+# Flat ΛCDM only. The power spectrum comes from CosmoPower-JAX, which is trained
+# with massless neutrinos, so `m_nu` must be 0.
 
 
 # %%
@@ -142,7 +138,7 @@ class NotebookSettings(BaseSettings):
     n_z_gw: int = 1536
     lmin: int = 5
     lmax: int = 1100
-    # k grid of the Limber integrator and of the CAMB table (1/Mpc).
+    # k grid of the Limber integrator (1/Mpc).
     kmin: float = 1.0e-4
     kmax: float = 20.0
     n_k: int = 512
@@ -162,7 +158,6 @@ class NotebookSettings(BaseSettings):
     universality_relation_p: float = 1.0
 
     # Cosmology (flat LCDM, fixed neutrino mass).
-    pk: Literal["cosmopower", "camb"] = "cosmopower"
     h: float = 0.674
     Omega_b_h2: float = 0.02237
     Omega_c_h2: float = 0.1200
@@ -191,10 +186,10 @@ class NotebookSettings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_neutrinos(self) -> NotebookSettings:
-        if self.pk == "cosmopower" and self.m_nu != 0.0:
+        if self.m_nu != 0.0:
             raise ValueError(
-                f"pk='cosmopower' is trained with massless neutrinos; got m_nu={self.m_nu}. "
-                "Set m_nu = 0 or use pk = 'camb'."
+                f"CosmoPower-JAX is trained with massless neutrinos; got m_nu={self.m_nu}. "
+                "Set m_nu = 0."
             )
         return self
 
@@ -428,33 +423,7 @@ fid_emulator = {
 }
 
 
-def camb_linear_pk(k: npt.NDArray) -> npt.NDArray:
-    r"""CAMB linear :math:`P(k, z=0)` in :math:`\mathrm{Mpc}^3` at the fiducial (``k`` in 1/Mpc)."""
-    pars = camb.set_params(
-        H0=100.0 * settings.h,
-        ombh2=settings.Omega_b_h2,
-        omch2=settings.Omega_c_h2,
-        mnu=settings.m_nu,
-        nnu=settings.N_eff,
-        As=settings.A_s,
-        ns=settings.n_s,
-        WantTransfer=True,
-    )
-    pars.set_matter_power(redshifts=[0.0], kmax=1.1 * float(k[-1]))
-    results = camb.get_results(pars)
-    interp = results.get_matter_power_interpolator(
-        nonlinear=False, hubble_units=False, k_hunit=False, kmax=1.1 * float(k[-1])
-    )
-    return np.asarray(interp.P(0.0, k))
-
-
-if settings.pk == "camb":
-    _k_table = np.geomspace(settings.kmin, settings.kmax, settings.n_k)
-    power_spectrum: Any = ct.pk.Tabulated(
-        jnp.asarray(_k_table), jnp.asarray(camb_linear_pk(_k_table))
-    )
-else:
-    power_spectrum = ct.pk.CosmoPowerJAX()
+power_spectrum = ct.pk.CosmoPowerJAX()
 cosmology = ct.Cosmology(pk=power_spectrum, n_eff=settings.N_eff, m_nu=settings.m_nu)
 fiducial_state = cosmology(
     {k: jnp.asarray(v) for k, v in fid_emulator.items()},
@@ -1026,7 +995,6 @@ metadata = {
     "config_file": str(settings.config_file) if settings.config_file else None,
     "output_dir": str(settings.output_dir),
     "integrator": type(integrator).__name__,
-    "pk": settings.pk,
     "git_commit": git_commit,
     "git_dirty": git_dirty,
     "labels": list(labels),

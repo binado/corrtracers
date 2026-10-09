@@ -31,7 +31,6 @@ f_nl_fiducial = 0.0
 universality_relation_p = 1.0
 
 # Flat LCDM. CosmoPower-JAX is trained with massless neutrinos (m_nu = 0).
-pk = "cosmopower"
 h = 0.674
 Omega_b_h2 = 0.02237
 Omega_c_h2 = 0.1200
