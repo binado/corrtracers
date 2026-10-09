@@ -44,6 +44,7 @@ import argparse
 import hashlib
 import json
 import logging
+import re
 import subprocess
 import time
 import tomllib
@@ -990,6 +991,26 @@ with h5py.File(settings.output_dir / "results.h5", "w") as f:
     f.create_dataset("cl_noise", data=cl_noise)
     f.create_dataset("snr_squared_summed", data=snr_squared_summed)
 
+COSMO_LATEX = {
+    "cosmo.h": r"h",
+    "cosmo.Omega_b": r"\Omega_\mathrm{b}",
+    "cosmo.Omega_c": r"\Omega_\mathrm{c}",
+    "cosmo.A_s": r"A_\mathrm{s}",
+    "cosmo.n_s": r"n_\mathrm{s}",
+    "cosmo.fNL": r"f_\mathrm{NL}",
+}
+
+
+def latex_label(name: str) -> str:
+    """LaTeX axis label (without ``$``) for a parameter path name."""
+    if name in COSMO_LATEX:
+        return COSMO_LATEX[name]
+    if match := re.fullmatch(r"b_(g|bbh)\[(\d+)\]", name):
+        group = r"\mathrm{BBH}" if match[1] == "bbh" else r"\mathrm{g}"
+        return rf"b_{{{group},{match[2]}}}"
+    return name.replace("_", r"\_")
+
+
 fiducials = xr.DataArray(
     np.asarray(ravel_pytree(theta)[0]),
     dims="row",
@@ -1001,6 +1022,7 @@ for label, result in fisher_results.items():
         result,
         covariance=covariances[label],
         fiducials=fiducials.sel(row=result.row),
+        labels=[latex_label(name) for name in result.row.values.tolist()],
     )
 
 metadata = {
