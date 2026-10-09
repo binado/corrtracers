@@ -7,10 +7,9 @@
 # Local dry-run (does not submit):
 #     uv run snakemake -n
 #
-# After the SLURM jobs, `corner_cosmo` runs on the submit host: for each config
-# other than the baseline it overlays that config's fimx NetCDF Fisher matrix on
-# the baseline's in a corner plot of the cosmological parameters
-# (outputs/euclid_bbh_sweep_v1/corner/<name>_vs_baseline.png).
+# After the SLURM jobs, corner plots run on the submit host: for each config
+# other than the baseline, `corner_cosmo` overlays its joint Fisher matrix on
+# the baseline's; `corner_aa_joint` compares that config's AA and joint matrices.
 
 from pathlib import Path
 import tomllib
@@ -61,8 +60,8 @@ if not CONFIGS:
 OUTPUTS = {cfg.stem: output_metadata(cfg) for cfg in CONFIGS}
 
 
-def fisher_file(name: str) -> str:
-    return str(OUTPUT_ROOT / name / f"{name}_{FISHER_MATRIX}.nc")
+def fisher_file(name: str, matrix: str = FISHER_MATRIX) -> str:
+    return str(OUTPUT_ROOT / name / f"{name}_{matrix}.nc")
 
 
 if BASELINE not in OUTPUTS:
@@ -71,6 +70,9 @@ if BASELINE not in OUTPUTS:
 VARIATIONS = [name for name in OUTPUTS if name != BASELINE]
 CORNER_FIGURES = [
     str(OUTPUT_ROOT / "corner" / f"{name}_vs_{BASELINE}.png") for name in VARIATIONS
+]
+AA_JOINT_CORNER_FIGURES = [
+    str(OUTPUT_ROOT / name / "corner_AA_vs_joint.png") for name in OUTPUTS
 ]
 
 # Cheap steps that need no SLURM allocation.
@@ -83,6 +85,7 @@ rule all:
     input:
         list(OUTPUTS.values()),
         CORNER_FIGURES,
+        AA_JOINT_CORNER_FIGURES,
 
 
 rule run_euclid_bbh:
@@ -92,6 +95,7 @@ rule run_euclid_bbh:
         "outputs/euclid_bbh_sweep_v1/{name}/metadata.json",
         # The Fisher matrix in fimx's NetCDF format, for fimx plot.
         f"outputs/euclid_bbh_sweep_v1/{{name}}/{{name}}_{FISHER_MATRIX}.nc",
+        "outputs/euclid_bbh_sweep_v1/{name}/{name}_AA.nc",
     # Each analysis job takes the full core allotment, so these jobs run one
     # at a time and use all cores requested with --cores.
     threads: workflow.cores
@@ -136,5 +140,26 @@ rule corner_cosmo:
         uv run --active --no-sync fimx plot \
             --file {input.baseline:q} --file {input.variation:q} \
             --analysis-label {BASELINE:q} --analysis-label {wildcards.name:q} \
+            --figure-file {output:q} {params.parameters}
+        """
+
+
+rule corner_aa_joint:
+    """Corner plot comparing each config's AA and joint constraints."""
+    input:
+        aa=lambda wildcards: fisher_file(wildcards.name, "AA"),
+        joint=lambda wildcards: fisher_file(wildcards.name, "joint"),
+    output:
+        str(OUTPUT_ROOT / "{name}" / "corner_AA_vs_joint.png"),
+    params:
+        parameters=lambda wildcards: " ".join(
+            f"--parameters {p}"
+            for p in COSMO_PARAMETERS_OVERRIDE.get(wildcards.name, COSMO_PARAMETERS)
+        ),
+    shell:
+        """
+        uv run --active --no-sync fimx plot \
+            --file {input.aa:q} --file {input.joint:q} \
+            --analysis-label gg --analysis-label joint \
             --figure-file {output:q} {params.parameters}
         """
