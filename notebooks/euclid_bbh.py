@@ -948,8 +948,8 @@ uncertainties[~uncertainties["parameter"].str.startswith("b_")]
 # `results.h5` holds the spectra and the SNR, with the settings in its
 # attributes. Each Fisher matrix is its own NetCDF file,
 # `<output_dir name>_<label>.nc`, written with `fimx.io.save_dataset` (`fisher`,
-# `covariance` and `fiducials`). `fimx plot` labels overlays by file stem, so the
-# stems are unique across a sweep. The `fimx.inv` diagnostics of each matrix go
+# `covariance` and `fiducials`); the Snakefile labels `fimx plot` overlays with
+# `--analysis-label`. The `fimx.inv` diagnostics of each matrix go
 # to `metadata.json`, which is written last: the Snakefile treats it as the
 # completion marker.
 

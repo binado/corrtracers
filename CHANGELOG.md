@@ -5,7 +5,7 @@
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
 ### Added
-- Snakemake rule `corner_cosmo`: corner plot of the cosmological parameters of each sweep config over the baseline's, with `fimx plot` (fimx >= 0.3, extra `cli`). `euclid_bbh.py` saves Fisher matrices with `fimx.io.save_dataset` (with covariance) and records the `fimx.inv` diagnostics in `metadata.json`.
+- Snakemake rule `corner_cosmo`: corner plot of the cosmological parameters of each sweep config over the baseline's, with `fimx plot` (fimx >= 0.4, extra `cli`). `euclid_bbh.py` saves Fisher matrices with `fimx.io.save_dataset` (with covariance) and records the `fimx.inv` diagnostics in `metadata.json`.
 - `Model.cl(params)`: a pure, jit/grad/vmap-safe function returning `Cl`.
 - Flat-ΛCDM background and growth in JAX; `EisensteinHu`, `Tabulated` and `CosmoPowerJAX` (extra `emulator`) power spectra.
 - Terms `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`; tracers `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`; `noise` and `beam` modules.

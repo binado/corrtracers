@@ -132,5 +132,6 @@ rule corner_cosmo:
         """
         uv run --active --no-sync fimx plot \
             --file {input.baseline:q} --file {input.variation:q} \
+            --analysis-label {BASELINE:q} --analysis-label {wildcards.name:q} \
             --figure-file {output:q} {params.parameters}
         """
