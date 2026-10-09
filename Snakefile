@@ -19,12 +19,28 @@ OUTPUT_ROOT = Path("outputs/euclid_bbh_sweep_v1")
 
 # Config every other config is compared against in the corner plots.
 BASELINE = "baseline"
-# Cosmological parameters in the corner plots; the bias parameters are
-# marginalized over. fimx plot needs each plotted parameter in both files, so a
-# config that fixes one (no-as fixes A_s) overrides the list.
-COSMO_PARAMETERS = ["cosmo.H0", "cosmo.Omega_m", "cosmo.omega_b", "cosmo.A_s", "cosmo.n_s"]
-COSMO_PARAMETERS_OVERRIDE = {
-    "no-as": ["cosmo.H0", "cosmo.Omega_m", "cosmo.omega_b", "cosmo.n_s"],
+# Corner plots show these cosmological parameters and the sixth galaxy and GW
+# bin biases; the other bias parameters are marginalized over. fimx plot needs
+# each plotted parameter in both files, so a config that fixes one (no-as fixes
+# A_s) overrides the list.
+CORNER_PARAMETERS = [
+    "cosmo.H0",
+    "cosmo.Omega_m",
+    "cosmo.omega_b",
+    "cosmo.A_s",
+    "cosmo.n_s",
+    "b_g[5]",
+    "b_bbh[5]",
+]
+CORNER_PARAMETERS_OVERRIDE = {
+    "no-as": [
+        "cosmo.H0",
+        "cosmo.Omega_m",
+        "cosmo.omega_b",
+        "cosmo.n_s",
+        "b_g[5]",
+        "b_bbh[5]",
+    ],
 }
 # Fisher matrix that goes into the corner plot: joint, AA or BB.
 FISHER_MATRIX = "joint"
@@ -138,7 +154,7 @@ rule corner_cosmo:
     params:
         parameters=lambda wildcards: " ".join(
             f"--parameters {p}"
-            for p in COSMO_PARAMETERS_OVERRIDE.get(wildcards.name, COSMO_PARAMETERS)
+            for p in CORNER_PARAMETERS_OVERRIDE.get(wildcards.name, CORNER_PARAMETERS)
         ),
     shell:
         """
@@ -159,7 +175,7 @@ rule corner_aa_joint:
     params:
         parameters=lambda wildcards: " ".join(
             f"--parameters {p}"
-            for p in COSMO_PARAMETERS_OVERRIDE.get(wildcards.name, COSMO_PARAMETERS)
+            for p in CORNER_PARAMETERS_OVERRIDE.get(wildcards.name, CORNER_PARAMETERS)
         ),
     shell:
         """
