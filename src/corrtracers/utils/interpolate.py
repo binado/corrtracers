@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import jax.numpy as jnp
 from jax import Array
+from jax.typing import ArrayLike
 
 
 def hermite_cubic_interpolator(t: Array, w: Array, dw: Array, h: float) -> Array:
@@ -51,3 +52,85 @@ def hermite_cubic_interpolator(t: Array, w: Array, dw: Array, h: float) -> Array
         h00 * w[:, i] + h10 * h * dw[:, i] + h01 * w[:, i + 1] + h11 * h * dw[:, i + 1]
     )
     return jnp.where((t >= 0) & (t <= n - 1), out, 0.0)
+
+
+def three_point_slopes(xp: ArrayLike, fp: ArrayLike) -> Array:
+    r"""Second-order node slopes of ``fp`` on the increasing grid ``xp``.
+
+    The interior slope is the derivative of the parabola through three neighbouring
+    nodes, the secants :math:`\delta_{k-1}, \delta_k` weighted by the opposite
+    steps,
+
+    .. math::
+
+        d_k = \frac{h_k\, \delta_{k-1} + h_{k-1}\, \delta_k}{h_{k-1} + h_k},
+
+    which is their mean on a uniform grid. The end slopes are the end secants.
+
+    Parameters
+    ----------
+    xp
+        Increasing abscissae, shape ``(n,)`` with ``n >= 2``.
+    fp
+        Values at ``xp``, shape ``(n,)``.
+
+    Returns
+    -------
+    Array
+        Slopes :math:`df/dx` at ``xp``, shape ``(n,)``.
+    """
+    xp = jnp.asarray(xp)
+    fp = jnp.asarray(fp)
+    h = jnp.diff(xp)
+    delta = jnp.diff(fp) / h
+    interior = (h[1:] * delta[:-1] + h[:-1] * delta[1:]) / (h[:-1] + h[1:])
+    return jnp.concatenate([delta[:1], interior, delta[-1:]])
+
+
+def cubic_interp(
+    x: ArrayLike,
+    xp: ArrayLike,
+    fp: ArrayLike,
+    left: float = 0.0,
+    right: float = 0.0,
+) -> Array:
+    r"""Local cubic Hermite interpolation; a :math:`C^1` ``jnp.interp``.
+
+    Cubic Hermite interpolation with the slopes of :func:`three_point_slopes`, on
+    any increasing grid. Unlike linear interpolation, :math:`df/dx` is continuous
+    and second-order accurate, so the derivative with respect to a
+    :math:`\theta`-dependent query point, :math:`f'(x)\, \partial_\theta x`, has
+    no jumps at the nodes. With ``jnp.interp`` those jumps alias when ``x`` samples
+    ``xp`` at a comparable or coarser step, and quadratures of
+    :math:`\partial_\theta f` then depend on the phase of the two grids. The
+    interpolant may overshoot slightly next to sharp features.
+
+    Parameters
+    ----------
+    x
+        Query points, any shape.
+    xp
+        Increasing abscissae, shape ``(n,)`` with ``n >= 2``.
+    fp
+        Values at ``xp``, shape ``(n,)``.
+    left, right
+        Values for ``x < xp[0]`` and ``x > xp[-1]``.
+
+    Returns
+    -------
+    Array
+        Interpolated values, shape of ``x``.
+    """
+    x = jnp.asarray(x)
+    xp = jnp.asarray(xp)
+    fp = jnp.asarray(fp)
+    dp = three_point_slopes(xp, fp)
+    i = jnp.clip(jnp.searchsorted(xp, x, side="right") - 1, 0, xp.shape[0] - 2)
+    h = xp[i + 1] - xp[i]
+    s = (x - xp[i]) / h
+    s2, s3 = s * s, s * s * s
+    h00, h10 = 2 * s3 - 3 * s2 + 1, s3 - 2 * s2 + s
+    h01, h11 = -2 * s3 + 3 * s2, s3 - s2
+    out = h00 * fp[i] + h10 * h * dp[i] + h01 * fp[i + 1] + h11 * h * dp[i + 1]
+    out = jnp.where(x < xp[0], left, out)
+    return jnp.where(x > xp[-1], right, out)
