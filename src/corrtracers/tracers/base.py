@@ -38,6 +38,16 @@ class Tracer:
     def default_params(self) -> dict:
         return {}
 
+    def chi_max(self, state: CosmoState) -> float | None:
+        r"""Largest :math:`\chi` with support at ``state`` (host side).
+
+        ``None`` means no finite support (e.g. CMB lensing): the model's
+        :math:`\chi` grid then extends to :math:`\chi_*`.
+        """
+        if self.z_max is None:
+            return None
+        return float(state.chi(jnp.asarray(self.z_max)))
+
     def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
         r""":math:`dN/d\chi` on the :math:`\chi` grid; ones for tracers without a selection."""
         return jnp.ones_like(chi)
@@ -123,3 +133,29 @@ def nz_selection(
     r""":math:`dN/d\chi = n(z(\chi)) H(z(\chi))` with ``n`` interpolated at the current :math:`z(\chi)`."""
     nz = jnp.interp(z, jnp.asarray(z_grid), jnp.asarray(nz_grid), left=0.0, right=0.0)
     return nz * state.H(z)
+
+
+def dl_selection(
+    dl_grid: ArrayLike,
+    ndl_grid: ArrayLike,
+    chi: ArrayLike,
+    z: ArrayLike,
+    state: CosmoState,
+) -> Array:
+    r""":math:`dN/d\chi` of a distribution fixed in luminosity distance.
+
+    With :math:`d_L = (1 + z)\chi` and :math:`dz/d\chi = H` (:math:`c = 1`),
+
+    .. math::
+
+        \frac{dN}{d\chi} = n\big(d_L(\chi)\big)\,\big[(1 + z) + \chi H(z)\big],
+
+    with ``n`` interpolated at the current :math:`d_L(\chi)`.
+    """
+    chi = jnp.asarray(chi)
+    z = jnp.asarray(z)
+    dl = (1.0 + z) * chi
+    ndl = jnp.interp(
+        dl, jnp.asarray(dl_grid), jnp.asarray(ndl_grid), left=0.0, right=0.0
+    )
+    return ndl * ((1.0 + z) + chi * state.H(z))

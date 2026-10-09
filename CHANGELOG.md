@@ -5,6 +5,7 @@
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
 ### Added
+- `DistanceCounts`: number counts binned in luminosity distance (GW sources). The distribution is fixed in `d_L` and mapped to χ with the traced cosmology, `dN/dχ = n(d_L(χ)) [(1+z) + χ H]`, so the redshift footprint (and the cross-correlation with redshift-binned tracers) responds to H0 and Ω_m (Pedrotti et al. 2025, Eq. 8). Terms keep their redshift-space forms; LSD and distance-space lensing are not implemented. New `Tracer.chi_max(state)` hook sets the model's χ range; `euclid_bbh.py` uses `DistanceCounts` for the BBH bins.
 - Snakemake rule `corner_cosmo`: corner plot of the cosmological parameters of each sweep config over the baseline's, with `fimx plot` (fimx >= 0.4, extra `cli`). `euclid_bbh.py` saves Fisher matrices with `fimx.io.save_dataset` (with covariance) and records the `fimx.inv` diagnostics in `metadata.json`.
 - `Model.cl(params)`: a pure, jit/grad/vmap-safe function returning `Cl`.
 - Flat-ΛCDM background and growth in JAX; `EisensteinHu`, `Tabulated` and `CosmoPowerJAX` (extra `emulator`) power spectra.

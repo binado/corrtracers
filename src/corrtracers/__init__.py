@@ -18,6 +18,7 @@ from corrtracers.params import matching, path_names, select
 from corrtracers.terms import PNG, RSD, Density, Lensing, Magnification, Term, Velocity
 from corrtracers.tracers import (
     CMBLensing,
+    DistanceCounts,
     NumberCounts,
     PeculiarVelocity,
     Tracer,
@@ -30,6 +31,7 @@ __all__ = [
     "CosmoState",
     "Cosmology",
     "Density",
+    "DistanceCounts",
     "FFTLog",
     "GaussianCovariance",
     "Grids",

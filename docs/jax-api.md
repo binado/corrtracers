@@ -190,7 +190,15 @@ class NumberCounts(Tracer):
 - `nz` is interpolated **at evaluation time** onto `z(χ; θ)`:
   `W(χ) = interp(z(χ), z, nz) · H(z(χ))`. Pre-interpolating onto χ at build time
   would freeze χ(z) at the fiducial cosmology.
-- Tracer kinds: `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`.
+- `DistanceCounts(dl, ndl, terms, bias, ...)` is the luminosity-distance
+  counterpart for sources binned in `d_L` (gravitational waves): `ndl` is fixed
+  in `d_L` and `W(χ) = interp((1+z)χ, dl, ndl) · [(1+z) + χ H(z)]`, so the
+  redshift footprint moves with θ. Its `chi_max(state)` (the `Tracer` hook that
+  sets the model's static χ range) inverts `d_L(z)` at the fiducial with a 25%
+  margin. Terms keep their redshift-space forms (no LSD or distance-space
+  lensing yet).
+- Tracer kinds: `NumberCounts`, `DistanceCounts`, `WeakLensing`, `CMBLensing`,
+  `PeculiarVelocity`.
 - `terms` maps a name to each term (`{"density": ct.Density(), "rsd": ct.RSD()}`)
   and is stored with its names sorted, the order `jax.tree_util` visits dict keys.
   The names give the slot labels (`g[3].terms.rsd`) and must be unique within a
@@ -546,6 +554,12 @@ classDiagram
         +bias Bias
         +beam Beam
     }
+    class DistanceCounts {
+        +dl Array
+        +ndl Array
+        +bias Bias
+        +beam Beam
+    }
     class WeakLensing {
         +z Array
         +nz Array
@@ -648,12 +662,14 @@ classDiagram
     Model ..> Cl : cl(params)
 
     Tracer <|-- NumberCounts
+    Tracer <|-- DistanceCounts
     Tracer <|-- WeakLensing
     Tracer <|-- CMBLensing
     Tracer <|-- PeculiarVelocity
     Tracer "1" *-- "1..*" Term
     Tracer o-- Noise
     NumberCounts o-- Bias
+    DistanceCounts o-- Bias
     NumberCounts o-- Beam
 
     Term <|-- Density

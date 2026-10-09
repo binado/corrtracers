@@ -69,7 +69,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from scipy.interpolate import CubicSpline
 
 import corrtracers as ct
-from corrtracers.utils.windows import lognormal_bin_probability
+from corrtracers.utils.windows import lognormal_bin_probability, photoz_bin_probability
 
 jax.config.update("jax_enable_x64", True)
 
@@ -137,6 +137,7 @@ class NotebookSettings(BaseSettings):
     zmin: float = 1.0e-3
     zmax: float = 8.0
     n_z_gal: int = 1024
+    # Points of the log-spaced BBH luminosity-distance grid.
     n_z_gw: int = 1536
     lmin: int = 5
     lmax: int = 1100
@@ -147,7 +148,10 @@ class NotebookSettings(BaseSettings):
 
     # Surveys.
     euclid_sky_area_deg2: float = 15_000.0
-    photoz_sigma_ln_z: float = 0.05
+    # Photo-z error: "relative" is Gaussian in ln z, sigma_z = photoz_sigma * z
+    # (Pedrotti+25 Fig. 3); "euclid" is sigma_z = photoz_sigma * (1 + z).
+    photoz_error: Literal["relative", "euclid"] = "relative"
+    photoz_sigma: float = 0.05
     observation_time_years: float = 5.0
     network: DetectorNetwork = DetectorNetwork.ET_2L_2CE
     ell_min_gal: int | None = None
@@ -444,13 +448,19 @@ def luminosity_distance(z: npt.NDArray | float) -> npt.NDArray:
 # ## Redshift distributions
 #
 # Galaxies: the tabulated $n(z)$, interpolated with a periodic spline (as in v0)
-# and selected with the log-normal photo-z window (Eq. 2.17). BBH: $dN/dd_L$
+# and selected with a photo-z error set by `photoz_error`: `"relative"` is
+# log-normal, $\sigma_z = 0.05\,z$ (Eq. 2.17; reproduces the paper's Fig. 3),
+# `"euclid"` is Gaussian with $\sigma_z = 0.05\,(1+z)$, about 2x wider at
+# $z \sim 1$. BBH: $dN/dd_L$
 # times the observing time, selected with a log-normal window in $d_L$ whose
-# width is read off Fig. 9 of the paper, and converted to $dN/dz$.
+# width is read off Fig. 9 of the paper. The BBH bins stay in $d_L$ (edges from
+# the fiducial $d_L(z)$ of the galaxy bin edges): `DistanceCounts` maps them to
+# redshift with the current cosmology, so their overlap with the galaxy bins
+# carries the $d_L(z)$ information (Eq. 8 of the paper).
 #
 # The counts per bin $N_\mathrm{bin}$ set the shot noise $1/\bar n_\Omega$ with
 # $\bar n_\Omega = N_\mathrm{bin} / \Omega$, and must be taken here, before
-# `NumberCounts` normalises each $n(z)$.
+# the tracers normalise each distribution.
 #
 # The galaxy $dN/dz$ is rescaled so that it integrates to the table's total
 # number of galaxies (see the comment in the next cell). v0 did not rescale,
@@ -459,8 +469,11 @@ def luminosity_distance(z: npt.NDArray | float) -> npt.NDArray:
 
 # %%
 z_gal = np.linspace(settings.zmin, galaxy_bins["z_max"].max(), settings.n_z_gal)
-z_gw = np.linspace(settings.zmin, bbh_bins["z_max"].max(), settings.n_z_gw)
-dl_gw = luminosity_distance(z_gw)
+dl_gw = np.geomspace(
+    float(luminosity_distance(settings.zmin)),
+    float(luminosity_distance(bbh_bins["z_max"].max())),
+    settings.n_z_gw,
+)
 
 _galaxy_density_spline = CubicSpline(
     euclid_table["z_bar"], euclid_table["n_z"], bc_type="periodic"
@@ -505,17 +518,19 @@ bbh_bins = bbh_bins.assign(
     ]
 )
 
+photoz_selection = (
+    photoz_bin_probability
+    if settings.photoz_error == "euclid"
+    else lognormal_bin_probability
+)
 nz_gal = np.stack(
     [
         galaxy_density(z_gal)
-        * lognormal_bin_probability(
-            z_gal, row.z_min, row.z_max, settings.photoz_sigma_ln_z
-        )
+        * photoz_selection(z_gal, row.z_min, row.z_max, settings.photoz_sigma)
         for row in galaxy_bins.itertuples()
     ]
 )
-_ddl_dz = np.gradient(dl_gw, z_gw)
-nz_bbh = np.stack(
+ndl_bbh = np.stack(
     [
         bbh_dndl(dl_gw)
         * lognormal_bin_probability(
@@ -524,13 +539,12 @@ nz_bbh = np.stack(
             float(luminosity_distance(row.z_max)),
             row.sigma_ln_dl,
         )
-        * _ddl_dz
         for row in bbh_bins.itertuples()
     ]
 )
 sky_area = {"g": settings.euclid_sky_area_sr, "bbh": 4.0 * np.pi}
 galaxy_bins = galaxy_bins.assign(N_bin=np.trapezoid(nz_gal, z_gal, axis=1))
-bbh_bins = bbh_bins.assign(N_bin=np.trapezoid(nz_bbh, z_gw, axis=1))
+bbh_bins = bbh_bins.assign(N_bin=np.trapezoid(ndl_bbh, dl_gw, axis=1))
 galaxy_bins = galaxy_bins.assign(shot_noise=sky_area["g"] / galaxy_bins["N_bin"])
 bbh_bins = bbh_bins.assign(shot_noise=sky_area["bbh"] / bbh_bins["N_bin"])
 logger.info(
@@ -552,8 +566,8 @@ def plot_windows() -> plt.Figure:
 
     dl_gpc = 1e-3 * dl_gw
     ax_gw.semilogx(dl_gpc, bbh_dndl(dl_gw), "k--", lw=2, label="all")
-    for row, nz in zip(bbh_bins.itertuples(), nz_bbh):
-        ax_gw.semilogx(dl_gpc, nz / _ddl_dz, alpha=0.85)
+    for row, ndl in zip(bbh_bins.itertuples(), ndl_bbh):
+        ax_gw.semilogx(dl_gpc, ndl, alpha=0.85)
         ax_gw.axvline(
             1e-3 * luminosity_distance(row.z_min), color="0.8", lw=0.8, ls="--"
         )
@@ -574,8 +588,10 @@ galaxy_bins[["z_min", "z_max", "N_bin", "shot_noise"]]
 # %% [markdown]
 # ## Tracers and model
 #
-# One `NumberCounts` per bin, with the fiducial bias and magnification slope at
-# the bin centre. The BBH signal is damped by the sky-localisation beam
+# One tracer per bin (`NumberCounts` for galaxies, `DistanceCounts` for BBH),
+# with the fiducial bias and magnification slope at the bin centre. The BBH RSD
+# and magnification terms use their redshift-space forms: the luminosity-distance
+# versions (LSD, distance-space lensing) are not implemented. The BBH signal is damped by the sky-localisation beam
 # $\exp(-\ell(\ell+1)/\ell_d^2)$, with the area that gives the tabulated
 # $\ell_\mathrm{damp}$ (Eq. D.11). The integrator is chosen by `integrator`
 # (Limber or FFTLog), independently of which terms are on.
@@ -610,15 +626,15 @@ tracers = {
         for row, nz in zip(galaxy_bins.itertuples(), nz_gal)
     ],
     "bbh": [
-        ct.NumberCounts(
-            z_gw,
-            nz,
+        ct.DistanceCounts(
+            dl_gw,
+            ndl,
             bin_terms(float(s_gw(row.z_center, settings.network))),
             ct.bias.Linear(float(b_gw(row.z_center))),
             noise=ct.noise.Shot(n_bar=row.N_bin / sky_area["bbh"]),
             beam=ct.beam.SkyLocalization(sky_localization_deg2(row.ell_damp)),
         )
-        for row, nz in zip(bbh_bins.itertuples(), nz_bbh)
+        for row, ndl in zip(bbh_bins.itertuples(), ndl_bbh)
     ],
 }
 
@@ -659,7 +675,9 @@ logger.info(
 # each bin's own multipole range.
 
 # %%
-theta_cosmo = {name: fid_basis[name] for name in settings.active_cosmology_parameters}
+theta_cosmo: dict[str, float] = {
+    name: fid_basis[name] for name in settings.active_cosmology_parameters
+}
 if settings.include_fnl_png:
     theta_cosmo["fNL"] = settings.f_nl_fiducial
 theta = {
@@ -827,42 +845,80 @@ def term_contributions(slots: ct.Cl, a: str, b: str) -> list[tuple[str, npt.NDAr
     return out
 
 
+# Colours follow Fig. 1 of Pedrotti et al. (arXiv:2504.10482). Keys are the sorted
+# term names of a pair, so ``rsd-lensing`` and ``lensing-rsd`` share a style.
+TERM_STYLE: dict[tuple[str, ...], dict[str, Any]] = {
+    ("density",): {"color": "#2ec4a6", "lw": 1.5, "label": "Density"},
+    ("rsd",): {"color": "#00a2e8", "lw": 2.5, "label": "RSD"},
+    ("lensing",): {"color": "#1b2a6b", "lw": 1.5, "label": "Lensing"},
+    ("density", "lensing"): {"color": "#8e44ad", "lw": 1.5, "label": "Density×Lensing"},
+    ("density", "rsd"): {"color": "#2e8b57", "lw": 1.5, "label": "Density×RSD"},
+}
+_FALLBACK_COLORS = ["#d98c1f", "#b5495b", "#7f7f7f", "#9c755f", "#e377c2"]
+ELL_MAX_PLOT = 300
+
+
+def term_style(name: str, n: int) -> dict[str, Any]:
+    """Style of a term-pair label (``"rsd-lensing"``), with a muted fallback."""
+    key = tuple(
+        sorted("lensing" if t == "magnification" else t for t in name.split("-"))
+    )
+    if key in TERM_STYLE:
+        return TERM_STYLE[key]
+    return {
+        "color": _FALLBACK_COLORS[n % len(_FALLBACK_COLORS)],
+        "lw": 1.5,
+        "label": name,
+    }
+
+
 def plot_decomposition(slots: ct.Cl, g: str, bbh: str) -> plt.Figure:
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), sharex=True, sharey=True)
+    keep = ells <= ELL_MAX_PLOT
+    x = ells[keep]
+    handles: dict[str, Any] = {}
     for ax, (title, a, b) in zip(
         axes,
         [
-            (rf"$C_\ell^{{gg}}$ {g}", g, g),
-            (rf"$C_\ell^{{bb}}$ {bbh}", bbh, bbh),
-            (r"$C_\ell^{gb}$", g, bbh),
+            ("Galaxy – Galaxy", g, g),
+            ("BBH – BBH", bbh, bbh),
+            ("Galaxy – BBH", g, bbh),
         ],
     ):
-        for n, (name, c) in enumerate(term_contributions(slots, a, b)):
-            ls = "--" if np.mean(c) < 0 else "-"
-            ax.loglog(ells, np.abs(c), ls=ls, color=f"C{n}", label=name)
         i, j = labels.index(a), labels.index(b)
-        sigma = np.sqrt(cl_variance[:, i, j])
-        signal = cl_signal[:, i, j]
-        ax.plot(ells, np.abs(signal), "k", lw=1.5, label="total signal")
-        ax.fill_between(
-            ells,
-            np.abs(signal) - sigma,
-            np.abs(signal) + sigma,
-            color="tab:orange",
-            alpha=0.25,
-            label=r"$1\sigma$",
-        )
-        ax.set(title=title, xlabel=r"$\ell$")
-        ax.grid(alpha=0.2)
-        ax.legend(fontsize="x-small")
-    axes[0].set(ylabel=r"$|C_\ell|$", ylim=(1e-10, 1e-3))
-    fig.tight_layout()
+        sigma = np.sqrt(cl_variance[:, i, j])[keep]
+        signal = np.abs(cl_signal[:, i, j])[keep]
+        ax.fill_between(x, signal - sigma, signal + sigma, color="0.85", zorder=0)
+        for n, (name, c) in enumerate(term_contributions(slots, a, b)):
+            style = term_style(name, n)
+            (line,) = ax.plot(
+                x,
+                np.abs(c)[keep],
+                ls="--" if np.mean(c) < 0 else "-",
+                color=style["color"],
+                lw=style["lw"],
+            )
+            handles.setdefault(style["label"], line)
+        (total,) = ax.plot(x, signal, "k", lw=1)
+        handles.setdefault("Total", total)
+        ax.set(title=title, xlabel=r"$\ell$", yscale="log")
+    axes[0].set(ylabel=r"$C_\ell$", xlim=(x[0], x[-1]), ylim=(1e-10, 1e-3))
+    fig.suptitle(f"{g}, {bbh}", y=0.99)
+    fig.legend(
+        list(handles.values()),
+        list(handles),
+        ncol=4,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.94),
+        frameon=True,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.85))
     return fig
 
 
 if settings.make_plots:
     slots = jax.jit(model.cl_slots)(fiducial_params)
-    plot_decomposition(slots, "g[5]", "bbh[5]").savefig(
+    plot_decomposition(slots, "g[9]", "bbh[9]").savefig(
         settings.output_dir / "cl_decomposition.png", dpi=150
     )
 
@@ -935,7 +991,15 @@ uncertainties = pd.DataFrame(
         for label, result in fisher_results.items()
         for marginalized in [dict(fimx.errors(result, method="inv").to_series())]
         for i, name in enumerate(result.row.values.tolist())
-    ]
+    ],
+    # Explicit columns keep the empty table (fisher = false) well-formed.
+    columns=[
+        "matrix",
+        "parameter",
+        "value",
+        "fixed_uncertainty",
+        "marginalized_uncertainty",
+    ],
 )
 pd.DataFrame(diagnostics).T
 
