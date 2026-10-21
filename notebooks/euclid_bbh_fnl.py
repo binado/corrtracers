@@ -134,7 +134,7 @@ class NotebookSettings(BaseSettings):
     n_z_gal: int = 1024
     # Points of the log-spaced BBH luminosity-distance grid.
     n_z_gw: int = 1536
-    lmax: int = 1100
+    lmax: int = 500
     # k grid of the Limber integrator (1/Mpc).
     kmin: float = 1.0e-4
     kmax: float = 20.0
