@@ -16,3 +16,8 @@ set-resources:
     # are 2.3 GB with PNG (116 slots). 16 GB leaves headroom. Runtime is minutes.
     mem_mb: 16000
     runtime: 60
+  run_euclid_bbh_fnl:
+    slurm_partition: short
+    # FFTLog by default (low-ell fNL signal); adjust after the first run.
+    mem_mb: 16000
+    runtime: 120

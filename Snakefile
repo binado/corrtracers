@@ -1,4 +1,6 @@
-# One SLURM job per config in config/euclid-bbh-sweep.
+# One SLURM job per config in config/euclid-bbh-sweep, and one per config in
+# config/euclid-bbh-fnl-sweep (the f_NL sensitivity sweep, run by
+# notebooks/euclid_bbh_fnl.py; `snakemake fnl_sweep` runs only that one).
 #
 # Submit from the repo root:
 #     uv run snakemake --profile profiles/slurm --cores N
@@ -10,12 +12,16 @@
 # After the SLURM jobs, corner plots run on the submit host: for each config
 # other than the baseline, `corner_cosmo` overlays its joint Fisher matrix on
 # the baseline's; `corner_aa_joint` compares that config's AA and joint matrices.
+# `fnl_summary` collects sigma(f_NL) from every f_NL sweep run into a CSV and a
+# figure.
 
 from pathlib import Path
 import tomllib
 
 CONFIG_DIR = Path("config/euclid-bbh-sweep")
 OUTPUT_ROOT = Path("outputs/euclid_bbh_sweep_v1")
+FNL_CONFIG_DIR = Path("config/euclid-bbh-fnl-sweep")
+FNL_OUTPUT_ROOT = Path("outputs/euclid_bbh_fnl_sweep_v1")
 
 # Config every other config is compared against in the corner plots.
 BASELINE = "baseline"
@@ -64,8 +70,8 @@ CORNER_FORMAT = ".pdf"
 CORNER_DPI = 300
 
 
-def output_metadata(config_path: Path) -> str:
-    """Completion marker written last by notebooks/euclid_bbh.py.
+def output_metadata(config_path: Path, output_root: Path) -> str:
+    """Completion marker written last by the analysis notebook.
 
     Snakemake 9 only allows functions for input files, so the rule output is
     the wildcard path below. Each config's ``output_dir`` has to match that
@@ -78,11 +84,11 @@ def output_metadata(config_path: Path) -> str:
     except KeyError as exc:
         raise SystemExit(f"{config_path} has no output_dir") from exc
     metadata = Path(output_dir) / "metadata.json"
-    expected = OUTPUT_ROOT / config_path.stem / "metadata.json"
+    expected = output_root / config_path.stem / "metadata.json"
     if metadata != expected:
         raise SystemExit(
             f"{config_path} output_dir is {output_dir!r}; "
-            f"expected {OUTPUT_ROOT / config_path.stem}"
+            f"expected {output_root / config_path.stem}"
         )
     return str(metadata)
 
@@ -91,7 +97,37 @@ CONFIGS = sorted(CONFIG_DIR.glob("*.toml"))
 if not CONFIGS:
     raise SystemExit(f"No TOML configs found in {CONFIG_DIR}")
 
-OUTPUTS = {cfg.stem: output_metadata(cfg) for cfg in CONFIGS}
+OUTPUTS = {cfg.stem: output_metadata(cfg, OUTPUT_ROOT) for cfg in CONFIGS}
+
+FNL_CONFIGS = sorted(FNL_CONFIG_DIR.glob("*.toml"))
+if not FNL_CONFIGS:
+    raise SystemExit(f"No TOML configs found in {FNL_CONFIG_DIR}")
+FNL_OUTPUTS = {cfg.stem: output_metadata(cfg, FNL_OUTPUT_ROOT) for cfg in FNL_CONFIGS}
+FNL_BASELINE = "baseline"
+if FNL_BASELINE not in FNL_OUTPUTS:
+    raise SystemExit(f"No {FNL_BASELINE}.toml in {FNL_CONFIG_DIR}")
+FNL_SUMMARIES = [
+    str(FNL_OUTPUT_ROOT / name / "fnl_summary.json") for name in FNL_OUTPUTS
+]
+FNL_SIGMA_SUMMARY = [
+    str(FNL_OUTPUT_ROOT / f"fnl_sigma_summary.{ext}") for ext in ("csv", "pdf")
+]
+
+# Thread and uv environment shared by the analysis rules. Each analysis job takes
+# the full core allotment.
+ANALYSIS_ENV = """
+export INPUT="*"
+export OUTPUT="*"
+export OMP_NUM_THREADS={threads}
+export OPENBLAS_NUM_THREADS={threads}
+export MKL_NUM_THREADS={threads}
+export BLAS_NUM_THREADS={threads}
+export UV_LINK_MODE=copy
+NANNY=
+if command -v job-nanny >/dev/null 2>&1; then
+    NANNY=job-nanny
+fi
+"""
 
 
 def fisher_file(name: str, matrix: str = FISHER_MATRIX) -> str:
@@ -118,6 +154,8 @@ AA_JOINT_CORNER_FIGURES = [
 localrules:
     all,
     corner_cosmo,
+    fnl_summary,
+    fnl_sweep,
 
 
 rule all:
@@ -125,6 +163,8 @@ rule all:
         list(OUTPUTS.values()),
         CORNER_FIGURES,
         AA_JOINT_CORNER_FIGURES,
+        list(FNL_OUTPUTS.values()),
+        FNL_SIGMA_SUMMARY,
 
 
 rule run_euclid_bbh:
@@ -139,18 +179,7 @@ rule run_euclid_bbh:
     # at a time and use all cores requested with --cores.
     threads: workflow.cores
     shell:
-        """
-        export INPUT="*"
-        export OUTPUT="*"
-        export OMP_NUM_THREADS={threads}
-        export OPENBLAS_NUM_THREADS={threads}
-        export MKL_NUM_THREADS={threads}
-        export BLAS_NUM_THREADS={threads}
-        export UV_LINK_MODE=copy
-        NANNY=
-        if command -v job-nanny >/dev/null 2>&1; then
-            NANNY=job-nanny
-        fi
+        ANALYSIS_ENV + """
         # --active --no-sync: use the already-synced shared venv. With
         # storage-local-copies the cwd is a node-local copy of this job's
         # inputs and has no pyproject.toml, so plain `uv run` cannot resolve
@@ -160,6 +189,42 @@ rule run_euclid_bbh:
         # (`uv sync --group notebooks`).
         $NANNY uv run --active --no-sync --group notebooks python notebooks/euclid_bbh.py --config {input:q}
         """
+
+
+rule run_euclid_bbh_fnl:
+    input:
+        "config/euclid-bbh-fnl-sweep/{name}.toml",
+    output:
+        "outputs/euclid_bbh_fnl_sweep_v1/{name}/metadata.json",
+        "outputs/euclid_bbh_fnl_sweep_v1/{name}/fnl_summary.json",
+    threads: workflow.cores
+    shell:
+        ANALYSIS_ENV + """
+        $NANNY uv run --active --no-sync --group notebooks python notebooks/euclid_bbh_fnl.py --config {input:q}
+        """
+
+
+rule fnl_summary:
+    """sigma(f_NL) of every f_NL sweep run, as a CSV and a figure."""
+    input:
+        FNL_SUMMARIES,
+    output:
+        csv=FNL_SIGMA_SUMMARY[0],
+        figure=FNL_SIGMA_SUMMARY[1],
+    params:
+        summaries=" ".join(f"--summary {p}" for p in FNL_SUMMARIES),
+    shell:
+        """
+        uv run --active --no-sync python scripts/summarize_fnl_sweep.py \
+            {params.summaries} --baseline {FNL_BASELINE:q} \
+            --output-csv {output.csv:q} --output-figure {output.figure:q}
+        """
+
+
+rule fnl_sweep:
+    """Run only the f_NL sweep and its summary."""
+    input:
+        FNL_SIGMA_SUMMARY,
 
 
 rule corner_cosmo:
