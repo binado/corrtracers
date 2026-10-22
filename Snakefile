@@ -12,8 +12,8 @@
 # After the SLURM jobs, corner plots run on the submit host: for each config
 # other than the baseline, `corner_cosmo` overlays its joint Fisher matrix on
 # the baseline's; `corner_aa_joint` compares that config's AA and joint matrices.
-# `fnl_summary` collects sigma(f_NL) from every f_NL sweep run into a CSV and a
-# figure.
+# `fnl_summary` collects sigma(f_NL) from every f_NL sweep run into a CSV and one
+# figure per fiducial f_NL.
 
 from pathlib import Path
 import tomllib
@@ -106,9 +106,25 @@ FNL_OUTPUTS = {cfg.stem: output_metadata(cfg, FNL_OUTPUT_ROOT) for cfg in FNL_CO
 FNL_SUMMARIES = [
     str(FNL_OUTPUT_ROOT / name / "fnl_summary.json") for name in FNL_OUTPUTS
 ]
-FNL_SIGMA_SUMMARY = [
-    str(FNL_OUTPUT_ROOT / f"fnl_sigma_summary.{ext}") for ext in ("csv", "pdf")
+
+def fiducial_tag(f_nl: float) -> str:
+    """Matches scripts/summarize_fnl_sweep.py: m50 for -50, 0, p50 for +50."""
+    return f"{f_nl:g}".replace("-", "m") if f_nl <= 0 else f"p{f_nl:g}"
+
+
+def fiducial_fnl(config_path: Path) -> float:
+    with config_path.open("rb") as handle:
+        return float(tomllib.load(handle).get("f_nl_fiducial", 0.0))
+
+
+FNL_SIGMA_PREFIX = str(FNL_OUTPUT_ROOT / "fnl_sigma_summary")
+FNL_SIGMA_CSV = f"{FNL_SIGMA_PREFIX}.csv"
+# One figure per fiducial f_NL found in the configs.
+FNL_SIGMA_FIGURES = [
+    f"{FNL_SIGMA_PREFIX}_fnl{fiducial_tag(f)}.pdf"
+    for f in sorted({fiducial_fnl(cfg) for cfg in FNL_CONFIGS})
 ]
+FNL_SIGMA_SUMMARY = [FNL_SIGMA_CSV, *FNL_SIGMA_FIGURES]
 
 # Thread and uv environment shared by the analysis rules. Each analysis job takes
 # the full core allotment.
@@ -206,15 +222,15 @@ rule fnl_summary:
     input:
         FNL_SUMMARIES,
     output:
-        csv=FNL_SIGMA_SUMMARY[0],
-        figure=FNL_SIGMA_SUMMARY[1],
+        csv=FNL_SIGMA_CSV,
+        figures=FNL_SIGMA_FIGURES,
     params:
         summaries=" ".join(f"--summary {p}" for p in FNL_SUMMARIES),
     shell:
         """
         uv run --active --no-sync python scripts/summarize_fnl_sweep.py \
             {params.summaries} \
-            --output-csv {output.csv:q} --output-figure {output.figure:q}
+            --output-csv {output.csv:q} --output-figure-prefix {FNL_SIGMA_PREFIX:q}
         """
 
 

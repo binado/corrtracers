@@ -1,9 +1,9 @@
 """Collect sigma(f_NL) from the Euclid x BBH f_NL grid.
 
-Runs are grouped by fiducial f_NL (one figure page each) and, within it, into
+Runs are grouped by fiducial f_NL (one figure each) and, within it, into
 scenarios (RSD and lensing terms, galaxy shot noise) by their settings; within a scenario ``ell_min_gal`` is the x axis. Writes a long
 CSV and a figure with one panel per scenario: the joint sigma(f_NL) and its
-ratio to the galaxy-only (AA) one on twin axes.
+gain in constraining power over the galaxy-only (AA) matrix on twin axes.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
-from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 
 MATRICES = ("joint", "AA", "BB")
 
@@ -34,8 +33,18 @@ def parse_args() -> argparse.Namespace:
         help="Path to a fnl_summary.json (repeatable).",
     )
     parser.add_argument("--output-csv", type=Path, required=True)
-    parser.add_argument("--output-figure", type=Path, required=True)
+    parser.add_argument(
+        "--output-figure-prefix",
+        type=Path,
+        required=True,
+        help="One PDF per fiducial f_NL is written to <prefix>_fnl<tag>.pdf.",
+    )
     return parser.parse_args()
+
+
+def fiducial_tag(f_nl: float) -> str:
+    """File-name tag of a fiducial f_NL: ``m50`` for -50, ``0``, ``p50`` for +50."""
+    return f"{f_nl:g}".replace("-", "m") if f_nl <= 0 else f"p{f_nl:g}"
 
 
 def n_gal(summary: dict[str, Any]) -> float:
@@ -71,7 +80,14 @@ def collect(summaries: list[Path]) -> pd.DataFrame:
                     "sigma_marginalized": sigma["marginalized"],
                 }
             )
-    return pd.DataFrame(rows)
+    table = pd.DataFrame(rows)
+    # Gain in constraining power (1/sigma) of the joint matrix over galaxies only.
+    wide = table.pivot(index="run", columns="matrix", values="sigma_marginalized")
+    gain = 100.0 * (wide["AA"] / wide["joint"] - 1.0)
+    table["gain_percent"] = np.where(
+        table["matrix"] == "joint", table["run"].map(gain), np.nan
+    )
+    return table
 
 
 def scenario_label(rsd: bool, lensing: bool, factor: float) -> str:
@@ -117,16 +133,15 @@ def plot(table: pd.DataFrame, f_nl_fiducial: float) -> plt.Figure:
         twin = ax.twinx()
         twin.plot(
             wide.index,
-            wide["joint"] / wide["AA"],
+            100.0 * (wide["AA"] / wide["joint"] - 1.0),
             "s--",
             color="C3",
-            label=r"$\sigma_\mathrm{joint}/\sigma_\mathrm{gal}$",
+            label=r"gain over galaxies only",
         )
-        twin.axhline(1.0, color="0.7", lw=0.8, ls=":")
+        twin.axhline(0.0, color="0.7", lw=0.8, ls=":")
         twins.append(twin)
         ax.set(
             xscale="log",
-            yscale="log",
             title=scenario_label(*scenario),
             xlabel=r"$\ell_\mathrm{min,gal}$",
         )
@@ -136,12 +151,14 @@ def plot(table: pd.DataFrame, f_nl_fiducial: float) -> plt.Figure:
         ax.set_visible(False)
     for ax in axes[:, 0]:
         ax.set_ylabel(r"$\sigma(f_\mathrm{NL})$ joint (marginalised)")
-    # Share the ratio axis across panels too.
-    low = min(t.get_ylim()[0] for t in twins)
+    # Share the gain axis across panels, starting at zero.
+    top = max(t.get_ylim()[1] for t in twins)
     for twin in twins:
-        twin.set_ylim(min(low, 0.9), 1.02)
-    for twin in twins[::ncols][:0]:
-        pass
+        twin.set_ylim(min(0.0, *(t.get_ylim()[0] for t in twins)), top)
+    for ax in axes.flat[: len(scenarios)]:
+        ax.set_ylim(bottom=0.0)
+    for twin in twins[ncols - 1 :: ncols] + twins[-1:]:
+        twin.set_ylabel(r"gain in constraining power [\%]")
     handles = [*axes.flat[0].get_lines(), *twins[0].get_lines()[:1]]
     fig.legend(
         handles,
@@ -160,12 +177,13 @@ def main() -> None:
     table = collect(args.summary)
     args.output_csv.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(args.output_csv, index=False)
-    # One page per fiducial f_NL.
-    with PdfPages(args.output_figure) as pdf:
-        for f_nl, sub in table.groupby("f_nl_fiducial"):
-            fig = plot(sub, float(f_nl))
-            pdf.savefig(fig, bbox_inches="tight")
-            plt.close(fig)
+    for f_nl, sub in table.groupby("f_nl_fiducial"):
+        fig = plot(sub, float(f_nl))
+        path = args.output_figure_prefix.with_name(
+            f"{args.output_figure_prefix.name}_fnl{fiducial_tag(float(f_nl))}.pdf"
+        )
+        fig.savefig(path, bbox_inches="tight")
+        plt.close(fig)
 
 
 if __name__ == "__main__":
