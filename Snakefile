@@ -21,7 +21,7 @@ import tomllib
 CONFIG_DIR = Path("config/euclid-bbh-sweep")
 OUTPUT_ROOT = Path("outputs/euclid_bbh_sweep_v1")
 FNL_CONFIG_DIR = Path("config/euclid-bbh-fnl-sweep")
-FNL_OUTPUT_ROOT = Path("outputs/euclid_bbh_fnl_sweep_v1")
+FNL_OUTPUT_ROOT = Path("outputs/euclid_bbh_fnl_sweep_v2")
 
 # Config every other config is compared against in the corner plots.
 BASELINE = "baseline"
@@ -103,9 +103,6 @@ FNL_CONFIGS = sorted(FNL_CONFIG_DIR.glob("*.toml"))
 if not FNL_CONFIGS:
     raise SystemExit(f"No TOML configs found in {FNL_CONFIG_DIR}")
 FNL_OUTPUTS = {cfg.stem: output_metadata(cfg, FNL_OUTPUT_ROOT) for cfg in FNL_CONFIGS}
-FNL_BASELINE = "baseline"
-if FNL_BASELINE not in FNL_OUTPUTS:
-    raise SystemExit(f"No {FNL_BASELINE}.toml in {FNL_CONFIG_DIR}")
 FNL_SUMMARIES = [
     str(FNL_OUTPUT_ROOT / name / "fnl_summary.json") for name in FNL_OUTPUTS
 ]
@@ -195,8 +192,8 @@ rule run_euclid_bbh_fnl:
     input:
         "config/euclid-bbh-fnl-sweep/{name}.toml",
     output:
-        "outputs/euclid_bbh_fnl_sweep_v1/{name}/metadata.json",
-        "outputs/euclid_bbh_fnl_sweep_v1/{name}/fnl_summary.json",
+        "outputs/euclid_bbh_fnl_sweep_v2/{name}/metadata.json",
+        "outputs/euclid_bbh_fnl_sweep_v2/{name}/fnl_summary.json",
     threads: workflow.cores
     shell:
         ANALYSIS_ENV + """
@@ -216,7 +213,7 @@ rule fnl_summary:
     shell:
         """
         uv run --active --no-sync python scripts/summarize_fnl_sweep.py \
-            {params.summaries} --baseline {FNL_BASELINE:q} \
+            {params.summaries} \
             --output-csv {output.csv:q} --output-figure {output.figure:q}
         """
 
