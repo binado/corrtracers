@@ -1,7 +1,7 @@
 """Collect sigma(f_NL) from the Euclid x BBH f_NL grid.
 
-Runs are grouped into scenarios (RSD and lensing terms, galaxy shot noise) by
-their settings; within a scenario ``ell_min_gal`` is the x axis. Writes a long
+Runs are grouped by fiducial f_NL (one figure page each) and, within it, into
+scenarios (RSD and lensing terms, galaxy shot noise) by their settings; within a scenario ``ell_min_gal`` is the x axis. Writes a long
 CSV and a figure with one panel per scenario: the joint sigma(f_NL) and its
 ratio to the galaxy-only (AA) one on twin axes.
 """
@@ -19,6 +19,7 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 
 MATRICES = ("joint", "AA", "BB")
 
@@ -60,6 +61,7 @@ def collect(summaries: list[Path]) -> pd.DataFrame:
             rows.append(
                 {
                     "run": run,
+                    "f_nl_fiducial": settings["f_nl_fiducial"],
                     "rsd": settings["include_rsd"],
                     "lensing": settings["include_galaxy_lensing"],
                     "shot_noise_factor": round(n_ref / n_gal(summary), 6),
@@ -77,7 +79,7 @@ def scenario_label(rsd: bool, lensing: bool, factor: float) -> str:
     return terms if factor == 1 else f"{terms}, galaxy shot noise ×{factor:g}"
 
 
-def plot(table: pd.DataFrame) -> plt.Figure:
+def plot(table: pd.DataFrame, f_nl_fiducial: float) -> plt.Figure:
     keys = ["rsd", "lensing", "shot_noise_factor"]
     # Term scenarios at the default shot noise first, then the shot-noise ones.
     scenarios = sorted(
@@ -148,6 +150,7 @@ def plot(table: pd.DataFrame) -> plt.Figure:
         ncol=2,
         frameon=False,
     )
+    fig.text(0.01, 0.99, rf"fiducial $f_\mathrm{{NL}} = {f_nl_fiducial:g}$", va="top")
     fig.tight_layout(rect=(0, 0, 1, 0.94))
     return fig
 
@@ -157,7 +160,12 @@ def main() -> None:
     table = collect(args.summary)
     args.output_csv.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(args.output_csv, index=False)
-    plot(table).savefig(args.output_figure, bbox_inches="tight")
+    # One page per fiducial f_NL.
+    with PdfPages(args.output_figure) as pdf:
+        for f_nl, sub in table.groupby("f_nl_fiducial"):
+            fig = plot(sub, float(f_nl))
+            pdf.savefig(fig, bbox_inches="tight")
+            plt.close(fig)
 
 
 if __name__ == "__main__":

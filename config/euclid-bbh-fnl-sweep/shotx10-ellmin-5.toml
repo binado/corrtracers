@@ -1,8 +1,9 @@
 # shotx10-ellmin-5: Euclid x BBH f_NL grid (notebooks/euclid_bbh_fnl.py).
 #
-# The grid is ell_min_gal x scenario. The script's defaults are the fiducial
-# (ell_min 5/5, n_gal = Table 1 total, 5 yr of BBH, photoz_sigma = 0.05, RSD and
-# lensing on, FFTLog), so a config only lists output_dir and what it changes.
+# The grid is f_NL fiducial x ell_min_gal x scenario. The script's defaults are
+# the fiducial (f_NL = 0, ell_min 5/5, n_gal = Table 1 total, 5 yr of BBH,
+# photoz_sigma = 0.05, RSD and lensing on, FFTLog), so a config only lists
+# output_dir and what it changes. Stems without an `fnl` prefix have f_NL = 0.
 # The Snakefile runs one job per file and requires `output_dir` to be
 # outputs/euclid_bbh_fnl_sweep_v2/<file stem>.
 #
