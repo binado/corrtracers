@@ -7,6 +7,7 @@ from corrtracers.fisher import (
     GaussianCovariance,
     fisher,
     fisher_from_jacobian,
+    fisher_from_spectra,
     jacobian,
     to_fimx,
 )
@@ -53,6 +54,7 @@ __all__ = [
     "bias",
     "fisher",
     "fisher_from_jacobian",
+    "fisher_from_spectra",
     "gaussian_loglike",
     "jacobian",
     "knox_covariance",
