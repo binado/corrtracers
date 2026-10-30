@@ -20,7 +20,8 @@
 # amplitude $f_\mathrm{NL}$ (always in θ), used to rank which survey and analysis
 # choices move $\sigma(f_\mathrm{NL})$ most. The knobs are:
 #
-# - `ell_min_gal`, `ell_min_bbh`: one $\ell_\mathrm{min}$ for every bin of a tracer;
+# - `ell_min_gal`, `ell_min_bbh`: one $\ell_\mathrm{min}$ for every bin of a tracer
+#   (the galaxy–BBH cross-spectra start at `ell_min_bbh`);
 # - `n_gal_arcmin2`: total Euclid galaxy surface density (shot noise only);
 # - `observation_time_years`: BBH counts (shot noise only);
 # - `photoz_sigma`: photo-z width of the galaxy bins.
@@ -373,7 +374,9 @@ def s_gal(z: npt.NDArray) -> npt.NDArray:
 # The 16 distance bins of Tables 3–4 are the BBH bins; the first 13 (up to
 # $z = 2.5$) are also the galaxy bins. Galaxies stop at $\ell_\mathrm{NL}$; BBH
 # at $\min(\ell_\mathrm{NL}, \ell_\mathrm{LOC})$. $\ell_\mathrm{min}$ is one value per tracer
-# (`ell_min_gal`, `ell_min_bbh`).
+# (`ell_min_gal`, `ell_min_bbh`). The cross-spectra run from `ell_min_bbh` to the
+# smaller of the two bins' $\ell_\mathrm{max}$, so raising `ell_min_gal` cuts only
+# the galaxy auto-spectra.
 
 # %%
 binning_df = gw_table[["z_min", "z_max"]].copy()
@@ -646,8 +649,8 @@ logger.info(
 # θ holds one bias per bin, the active cosmological parameters (in the paper's basis)
 # and $f_\mathrm{NL}$; inactive parameters stay at their fiducial
 # values inside `reparam`. The Gaussian covariance uses Euclid's sky fraction
-# for galaxies and the full sky for BBH (the smaller of the two for a pair), and
-# each bin's own multipole range.
+# for galaxies and the full sky for BBH (the smaller of the two for a pair), each
+# bin's own multipole range, and pair ranges for the cross-spectra.
 
 # %%
 theta_cosmo: dict[str, float] = {
@@ -686,9 +689,21 @@ ell_ranges = {
     f"bbh[{i}]": (row.ell_min_bbh, row.ell_max_bbh)
     for i, row in enumerate(bbh_bins.itertuples())
 }
+# A pair rule replaces the intersection of the two bins' ranges, so every
+# (galaxy, BBH) bin pair gets its own: the cross-spectra start at the BBH
+# ell_min whatever ell_min_gal is, and stop at the smaller ell_max.
+pair_ell_ranges = {
+    (f"g[{i}]", f"bbh[{j}]"): (
+        g_row.ell_min_bbh,
+        min(g_row.ell_max_gal, b_row.ell_max_bbh),
+    )
+    for i, g_row in enumerate(galaxy_bins.itertuples())
+    for j, b_row in enumerate(bbh_bins.itertuples())
+}
 covariance = ct.GaussianCovariance(
     f_sky={g: area / (4.0 * np.pi) for g, area in sky_area.items()},
     ell_ranges=ell_ranges,
+    pair_ell_ranges=pair_ell_ranges,
 )
 
 # %% [markdown]
@@ -710,10 +725,10 @@ logger.info("C_ell in %.1f s", time.perf_counter() - t0)
 # ## Fisher matrices
 #
 # One `jacfwd` through the whole model gives $\partial_a C_\ell$ for every
-# observable; the AA (galaxies), BB (BBH) and joint matrices are then masks of
-# the same Jacobian. A survey-only matrix has zero rows for the other survey's
-# biases, so those are fixed. AB and AA+AB (cross-spectra only) need a
-# selected-spectra likelihood and are not computed yet.
+# observable; the AA (galaxies), BB (BBH) and joint matrices are then selections
+# of the same Jacobian, assembled by `fisher_from_spectra` (the pair ranges rule
+# out the field-trace shortcut). A survey-only matrix has zero rows for the other
+# survey's biases, so those are fixed. AB (cross-spectra only) is not computed.
 
 
 # %%
@@ -744,7 +759,9 @@ logger.info(
 
 
 def labelled(observables: str | None = None) -> xr.DataArray:
-    F = ct.fisher_from_jacobian(jac, covariance, observables=observables)
+    F = ct.fisher_from_spectra(
+        jac, covariance, observables=observables, ell_batch_size=settings.ell_batch_size
+    )
     return ct.to_fimx(F, jac[-1])
 
 
