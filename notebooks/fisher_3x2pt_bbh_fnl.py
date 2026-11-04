@@ -50,7 +50,7 @@ import json
 import logging
 import subprocess
 import tomllib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -612,6 +612,137 @@ def make_plots(work, cl, snr2, uncertainties, directory):
         plt.close(fig)
 
 
+# %% [markdown]
+# ## Paper figures 1–3
+#
+# These diagnostics use the paper's one-based bin numbers, independent of the
+# Fisher scale cuts and configured GW setup. Figure 1 averages integer modes
+# in ten logarithmic bins over 10 <= ell <= 500, weighting by 2 ell + 1;
+# its shaded regions are Gaussian 1-sigma errors including shot/shape noise.
+# Figure 3 shows unbinned diagonal covariance and separates the C^2, 2CN,
+# and N^2 contributions. Setup 3 supplies the GW windows and noise even when
+# the forecast uses a different setup. These are paper-style comparisons, not
+# exact reproductions: the window and linear-power approximations above apply.
+
+
+# %%
+def make_paper_figures(work, directory):
+    """Generate paper-style spectra, redshift windows and covariance plots."""
+    s = work["settings"]
+    paper = work if s.setup == 3 else build_forecast(replace(s, setup=3))
+    original = paper["model"]
+    tracers = {
+        "lens3": original.tracers["g"][2],
+        "lens7": original.tracers["g"][6],
+        "source5": original.tracers["shear"][4],
+        "gw6": original.tracers["bbh"][5],
+    }
+    model = ct.Model(
+        tracers,
+        np.arange(10, 501),
+        original.cosmology,
+        original.integrator,
+        fiducial=original.fiducial,
+    )
+    full_params = paper["reparam"](paper["theta"])
+    params = {
+        "cosmo": dict(full_params["cosmo"]),
+        "tracers": {
+            "lens3": full_params["tracers"]["g"][2],
+            "lens7": full_params["tracers"]["g"][6],
+            "source5": full_params["tracers"]["shear"][4],
+            "gw6": full_params["tracers"]["bbh"][5],
+        },
+    }
+    cl_fn = jax.jit(model.cl)
+    spectra = {}
+    for fnl in (-500.0, 0.0, 500.0):
+        parameters = {**params, "cosmo": {**params["cosmo"], "fNL": jnp.asarray(fnl)}}
+        spectra[fnl] = cl_fn(parameters)
+    ell = np.asarray(spectra[0.0].ells)
+    edges = np.geomspace(10, 501, 11)
+    weights = 2 * ell + 1
+    selections = [(ell >= lo) & (ell < hi) for lo, hi in zip(edges[:-1], edges[1:])]
+    centers = np.array([np.average(ell[m], weights=weights[m]) for m in selections])
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+    pairs = [
+        ("lens3", "lens3", r"$C_\ell^{gg}$"),
+        ("lens3", "source5", r"$C_\ell^{g\gamma}$"),
+        ("source5", "source5", r"$C_\ell^{\gamma\gamma}$"),
+    ]
+    for fnl, cl in spectra.items():
+        signal, total = np.asarray(cl.signal), np.asarray(cl.total)
+        for ax, (a, b, ylabel) in zip(axes, pairs):
+            i, j = cl.labels.index(a), cl.labels.index(b)
+            values = signal[:, i, j]
+            variance = (total[:, i, i] * total[:, j, j] + total[:, i, j] ** 2) / (
+                weights * s.f_sky_lsst
+            )
+            mean = np.array(
+                [np.average(values[m], weights=weights[m]) for m in selections]
+            )
+            error = np.array(
+                [
+                    np.sqrt(np.sum(weights[m] ** 2 * variance[m])) / np.sum(weights[m])
+                    for m in selections
+                ]
+            )
+            (line,) = ax.plot(centers, mean, label=rf"$f_{{\rm NL}}={fnl:g}$")
+            ax.fill_between(
+                centers,
+                np.maximum(mean - error, 1e-30),
+                mean + error,
+                color=line.get_color(),
+                alpha=0.15,
+            )
+            ax.set(xscale="log", yscale="log", xlabel=r"$\ell$", ylabel=ylabel)
+    axes[0].legend()
+    fig.tight_layout()
+    fig.savefig(directory / "paper_figure_1.png", dpi=160)
+    plt.close(fig)
+
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+    for ax, group, title, xmax in zip(
+        axes,
+        ("g", "shear", "bbh"),
+        ("LSST lenses", "LSST sources", "GW setups"),
+        (1.6, 4, 3),
+    ):
+        for i, window in enumerate(paper["windows"][group]):
+            color = (
+                None
+                if group != "bbh"
+                else ("#d36a96" if i < 3 else "#e99442" if i < 12 else "#477ca8")
+            )
+            ax.plot(paper["z"], window, color=color)
+        ax.set(xlabel="z", ylabel="normalized n(z)", title=title, xlim=(0, xmax))
+    fig.tight_layout()
+    fig.savefig(directory / "paper_figure_2.png", dpi=160)
+    plt.close(fig)
+
+    cl = spectra[0.0]
+    signal, noise = np.asarray(cl.signal), np.asarray(cl.noise)
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+    for ax, label, sky, title in zip(
+        axes,
+        ("lens7", "gw6"),
+        (s.f_sky_lsst, 1.0),
+        ("LSST lens bin 7", "Setup 3 GW bin 6"),
+    ):
+        i = cl.labels.index(label)
+        c, n = signal[:, i, i], noise[:, i]
+        factor = 2 / (weights * sky)
+        ax.semilogy(ell, factor * (c + n) ** 2, label="Total")
+        ax.semilogy(ell, factor * n**2, label="Shot noise")
+        ax.semilogy(ell, factor * c**2, label="Cosmic variance")
+        ax.semilogy(ell, factor * 2 * c * n, label="Mixed term", linestyle=":")
+        ax.set(xlabel=r"$\ell$", ylabel=r"$\mathrm{Var}(C_\ell)$", title=title)
+        ax.legend()
+    fig.tight_layout()
+    fig.savefig(directory / "paper_figure_3.png", dpi=160)
+    plt.close(fig)
+
+
 def git_output(*args):
     try:
         return subprocess.run(
@@ -750,6 +881,7 @@ def run(s: Settings):
             f.create_dataset(f"windows/{group}", data=np.asarray(windows))
     if s.make_plots:
         make_plots(work, cl, snr2, uncertainties, directory)
+        make_paper_figures(work, directory)
     metadata = dict(
         run_id=run_id,
         config_hash=config_hash,
