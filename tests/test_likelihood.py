@@ -194,3 +194,80 @@ def test_gaussian_loglike_singular_covariance_raises_naming_ell(
         ct.gaussian_loglike(
             cl_fn, data, ct.GaussianCovariance(F_SKY), fiducial=fiducial
         )
+
+
+@pytest.mark.parametrize("observables", [None, "g*"])
+def test_gaussian_loglike_hessian_equals_fisher_from_spectra_with_pair_cuts_and_f_sky(
+    cl_fn: ClFn, theta: dict, observables: str | None
+) -> None:
+    cov = ct.GaussianCovariance(
+        f_sky=0.4,
+        pair_ell_ranges={
+            ("g", "g"): (12, 26),
+            ("g", "bbh"): (4, 26),
+            ("bbh", "bbh"): (4, 26),
+            ("g[0]", "g[1]"): (8, 22),
+        },
+        pair_f_sky={
+            ("g", "g"): 0.4,
+            ("g", "bbh"): 0.2,
+            ("bbh", "bbh"): 0.6,
+            ("g[1]", "bbh[0]"): 0.15,
+        },
+        footprint_model="nested",
+    )
+    loglike = ct.gaussian_loglike(cl_fn, cl_fn(theta), cov, observables=observables)
+    f, x = flat_loglike(loglike, theta)
+    jac = ct.jacobian(cl_fn, theta)
+    expected = ct.fisher_from_spectra(jac, cov, observables=observables)
+    np.testing.assert_allclose(-jax.hessian(f)(x), expected, rtol=1e-10, atol=1e-12)
+
+
+def test_gaussian_loglike_hessian_equals_fisher_from_spectra_with_parameter_dependent_noise(
+    ells: npt.NDArray, theta: dict
+) -> None:
+    rho = jnp.array([[1.0, 0.6, 0.3], [0.6, 1.0, 0.4], [0.3, 0.4, 1.0]])
+    ell = jnp.asarray(ells, dtype=float)
+    shape = 1.0 / (ell + 10.0) ** 2
+
+    def noisy_cl_fn(th: dict) -> ct.Cl:
+        amp = th["a"] * jnp.array([1.0, 1.0, th["s"]])
+        signal = shape[:, None, None] * (amp[:, None] * amp[None, :] * rho)
+        noise = jnp.broadcast_to(
+            jnp.array([1e-3 * th["s"], 2e-3, 5e-3 * th["a"][2]]),
+            (len(ells), len(LABELS)),
+        )
+        return ct.Cl(signal=signal, noise=noise, ells=ell, labels=LABELS)
+
+    cov = ct.GaussianCovariance(
+        f_sky=0.4,
+        pair_ell_ranges={("g", "g"): (10, 25), ("g", "bbh"): (3, 25)},
+        pair_f_sky={("g", "bbh"): 0.2},
+        footprint_model="nested",
+    )
+    loglike = ct.gaussian_loglike(noisy_cl_fn, noisy_cl_fn(theta), cov)
+    f, x = flat_loglike(loglike, theta)
+    jac = ct.jacobian(noisy_cl_fn, theta, differentiate_noise=True)
+    expected = ct.fisher_from_spectra(jac, cov)
+    np.testing.assert_allclose(-jax.hessian(f)(x), expected, rtol=1e-10, atol=1e-12)
+
+
+def test_knox_covariance_pair_geometry_matches_per_field_when_inferred(
+    cl_fn: ClFn, theta: dict, ells: npt.NDArray
+) -> None:
+    cov_field = ct.GaussianCovariance(f_sky={"g[0]": 0.4, "g[1]": 0.3, "bbh": 0.8})
+    cov_pair = ct.GaussianCovariance(
+        pair_f_sky={
+            ("g[0]", "g[0]"): 0.4,
+            ("g[0]", "g[1]"): 0.3,
+            ("g[1]", "g[1]"): 0.3,
+            ("g[0]", "bbh"): 0.4,
+            ("g[1]", "bbh"): 0.3,
+            ("bbh", "bbh"): 0.8,
+        },
+        footprint_model="nested",
+    )
+    total = cl_fn(theta).total
+    knox_field = ct.knox_covariance(total, ells, cov_field.f_sky_vector(LABELS))
+    knox_pair = ct.knox_covariance(total, ells, geometry=cov_pair.pair_geometry(LABELS))
+    np.testing.assert_allclose(knox_pair, knox_field, rtol=1e-14)

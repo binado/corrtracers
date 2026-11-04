@@ -10,16 +10,17 @@ import numpy.typing as npt
 from jax import Array
 from jax.typing import ArrayLike
 
-from corrtracers.fisher import GaussianCovariance, observable_mask
+from corrtracers.fisher import GaussianCovariance, _pairs
 from corrtracers.model import Cl
 
 
-def _pairs(n_obs: int) -> tuple[npt.NDArray, npt.NDArray]:
-    """Indices ``(a, b)`` of the unique pairs ``a <= b``, row by row."""
-    return np.triu_indices(n_obs)
-
-
-def knox_covariance(total: ArrayLike, ells: ArrayLike, f_sky: ArrayLike) -> npt.NDArray:
+def knox_covariance(
+    total: ArrayLike,
+    ells: ArrayLike,
+    f_sky: ArrayLike | None = None,
+    *,
+    geometry: ArrayLike | None = None,
+) -> npt.NDArray[np.floating]:
     r"""Gaussian (Knox) covariance of the unique-pair spectra.
 
     .. math::
@@ -29,9 +30,11 @@ def knox_covariance(total: ArrayLike, ells: ArrayLike, f_sky: ArrayLike) -> npt.
             \, \frac{f_{abcd}}{f_{ab}\, f_{cd}},
 
     with :math:`f_{ab} = \min(f_a, f_b)` and
-    :math:`f_{abcd} = \min(f_a, f_b, f_c, f_d)`: two pairs are correlated over
-    the overlap of their footprints, nested footprints assumed. With one sky
-    fraction it reduces to the usual :math:`1/((2\ell+1) f_\mathrm{sky})`.
+    :math:`f_{abcd} = \min(f_a, f_b, f_c, f_d)` when ``f_sky`` is given per
+    observable (nested footprints assumed), or using the static pair-geometry
+    matrix ``geometry`` (:meth:`GaussianCovariance.pair_geometry`) directly.
+    With one sky fraction it reduces to the usual
+    :math:`1/((2\ell+1) f_\mathrm{sky})`.
 
     Parameters
     ----------
@@ -41,7 +44,12 @@ def knox_covariance(total: ArrayLike, ells: ArrayLike, f_sky: ArrayLike) -> npt.
         ``(n_ell,)`` multipoles.
     f_sky
         ``(n_obs,)`` sky fraction of each observable
-        (:meth:`GaussianCovariance.f_sky_vector`).
+        (:meth:`GaussianCovariance.f_sky_vector`), unless ``geometry`` is
+        passed directly.
+    geometry
+        Optional ``(n_pair, n_pair)`` static geometry ratio
+        :math:`f_{\alpha\beta} / (f_\alpha f_\beta)`
+        (:meth:`GaussianCovariance.pair_geometry`), overriding ``f_sky``.
 
     Returns
     -------
@@ -50,22 +58,29 @@ def knox_covariance(total: ArrayLike, ells: ArrayLike, f_sky: ArrayLike) -> npt.
         (``(0, 0), (0, 1), ..., (1, 1), ...``).
     """
     c = np.asarray(total, dtype=float)
-    ells = np.asarray(ells, dtype=float)
-    f = np.asarray(f_sky, dtype=float)
+    ells_arr = np.asarray(ells, dtype=float)
     a, b = _pairs(c.shape[-1])
     ac = c[:, a[:, None], a[None, :]]
     bd = c[:, b[:, None], b[None, :]]
     ad = c[:, a[:, None], b[None, :]]
     bc = c[:, b[:, None], a[None, :]]
-    f_pair = np.minimum(f[a], f[b])
-    f_quad = np.minimum(f_pair[:, None], f_pair[None, :])
-    scale = f_quad / (f_pair[:, None] * f_pair[None, :])
-    return (ac * bd + ad * bc) / (2.0 * ells + 1.0)[:, None, None] * scale
+    if geometry is not None:
+        scale = np.asarray(geometry, dtype=float)
+    else:
+        if f_sky is None:
+            raise ValueError("Either f_sky or geometry must be provided")
+        f = np.asarray(f_sky, dtype=float)
+        f_pair = np.minimum(f[a], f[b])
+        f_quad = np.minimum(f_pair[:, None], f_pair[None, :])
+        scale = f_quad / (f_pair[:, None] * f_pair[None, :])
+    return (ac * bd + ad * bc) / (2.0 * ells_arr + 1.0)[:, None, None] * scale
 
 
 def _masked_precision(
-    cov: npt.NDArray, active: npt.NDArray, ells: npt.NDArray
-) -> npt.NDArray:
+    cov: npt.NDArray[np.floating],
+    active: npt.NDArray[np.bool_],
+    ells: npt.NDArray[np.floating],
+) -> npt.NDArray[np.floating]:
     """Inverse of ``cov`` on the active pairs of each multipole, zero elsewhere.
 
     Inactive rows and columns are replaced by the identity before the batched
@@ -114,7 +129,8 @@ def gaussian_loglike(
     :math:`\theta` and the normalisation constant is dropped, so
     :math:`\ln L = 0` on noiseless (Asimov) data at the true parameters, and
     :math:`-\partial^2 \ln L` there is the Fisher matrix of
-    :func:`~corrtracers.fisher` when ``f_sky`` is uniform.
+    :func:`~corrtracers.fisher_from_spectra` (and of :func:`~corrtracers.fisher`
+    when ``f_sky`` is uniform and selection forms complete field subsets).
 
     The precision is factorised once on the host when this function is called,
     and the returned function is pure: wrap it in ``jax.jit``,
@@ -129,15 +145,14 @@ def gaussian_loglike(
     data
         Observed spectra (concrete arrays). ``data.total`` is the data vector.
     cov
-        Sky fractions and multipole ranges. A pair enters at :math:`\ell` if both
-        of its observables are active there.
+        Sky fractions and multipole ranges (field-level or pair-specific).
     fiducial
         Spectra at which the covariance is evaluated; defaults to ``data``.
         Pass the model at the fiducial parameters when ``data`` is noisy.
     observables
         ``fnmatch`` globs on the labels (``"g*"``); ``None`` keeps all of them.
         Pairs with an excluded observable are dropped, as in
-        :func:`~corrtracers.fisher_from_jacobian`.
+        :func:`~corrtracers.fisher_from_spectra`.
 
     Returns
     -------
@@ -165,11 +180,10 @@ def gaussian_loglike(
             f"fiducial labels {fiducial.labels} differ from data labels {labels}"
         )
     ells = np.asarray(data.ells, dtype=float)
-    a, b = _pairs(len(labels))
-    keep = observable_mask(labels, observables)
-    active = np.asarray(cov.pair_mask(ells, labels))[:, a, b] & (keep[a] & keep[b])
+    a, b, active = cov.unique_pair_selection(ells, labels, observables)
+    geometry = cov.pair_geometry(labels)
 
-    knox = knox_covariance(fiducial.total, ells, cov.f_sky_vector(labels))
+    knox = knox_covariance(fiducial.total, ells, geometry=geometry)
     precision = jnp.asarray(_masked_precision(knox, active, ells))
     d = jnp.asarray(np.asarray(data.total)[:, a, b])
     mask = jnp.asarray(active)
