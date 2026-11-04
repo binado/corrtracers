@@ -50,21 +50,24 @@ is applied only to the fiducial amplitude, not to cosmology perturbations.
 ## Production setup 3
 
 The default TOML completed over ell = 2..783 with 34 observables and 64
-parameters. Nine NetCDF files, HDF5 spectra/windows/masks/SNR, uncertainty CSVs,
+parameters. Twelve NetCDF files, HDF5 spectra/windows/masks/SNR, uncertainty CSVs,
 four plots and metadata are in `outputs/lsst_bbh_v1`. Matrix labels, dimensions,
 symmetry and finite values were checked after reopening the exports. Plots were
-visually inspected. All six constraint matrices passed Cholesky; the full
+visually inspected. All eight constraint matrices passed Cholesky; the full
 response-containing matrices were exported without inversion.
 
 | Survey | sigma(fNL), linear biases marginalized | sigma(fNL), linear biases fixed |
 |---|---:|---:|
+| gg only | 45.4096 | 26.5495 |
 | LSST | 26.9953 | 18.9419 |
 | GW | 4.6359 | 4.1445 |
 | Joint | 3.2524 | 2.8911 |
 
 PNG responses are fixed in every constraint above. GW-only with marginalized
 biases is poorly conditioned: condition number 4.34e12, maximum absolute
-F·Cov−I residual 3.71e-5. Other residuals are below 2.1e-8. These diagnostics are
+F·Cov−I residual 3.71e-5. The gg-only marginalized matrix is similarly
+conditioned (4.48e12, residual 2.55e-5), with a weak amplitude/bias direction
+visible in its corner plot. Other residuals are below 2.1e-8. These diagnostics are
 also exported in metadata; no pseudoinverse or response prior was substituted.
 
 ## Differences from the paper
@@ -82,3 +85,15 @@ integer ranges; LSST endpoints are used directly. Optional RSD, magnification,
 localization damping and FFTLog are extensions, disabled by default. Agreement
 with published Halofit forecast numbers remains a comparison target, not a
 validation criterion for this linear port.
+
+## Snakemake corner workflow
+
+`uv run snakemake lsst_bbh --cores 2` runs the forecast followed by two
+`fimx plot` overlays: gg-only versus joint, with linear biases marginalized or
+fixed. All six cosmology parameters are plotted, including fNL; responses remain
+fixed and unplotted linear biases are marginalized in the first overlay.
+The gg selection excludes shear and reuses the same single model Jacobian.
+The complete production DAG executed successfully, both PDF overlays were
+rendered and visually inspected, and a subsequent dry run required no work.
+An explicit runtime-source-cache path under /tmp was used for local validation
+because the sandbox cannot write the default macOS Snakemake cache.

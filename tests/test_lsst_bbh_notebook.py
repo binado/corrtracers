@@ -93,7 +93,7 @@ def test_forecast_round_trip(tmp_path, monkeypatch, setup, n_gw, upper):
             if label.endswith("bias_fixed")
             else (
                 (16, 16)
-                if label.startswith("LSST")
+                if label.startswith(("LSST", "gg"))
                 else (6 + n_gw, 6 + n_gw)
                 if label.startswith("GW")
                 else (16 + n_gw, 16 + n_gw)
@@ -110,6 +110,10 @@ def test_forecast_round_trip(tmp_path, monkeypatch, setup, n_gw, upper):
                     saved.covariance, result["covariances"][label]
                 )
                 assert np.isfinite(saved.covariance).all()
+    gg = result["full"]["gg"]
+    lsst = result["full"]["LSST"]
+    assert gg.row.values.tolist() == lsst.row.values.tolist()
+    assert not np.allclose(gg.values, lsst.values)
     assert result["full"]["joint"].shape == (26 + 2 * n_gw, 26 + 2 * n_gw)
     with xr.open_dataset(
         directory / f"{directory.name}_joint_full_response.nc"
@@ -123,7 +127,7 @@ def test_forecast_round_trip(tmp_path, monkeypatch, setup, n_gw, upper):
             saved["pair_mask"], work["covariance"].pair_mask(cl.ells, cl.labels)
         )
     metadata = json.loads((directory / "metadata.json").read_text())
-    assert len(metadata["diagnostics"]) == 6
+    assert len(metadata["diagnostics"]) == 8
     assert metadata["limitations"]
     if setup == 3:
         assert len(list(directory.glob("*.png"))) == 4

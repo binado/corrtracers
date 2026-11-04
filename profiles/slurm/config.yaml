@@ -21,3 +21,7 @@ set-resources:
     # FFTLog by default (low-ell fNL signal); adjust after the first run.
     mem_mb: 16000
     runtime: 120
+  run_lsst_bbh:
+    slurm_partition: short
+    mem_mb: 16000
+    runtime: 60

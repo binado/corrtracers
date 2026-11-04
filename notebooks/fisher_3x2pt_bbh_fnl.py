@@ -469,7 +469,7 @@ def build_forecast(s: Settings) -> dict[str, Any]:
 # ln(10¹⁰ A_s) are computed inside a pure JAX map. Universality (p=1) initializes
 # bphi only; varying b never changes bphi. At fNL=0 response derivatives vanish;
 # away from zero a simultaneous free fNL/response fit is degenerate.
-# One ct.jacobian per setup feeds all three Fisher selections. Survey-only
+# One ct.jacobian per setup feeds gg-only, LSST, GW and joint selections. Survey-only
 # matrices fix irrelevant population parameters. Default constraints fix bphi,
 # then compare linear biases marginalized or fixed. Full Fisher matrices keep
 # responses and are saved separately without inversion. Cholesky failures are
@@ -506,9 +506,10 @@ def invert(matrix):
 
 
 def fisher_matrices(work, jac):
-    """Reuse one Jacobian for LSST-only, GW-only and joint constraints."""
+    """Reuse one Jacobian for gg-only, LSST, GW and joint constraints."""
     full, constraints, covariances, diagnostics = {}, {}, {}, {}
     for survey, selection, irrelevant in [
+        ("gg", "g*", ("b_bbh*", "bphi_bbh*")),
         ("LSST", ["g*", "shear*"], ("b_bbh*", "bphi_bbh*")),
         ("GW", "bbh*", ("b_g*", "bphi_g*")),
         ("joint", None, ()),
