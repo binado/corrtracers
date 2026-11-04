@@ -21,7 +21,7 @@
 # `config/fisher_3x2pt_bbh_fnl.toml` respectively.
 #
 # ```bash
-# uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py --config config/fisher_3x2pt_bbh_fnl_v1.toml
+# uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py
 # ```
 #
 # Table densities set noise directly: selecting and normalizing a window never
@@ -41,10 +41,12 @@
 # magnification and localization damping are optional extensions. Magnification
 # uses explicitly configured constant slopes, not additional paper assumptions.
 
+# %% [markdown]
+# ## Imports
+
 # %%
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import logging
@@ -87,6 +89,13 @@ LIMITATIONS = [
 ]
 
 
+# %% [markdown]
+# ## Settings and run identification
+#
+# Edit the configuration or replace `settings` here before running later cells.
+
+
+# %%
 @dataclass(frozen=True)
 class Settings:
     """Static notebook configuration; no finite-difference forecast settings."""
@@ -127,6 +136,18 @@ class Settings:
             raise ValueError("Require 0 < f_sky_lsst <= 1 and 2 <= ell_min_lsst <= 217")
         if self.validation_ell_max is not None and self.validation_ell_max < 50:
             raise ValueError("Validation cap must retain some LSST modes (>=50)")
+
+
+# %%
+with (ROOT / "config/fisher_3x2pt_bbh_fnl_v1.toml").open("rb") as stream:
+    settings = Settings(**tomllib.load(stream))
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+directory = Path(settings.output_dir)
+directory.mkdir(parents=True, exist_ok=True)
+settings_json = json.dumps(asdict(settings), sort_keys=True)
+config_hash = hashlib.sha256(settings_json.encode()).hexdigest()[:12]
+run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "_" + config_hash
+logger.info("Building setup %s (%s)", settings.setup, run_id)
 
 
 # %% [markdown]
@@ -265,12 +286,8 @@ def calibrate_amplitude(s, power):
     }
 
 
-def build_forecast(s: Settings) -> dict[str, Any]:
-    """Build one static model and a pure map from the forecast basis to v1."""
-    power = ct.pk.CosmoPowerJAX()
-    fid, calibration = calibrate_amplitude(s, power)
-    cosmology = ct.Cosmology(pk=power, m_nu=0.0)
-    state = cosmology(fid, ct.Grids.background_only())
+def prepare_windows(s: Settings, state):
+    """Prepare frozen redshift grids, normalized windows and survey bins."""
     # Dense host preparation avoids quantile edges depending on runtime grids.
     host_z = np.linspace(0, 6, 49153)
     z = np.linspace(0, 6, s.n_z)
@@ -370,6 +387,11 @@ def build_forecast(s: Settings) -> dict[str, Any]:
             sigma_gw,
         )
     bins = pd.DataFrame(rows).set_index("label", drop=False)
+    return z, bins, windows
+
+
+def build_tracers(s: Settings, z, bins, windows):
+    """Construct tracers with the configured count terms, noise and beams."""
     tracers: dict[str, list] = {g: [] for g in windows}
     for row in [SimpleNamespace(**r) for r in bins.to_dict("records")]:
         i = len(tracers[row.group])
@@ -401,66 +423,116 @@ def build_forecast(s: Settings) -> dict[str, Any]:
                 beam=beam,
             )
         tracers[row.group].append(tracer)
-    integrator = (
-        ct.Limber(n_chi=s.n_chi, n_k=s.n_k, ell_batch_size=s.ell_batch_size)
-        if s.integrator == "limber"
-        else ct.FFTLog(
-            n_chi=s.n_chi, bias=s.fftlog_bias, ell_batch_size=s.ell_batch_size
-        )
+    return tracers
+
+
+# %% [markdown]
+# ## Cosmology and amplitude calibration
+#
+# Calibrate the fiducial amplitude once; runtime cosmological amplitudes remain free.
+
+# %%
+power = ct.pk.CosmoPowerJAX()
+fid, calibration = calibrate_amplitude(settings, power)
+cosmology = ct.Cosmology(pk=power, m_nu=0.0)
+state = cosmology(fid, ct.Grids.background_only())
+
+
+# %% [markdown]
+# ## Redshift windows
+#
+# The bin table and normalized windows are available for inspection before model construction.
+
+# %%
+z, bins, windows = prepare_windows(settings, state)
+bins
+
+
+# %% [markdown]
+# ## Tracers
+#
+# Count tracers include density and PNG, plus the configured optional terms.
+
+# %%
+tracers = build_tracers(settings, z, bins, windows)
+
+
+# %% [markdown]
+# ## Model and parameter mapping
+#
+# Only the forecast parameters are traced; the grids, multipoles and model are static.
+
+# %%
+integrator = (
+    ct.Limber(
+        n_chi=settings.n_chi, n_k=settings.n_k, ell_batch_size=settings.ell_batch_size
     )
-    ellmax = 783 if s.validation_ell_max is None else min(783, s.validation_ell_max)
-    ells = np.arange(2, ellmax + 1)
-    model = ct.Model(tracers, ells, cosmology, integrator, fiducial=fid)
-    theta: dict[str, Any] = {
-        "cosmo": {
-            "h": jnp.asarray(s.h),
-            "Omega_b": jnp.asarray(s.Omega_b),
-            "Omega_c": jnp.asarray(s.Omega_c),
-            "ln1e9As": jnp.asarray(fid["ln10As"] - np.log(10)),
-            "n_s": jnp.asarray(s.n_s),
-            "fNL": jnp.asarray(s.fNL),
-        }
+    if settings.integrator == "limber"
+    else ct.FFTLog(
+        n_chi=settings.n_chi,
+        bias=settings.fftlog_bias,
+        ell_batch_size=settings.ell_batch_size,
+    )
+)
+ellmax = (
+    783
+    if settings.validation_ell_max is None
+    else min(783, settings.validation_ell_max)
+)
+ells = np.arange(2, ellmax + 1)
+model = ct.Model(tracers, ells, cosmology, integrator, fiducial=fid)
+theta: dict[str, Any] = {
+    "cosmo": {
+        "h": jnp.asarray(settings.h),
+        "Omega_b": jnp.asarray(settings.Omega_b),
+        "Omega_c": jnp.asarray(settings.Omega_c),
+        "ln1e9As": jnp.asarray(fid["ln10As"] - np.log(10)),
+        "n_s": jnp.asarray(settings.n_s),
+        "fNL": jnp.asarray(settings.fNL),
     }
+}
+for g in ("g", "bbh"):
+    theta[f"b_{g}"] = jnp.asarray(bins.loc[bins.group == g, "bias"].to_numpy())
+    theta[f"bphi_{g}"] = ct.bias.universal_bphi(theta[f"b_{g}"], p=1.0)
+
+
+def reparam(th):
+    c = th["cosmo"]
+    params = model.default_params()
+    params["cosmo"] = dict(
+        h=c["h"],
+        omega_b=c["Omega_b"] * c["h"] ** 2,
+        omega_cdm=c["Omega_c"] * c["h"] ** 2,
+        ln10As=c["ln1e9As"] + jnp.log(10.0),
+        n_s=c["n_s"],
+        fNL=c["fNL"],
+    )
     for g in ("g", "bbh"):
-        theta[f"b_{g}"] = jnp.asarray(bins.loc[bins.group == g, "bias"].to_numpy())
-        theta[f"bphi_{g}"] = ct.bias.universal_bphi(theta[f"b_{g}"], p=1.0)
-
-    def reparam(th):
-        c = th["cosmo"]
-        params = model.default_params()
-        params["cosmo"] = dict(
-            h=c["h"],
-            omega_b=c["Omega_b"] * c["h"] ** 2,
-            omega_cdm=c["Omega_c"] * c["h"] ** 2,
-            ln10As=c["ln1e9As"] + jnp.log(10.0),
-            n_s=c["n_s"],
-            fNL=c["fNL"],
-        )
-        for g in ("g", "bbh"):
-            for i, entry in enumerate(params["tracers"][g]):
-                entry["b"] = th[f"b_{g}"][i]
-                entry["terms"]["png"]["bphi"] = th[f"bphi_{g}"][i]
-        return params
-
-    covariance = ct.GaussianCovariance(
-        f_sky={"g": s.f_sky_lsst, "shear": s.f_sky_lsst, "bbh": 1.0},
-        ell_ranges={
-            r["label"]: (r["ell_min"], r["ell_max"]) for r in bins.to_dict("records")
-        },
-    )
-    return dict(
-        model=model,
-        theta=theta,
-        reparam=reparam,
-        covariance=covariance,
-        bins=bins,
-        z=z,
-        windows=windows,
-        calibration=calibration,
-        settings=s,
-    )
+        for i, entry in enumerate(params["tracers"][g]):
+            entry["b"] = th[f"b_{g}"][i]
+            entry["terms"]["png"]["bphi"] = th[f"bphi_{g}"][i]
+    return params
 
 
+covariance = ct.GaussianCovariance(
+    f_sky={"g": settings.f_sky_lsst, "shear": settings.f_sky_lsst, "bbh": 1.0},
+    ell_ranges={
+        r["label"]: (r["ell_min"], r["ell_max"]) for r in bins.to_dict("records")
+    },
+)
+
+# Convenient bundle for numerical helpers; all analysis objects also live above.
+work = dict(
+    model=model,
+    theta=theta,
+    reparam=reparam,
+    covariance=covariance,
+    bins=bins,
+    z=z,
+    windows=windows,
+    calibration=calibration,
+    settings=settings,
+)
 # %% [markdown]
 # ## Derivatives and bias policy
 #
@@ -547,202 +619,39 @@ def spectra_and_snr(work):
 
 
 # %% [markdown]
-# ## Plots and exports
+# ## Spectra and SNR
 #
-# results.h5 contains spectra, noise, exact masks, windows and SNR. Labeled
-# NetCDF files contain Fisher matrices, fiducials and (when Cholesky succeeds)
-# covariance. Response-containing matrices have `_full_response.nc` names.
-# CSV uncertainties compare marginalized and fixed linear biases, with bphi
-# fixed throughout. metadata.json records settings, bin tables, approximations,
-# calibration, parameter names, inversion failures and git provenance.
-
+# Evaluate the fiducial signal, noise and exact survey masks.
 
 # %%
-def make_plots(work, cl, snr2, uncertainties, directory):
-    """Window, representative PNG spectra, SNR and bias-comparison plots."""
-    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-    for ax, (group, values) in zip(axes, work["windows"].items()):
-        for window in values:
-            ax.plot(work["z"], window)
-        ax.set(xlabel="z", ylabel="normalized n(z)", title=group)
-    fig.tight_layout()
-    fig.savefig(directory / "windows.png", dpi=160)
-    plt.close(fig)
-    fig, axes = plt.subplots(1, 4, figsize=(17, 4))
-    pairs = [
-        ("g[2]", "g[2]"),
-        ("g[2]", "shear[4]"),
-        ("shear[4]", "shear[4]"),
-        ("bbh[0]", "bbh[0]"),
-    ]
-    cl_fn = jax.jit(lambda th: work["model"].cl(work["reparam"](th)))
-    for fnl in (-500.0, 0.0, 500.0):
-        theta = {
-            **work["theta"],
-            "cosmo": {**work["theta"]["cosmo"], "fNL": jnp.asarray(fnl)},
-        }
-        signal = np.asarray(cl_fn(theta).signal)
-        for ax, (a, b) in zip(axes, pairs):
-            ax.loglog(
-                cl.ells,
-                np.abs(signal[:, cl.labels.index(a), cl.labels.index(b)]),
-                label=f"fNL={fnl:g}",
-            )
-            ax.set(xlabel="ell", ylabel="|C_ell|", title=f"{a} × {b}")
-    axes[0].legend()
-    fig.tight_layout()
-    fig.savefig(directory / "png_spectra.png", dpi=160)
-    plt.close(fig)
-    fig, ax = plt.subplots(figsize=(9, 8))
-    im = ax.imshow(np.sqrt(snr2), origin="lower")
-    ax.set_xticks(range(len(cl.labels)), cl.labels, rotation=90, fontsize=7)
-    ax.set_yticks(range(len(cl.labels)), cl.labels, fontsize=7)
-    fig.colorbar(im, ax=ax, label="SNR per spectrum (pairs are correlated)")
-    fig.tight_layout()
-    fig.savefig(directory / "snr.png", dpi=160)
-    plt.close(fig)
-    if not uncertainties.empty:
-        rows = uncertainties[uncertainties.parameter == "cosmo.fNL"]
-        fig, ax = plt.subplots(figsize=(10, 4))
-        ax.bar(rows.matrix, rows.marginalized_uncertainty)
-        ax.tick_params(axis="x", rotation=30)
-        ax.set(ylabel="sigma(fNL), bphi fixed")
-        fig.tight_layout()
-        fig.savefig(directory / "bias_comparison.png", dpi=160)
-        plt.close(fig)
+cl, mask, snr2 = spectra_and_snr(work)
 
 
 # %% [markdown]
-# ## Paper figures 1–3
+# ## Fisher forecasts
 #
-# These diagnostics use the paper's one-based bin numbers, independent of the
-# Fisher scale cuts and configured GW setup. Figure 1 averages integer modes
-# in ten logarithmic bins over 10 <= ell <= 500, weighting by 2 ell + 1;
-# its shaded regions are Gaussian 1-sigma errors including shot/shape noise.
-# Figure 3 shows unbinned diagonal covariance and separates the C^2, 2CN,
-# and N^2 contributions. Setup 3 supplies the GW windows and noise even when
-# the forecast uses a different setup. These are paper-style comparisons, not
-# exact reproductions: the window and linear-power approximations above apply.
+# Compute one Jacobian and reuse it for all survey selections and bias treatments.
+
+# %%
+jac = None
+full, matrices, covariances, diagnostics = {}, {}, {}, {}
+if settings.fisher:
+    logger.info("Computing one Jacobian for %d parameters", len(ct.path_names(theta)))
+    jac = ct.jacobian(lambda th: model.cl(reparam(th)), theta)
+    jax.block_until_ready(jac[:3])
+
+# %% [markdown]
+# ### Matrices, covariances and inversion diagnostics
+#
+# Cholesky failures remain explicit in `diagnostics`; failed covariances are None.
+
+# %%
+if settings.fisher:
+    full, matrices, covariances, diagnostics = fisher_matrices(work, jac)
+diagnostics
 
 
 # %%
-def make_paper_figures(work, directory):
-    """Generate paper-style spectra, redshift windows and covariance plots."""
-    s = work["settings"]
-    paper = work if s.setup == 3 else build_forecast(replace(s, setup=3))
-    original = paper["model"]
-    tracers = {
-        "lens3": original.tracers["g"][2],
-        "lens7": original.tracers["g"][6],
-        "source5": original.tracers["shear"][4],
-        "gw6": original.tracers["bbh"][5],
-    }
-    model = ct.Model(
-        tracers,
-        np.arange(10, 501),
-        original.cosmology,
-        original.integrator,
-        fiducial=original.fiducial,
-    )
-    full_params = paper["reparam"](paper["theta"])
-    params = {
-        "cosmo": dict(full_params["cosmo"]),
-        "tracers": {
-            "lens3": full_params["tracers"]["g"][2],
-            "lens7": full_params["tracers"]["g"][6],
-            "source5": full_params["tracers"]["shear"][4],
-            "gw6": full_params["tracers"]["bbh"][5],
-        },
-    }
-    cl_fn = jax.jit(model.cl)
-    spectra = {}
-    for fnl in (-500.0, 0.0, 500.0):
-        parameters = {**params, "cosmo": {**params["cosmo"], "fNL": jnp.asarray(fnl)}}
-        spectra[fnl] = cl_fn(parameters)
-    ell = np.asarray(spectra[0.0].ells)
-    edges = np.geomspace(10, 501, 11)
-    weights = 2 * ell + 1
-    selections = [(ell >= lo) & (ell < hi) for lo, hi in zip(edges[:-1], edges[1:])]
-    centers = np.array([np.average(ell[m], weights=weights[m]) for m in selections])
-    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-    pairs = [
-        ("lens3", "lens3", r"$C_\ell^{gg}$"),
-        ("lens3", "source5", r"$C_\ell^{g\gamma}$"),
-        ("source5", "source5", r"$C_\ell^{\gamma\gamma}$"),
-    ]
-    for fnl, cl in spectra.items():
-        signal, total = np.asarray(cl.signal), np.asarray(cl.total)
-        for ax, (a, b, ylabel) in zip(axes, pairs):
-            i, j = cl.labels.index(a), cl.labels.index(b)
-            values = signal[:, i, j]
-            variance = (total[:, i, i] * total[:, j, j] + total[:, i, j] ** 2) / (
-                weights * s.f_sky_lsst
-            )
-            mean = np.array(
-                [np.average(values[m], weights=weights[m]) for m in selections]
-            )
-            error = np.array(
-                [
-                    np.sqrt(np.sum(weights[m] ** 2 * variance[m])) / np.sum(weights[m])
-                    for m in selections
-                ]
-            )
-            (line,) = ax.plot(centers, mean, label=rf"$f_{{\rm NL}}={fnl:g}$")
-            ax.fill_between(
-                centers,
-                np.maximum(mean - error, 1e-30),
-                mean + error,
-                color=line.get_color(),
-                alpha=0.15,
-            )
-            ax.set(xscale="log", yscale="log", xlabel=r"$\ell$", ylabel=ylabel)
-    axes[0].legend()
-    fig.tight_layout()
-    fig.savefig(directory / "paper_figure_1.png", dpi=160)
-    plt.close(fig)
-
-    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-    for ax, group, title, xmax in zip(
-        axes,
-        ("g", "shear", "bbh"),
-        ("LSST lenses", "LSST sources", "GW setups"),
-        (1.6, 4, 3),
-    ):
-        for i, window in enumerate(paper["windows"][group]):
-            color = (
-                None
-                if group != "bbh"
-                else ("#d36a96" if i < 3 else "#e99442" if i < 12 else "#477ca8")
-            )
-            ax.plot(paper["z"], window, color=color)
-        ax.set(xlabel="z", ylabel="normalized n(z)", title=title, xlim=(0, xmax))
-    fig.tight_layout()
-    fig.savefig(directory / "paper_figure_2.png", dpi=160)
-    plt.close(fig)
-
-    cl = spectra[0.0]
-    signal, noise = np.asarray(cl.signal), np.asarray(cl.noise)
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
-    for ax, label, sky, title in zip(
-        axes,
-        ("lens7", "gw6"),
-        (s.f_sky_lsst, 1.0),
-        ("LSST lens bin 7", "Setup 3 GW bin 6"),
-    ):
-        i = cl.labels.index(label)
-        c, n = signal[:, i, i], noise[:, i]
-        factor = 2 / (weights * sky)
-        ax.semilogy(ell, factor * (c + n) ** 2, label="Total")
-        ax.semilogy(ell, factor * n**2, label="Shot noise")
-        ax.semilogy(ell, factor * c**2, label="Cosmic variance")
-        ax.semilogy(ell, factor * 2 * c * n, label="Mixed term", linestyle=":")
-        ax.set(xlabel=r"$\ell$", ylabel=r"$\mathrm{Var}(C_\ell)$", title=title)
-        ax.legend()
-    fig.tight_layout()
-    fig.savefig(directory / "paper_figure_3.png", dpi=160)
-    plt.close(fig)
-
-
 def git_output(*args):
     try:
         return subprocess.run(
@@ -777,162 +686,435 @@ def parameter_labels(theta):
     return labels
 
 
-def run(s: Settings):
-    """Run and export one configured setup; return objects for live exploration."""
-    directory = Path(s.output_dir)
-    directory.mkdir(parents=True, exist_ok=True)
-    settings_json = json.dumps(asdict(s), sort_keys=True)
-    config_hash = hashlib.sha256(settings_json.encode()).hexdigest()[:12]
-    run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "_" + config_hash
-    logger.info("Building setup %s (%s)", s.setup, run_id)
-    work = build_forecast(s)
-    cl, mask, snr2 = spectra_and_snr(work)
-    full, matrices, covariances, diagnostics = {}, {}, {}, {}
-    if s.fisher:
-        logger.info(
-            "Computing one Jacobian for %d parameters",
-            len(ct.path_names(work["theta"])),
-        )
-        jac = ct.jacobian(
-            lambda theta: work["model"].cl(work["reparam"](theta)), work["theta"]
-        )
-        jax.block_until_ready(jac[:3])
-        full, matrices, covariances, diagnostics = fisher_matrices(work, jac)
-    fiducials = xr.DataArray(
-        np.asarray(ravel_pytree(work["theta"])[0]),
-        dims="row",
-        coords={"row": list(ct.path_names(work["theta"]))},
-    )
-    latex_symbols = parameter_labels(work["theta"])
+# %% [markdown]
+# ### Parameter uncertainties
+#
+# Retain the same labeled columns even when Fisher forecasts are disabled.
 
-    def latex_label(name):
-        return latex_symbols.get(name, name.replace("_", r"\_"))
+# %%
+fiducials = xr.DataArray(
+    np.asarray(ravel_pytree(theta)[0]),
+    dims="row",
+    coords={"row": list(ct.path_names(theta))},
+)
+latex_symbols = parameter_labels(theta)
 
-    rows = []
-    for label, matrix in matrices.items():
-        cov = covariances[label]
-        for i, name in enumerate(matrix.row.values.tolist()):
-            rows.append(
-                dict(
-                    matrix=label,
-                    parameter=name,
-                    value=float(fiducials.sel(row=name)),
-                    fixed_uncertainty=1 / np.sqrt(matrix.values[i, i])
-                    if matrix.values[i, i] > 0
-                    else np.nan,
-                    marginalized_uncertainty=np.sqrt(cov.values[i, i])
-                    if cov is not None
-                    else np.nan,
-                )
+
+def latex_label(name):
+    return latex_symbols.get(name, name.replace("_", r"\_"))
+
+
+rows = []
+for label, matrix in matrices.items():
+    cov = covariances[label]
+    for i, name in enumerate(matrix.row.values.tolist()):
+        rows.append(
+            dict(
+                matrix=label,
+                parameter=name,
+                value=float(fiducials.sel(row=name)),
+                fixed_uncertainty=1 / np.sqrt(matrix.values[i, i])
+                if matrix.values[i, i] > 0
+                else np.nan,
+                marginalized_uncertainty=np.sqrt(cov.values[i, i])
+                if cov is not None
+                else np.nan,
             )
-        fimx.io.save_dataset(
-            directory / f"{directory.name}_{label}.nc",
-            matrix,
-            covariance=cov,
-            fiducials=fiducials.sel(row=matrix.row),
-            labels=[latex_label(name) for name in matrix.row.values.tolist()],
         )
-    for label, matrix in full.items():
-        fimx.io.save_dataset(
-            directory / f"{directory.name}_{label}_full_response.nc",
-            matrix,
-            fiducials=fiducials.sel(row=matrix.row),
-            labels=[latex_label(name) for name in matrix.row.values.tolist()],
-        )
-    uncertainties = pd.DataFrame(
-        rows,
-        columns=[
-            "matrix",
-            "parameter",
-            "value",
-            "fixed_uncertainty",
-            "marginalized_uncertainty",
-        ],
-    )
-    uncertainties.to_csv(directory / "multitracer_uncertainties.csv", index=False)
-    work["bins"].to_csv(directory / "bins.csv", index=False)
-    git_commit, git_status = (
-        git_output("rev-parse", "HEAD"),
-        git_output("status", "--porcelain"),
-    )
-    with h5py.File(directory / "results.h5", "w") as f:
-        f.attrs.update(
-            run_id=run_id,
-            config_hash=config_hash,
-            settings_json=settings_json,
-            git_commit=git_commit or "",
-            git_dirty=bool(git_status),
-        )
-        for name, value in dict(
-            ells=np.asarray(cl.ells),
-            cl_signal=np.asarray(cl.signal),
-            cl_noise=np.asarray(cl.noise),
-            pair_mask=mask,
-            snr_squared_summed=snr2,
-            z=work["z"],
-        ).items():
-            f.create_dataset(name, data=value)
-        f.create_dataset(
-            "labels",
-            data=np.asarray(cl.labels, dtype=object),
-            dtype=h5py.string_dtype(),
-        )
-        for group, windows in work["windows"].items():
-            f.create_dataset(f"windows/{group}", data=np.asarray(windows))
-    if s.make_plots:
-        make_plots(work, cl, snr2, uncertainties, directory)
-        make_paper_figures(work, directory)
-    metadata = dict(
-        run_id=run_id,
-        config_hash=config_hash,
-        created_at=datetime.now(UTC).isoformat(),
-        settings=asdict(s),
-        git_commit=git_commit,
-        git_dirty=bool(git_status),
-        source="https://arxiv.org/pdf/2312.16289",
-        limitations=LIMITATIONS,
-        calibration=work["calibration"],
-        bins=work["bins"].to_dict("records"),
-        labels=list(cl.labels),
-        parameter_names=list(ct.path_names(work["theta"])),
-        matrix_parameters={
-            label: matrix.row.values.tolist()
-            for label, matrix in (full | matrices).items()
-        },
-        diagnostics=diagnostics,
-    )
-    (directory / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
-    logger.info(
-        "Wrote %s; inversion status: %s",
-        directory,
-        {k: v["status"] for k, v in diagnostics.items()},
-    )
-    print(uncertainties[uncertainties.parameter == "cosmo.fNL"].to_string(index=False))
-    return dict(
-        work=work,
-        cl=cl,
-        full=full,
-        matrices=matrices,
-        covariances=covariances,
-        diagnostics=diagnostics,
-        uncertainties=uncertainties,
-    )
+uncertainties = pd.DataFrame(
+    rows,
+    columns=[
+        "matrix",
+        "parameter",
+        "value",
+        "fixed_uncertainty",
+        "marginalized_uncertainty",
+    ],
+)
+uncertainties
+
+
+# %% [markdown]
+# ## Normalized windows
+#
+# Inspect the normalized redshift distributions of the configured survey bins.
 
 
 # %%
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--config", type=Path, default=ROOT / "config/fisher_3x2pt_bbh_fnl_v1.toml"
-    )
-    args, _ = parser.parse_known_args()
-    with args.config.open("rb") as stream:
-        settings = Settings(**tomllib.load(stream))
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
-    )
-    return run(settings)
+def plot_windows(work) -> plt.Figure:
+    """Inspect the normalized redshift distributions of the configured survey bins."""
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+    for ax, (group, values) in zip(axes, work["windows"].items()):
+        for window in values:
+            ax.plot(work["z"], window)
+        ax.set(xlabel="z", ylabel="normalized n(z)", title=group)
+    fig.tight_layout()
+    return fig
 
 
-if __name__ == "__main__":
-    results = main()
+if settings.make_plots:
+    windows_figure = plot_windows(work)
+    windows_figure.savefig(directory / "windows.png", dpi=160)
+    plt.show()
+
+
+# %% [markdown]
+# ## Representative PNG spectra
+#
+# Compare representative spectra at three local PNG amplitudes.
+
+
+# %%
+def plot_png_spectra(work, cl) -> plt.Figure:
+    """Compare representative spectra at three local PNG amplitudes."""
+    fig, axes = plt.subplots(1, 4, figsize=(17, 4))
+    pairs = [
+        ("g[2]", "g[2]"),
+        ("g[2]", "shear[4]"),
+        ("shear[4]", "shear[4]"),
+        ("bbh[0]", "bbh[0]"),
+    ]
+    cl_fn = jax.jit(lambda th: work["model"].cl(work["reparam"](th)))
+    for fnl in (-500.0, 0.0, 500.0):
+        theta = {
+            **work["theta"],
+            "cosmo": {**work["theta"]["cosmo"], "fNL": jnp.asarray(fnl)},
+        }
+        signal = np.asarray(cl_fn(theta).signal)
+        for ax, (a, b) in zip(axes, pairs):
+            ax.loglog(
+                cl.ells,
+                np.abs(signal[:, cl.labels.index(a), cl.labels.index(b)]),
+                label=f"fNL={fnl:g}",
+            )
+            ax.set(xlabel="ell", ylabel="|C_ell|", title=f"{a} × {b}")
+    axes[0].legend()
+    fig.tight_layout()
+    return fig
+
+
+if settings.make_plots:
+    png_spectra_figure = plot_png_spectra(work, cl)
+    png_spectra_figure.savefig(directory / "png_spectra.png", dpi=160)
+    plt.show()
+
+
+# %% [markdown]
+# ## SNR map
+#
+# Each entry shows the SNR of a spectrum; different pairs remain correlated.
+
+
+# %%
+def plot_snr(cl, snr2) -> plt.Figure:
+    """Each entry shows the SNR of a spectrum; different pairs remain correlated."""
+    fig, ax = plt.subplots(figsize=(9, 8))
+    im = ax.imshow(np.sqrt(snr2), origin="lower")
+    ax.set_xticks(range(len(cl.labels)), cl.labels, rotation=90, fontsize=7)
+    ax.set_yticks(range(len(cl.labels)), cl.labels, fontsize=7)
+    fig.colorbar(im, ax=ax, label="SNR per spectrum (pairs are correlated)")
+    fig.tight_layout()
+    return fig
+
+
+if settings.make_plots:
+    snr_figure = plot_snr(cl, snr2)
+    snr_figure.savefig(directory / "snr.png", dpi=160)
+    plt.show()
+
+
+# %% [markdown]
+# ## Bias comparison
+#
+# Compare the fNL uncertainties with linear biases marginalized or fixed, holding PNG responses fixed.
+
+
+# %%
+def plot_bias_comparison(uncertainties) -> plt.Figure:
+    """Compare the available fNL constraints for each bias treatment."""
+    rows = uncertainties[uncertainties.parameter == "cosmo.fNL"]
+    fig, ax = plt.subplots(figsize=(10, 4))
+    ax.bar(rows.matrix, rows.marginalized_uncertainty)
+    ax.tick_params(axis="x", rotation=30)
+    ax.set(ylabel="sigma(fNL), bphi fixed")
+    fig.tight_layout()
+    return fig
+
+
+if settings.make_plots and not uncertainties.empty:
+    bias_comparison_figure = plot_bias_comparison(uncertainties)
+    bias_comparison_figure.savefig(directory / "bias_comparison.png", dpi=160)
+    plt.show()
+# %% [markdown]
+# ## Paper figures 1–3
+#
+# These diagnostics use the paper's one-based bin numbers, independent of the
+# Fisher scale cuts and configured GW setup. Figure 1 averages integer modes
+# in ten logarithmic bins over 10 <= ell <= 500, weighting by 2 ell + 1;
+# its shaded regions are Gaussian 1-sigma errors including shot/shape noise.
+# Figure 3 shows unbinned diagonal covariance and separates the C^2, 2CN,
+# and N^2 contributions. Setup 3 supplies the GW windows and noise even when
+# the forecast uses a different setup. These are paper-style comparisons, not
+# exact reproductions: the window and linear-power approximations above apply.
+
+
+# %%
+if settings.make_plots:
+    paper_settings = replace(settings, setup=3)
+    paper_z, paper_bins, paper_windows = prepare_windows(paper_settings, state)
+    paper_tracers = build_tracers(paper_settings, paper_z, paper_bins, paper_windows)
+    paper = dict(z=paper_z, windows=paper_windows)
+    paper_model = ct.Model(
+        {
+            "lens3": paper_tracers["g"][2],
+            "lens7": paper_tracers["g"][6],
+            "source5": paper_tracers["shear"][4],
+            "gw6": paper_tracers["bbh"][5],
+        },
+        np.arange(10, 501),
+        cosmology,
+        integrator,
+        fiducial=fid,
+    )
+    paper_params = paper_model.default_params()
+    paper_full_params = reparam(theta)
+    paper_params["cosmo"] = dict(paper_full_params["cosmo"])
+    paper_cl_fn = jax.jit(paper_model.cl)
+    paper_spectra = {}
+    for paper_fnl in (-500.0, 0.0, 500.0):
+        paper_parameters = {
+            **paper_params,
+            "cosmo": {**paper_params["cosmo"], "fNL": jnp.asarray(paper_fnl)},
+        }
+        paper_spectra[paper_fnl] = paper_cl_fn(paper_parameters)
+    paper_ell = np.asarray(paper_spectra[0.0].ells)
+    paper_edges = np.geomspace(10, 501, 11)
+    paper_weights = 2 * paper_ell + 1
+    paper_selections = [
+        (paper_ell >= lo) & (paper_ell < hi)
+        for lo, hi in zip(paper_edges[:-1], paper_edges[1:])
+    ]
+    paper_centers = np.array(
+        [np.average(paper_ell[m], weights=paper_weights[m]) for m in paper_selections]
+    )
+
+
+# %% [markdown]
+# ## Paper Figure 1
+#
+# Binned PNG spectra with Gaussian errors including shot and shape noise.
+
+
+# %%
+def plot_paper_figure_1(spectra, centers, weights, selections, s) -> plt.Figure:
+    """Binned PNG spectra with Gaussian errors including shot and shape noise."""
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+    pairs = [
+        ("lens3", "lens3", r"$C_\ell^{gg}$"),
+        ("lens3", "source5", r"$C_\ell^{g\gamma}$"),
+        ("source5", "source5", r"$C_\ell^{\gamma\gamma}$"),
+    ]
+    for fnl, cl in spectra.items():
+        signal, total = np.asarray(cl.signal), np.asarray(cl.total)
+        for ax, (a, b, ylabel) in zip(axes, pairs):
+            i, j = cl.labels.index(a), cl.labels.index(b)
+            values = signal[:, i, j]
+            variance = (total[:, i, i] * total[:, j, j] + total[:, i, j] ** 2) / (
+                weights * s.f_sky_lsst
+            )
+            mean = np.array(
+                [np.average(values[m], weights=weights[m]) for m in selections]
+            )
+            error = np.array(
+                [
+                    np.sqrt(np.sum(weights[m] ** 2 * variance[m])) / np.sum(weights[m])
+                    for m in selections
+                ]
+            )
+            (line,) = ax.plot(centers, mean, label=rf"$f_{{\rm NL}}={fnl:g}$")
+            ax.fill_between(
+                centers,
+                np.maximum(mean - error, 1e-30),
+                mean + error,
+                color=line.get_color(),
+                alpha=0.15,
+            )
+            ax.set(xscale="log", yscale="log", xlabel=r"$\ell$", ylabel=ylabel)
+    axes[0].legend()
+    fig.tight_layout()
+    return fig
+
+
+if settings.make_plots:
+    paper_figure_1 = plot_paper_figure_1(
+        paper_spectra, paper_centers, paper_weights, paper_selections, paper_settings
+    )
+    paper_figure_1.savefig(directory / "paper_figure_1.png", dpi=160)
+    plt.show()
+
+
+# %% [markdown]
+# ## Paper Figure 2
+#
+# LSST and Setup 3 GW redshift windows, independent of the forecast setup.
+
+
+# %%
+def plot_paper_figure_2(paper) -> plt.Figure:
+    """LSST and Setup 3 GW redshift windows, independent of the forecast setup."""
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+    for ax, group, title, xmax in zip(
+        axes,
+        ("g", "shear", "bbh"),
+        ("LSST lenses", "LSST sources", "GW setups"),
+        (1.6, 4, 3),
+    ):
+        for i, window in enumerate(paper["windows"][group]):
+            color = (
+                None
+                if group != "bbh"
+                else ("#d36a96" if i < 3 else "#e99442" if i < 12 else "#477ca8")
+            )
+            ax.plot(paper["z"], window, color=color)
+        ax.set(xlabel="z", ylabel="normalized n(z)", title=title, xlim=(0, xmax))
+    fig.tight_layout()
+    return fig
+
+
+if settings.make_plots:
+    paper_figure_2 = plot_paper_figure_2(paper)
+    paper_figure_2.savefig(directory / "paper_figure_2.png", dpi=160)
+    plt.show()
+
+
+# %% [markdown]
+# ## Paper Figure 3
+#
+# Unbinned diagonal covariance split into cosmic variance, shot noise and mixed terms.
+
+
+# %%
+def plot_paper_figure_3(spectra, ell, weights, s) -> plt.Figure:
+    """Unbinned diagonal covariance split into cosmic variance, shot noise and mixed terms."""
+    cl = spectra[0.0]
+    signal, noise = np.asarray(cl.signal), np.asarray(cl.noise)
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+    for ax, label, sky, title in zip(
+        axes,
+        ("lens7", "gw6"),
+        (s.f_sky_lsst, 1.0),
+        ("LSST lens bin 7", "Setup 3 GW bin 6"),
+    ):
+        i = cl.labels.index(label)
+        c, n = signal[:, i, i], noise[:, i]
+        factor = 2 / (weights * sky)
+        ax.semilogy(ell, factor * (c + n) ** 2, label="Total")
+        ax.semilogy(ell, factor * n**2, label="Shot noise")
+        ax.semilogy(ell, factor * c**2, label="Cosmic variance")
+        ax.semilogy(ell, factor * 2 * c * n, label="Mixed term", linestyle=":")
+        ax.set(xlabel=r"$\ell$", ylabel=r"$\mathrm{Var}(C_\ell)$", title=title)
+        ax.legend()
+    fig.tight_layout()
+    return fig
+
+
+if settings.make_plots:
+    paper_figure_3 = plot_paper_figure_3(
+        paper_spectra, paper_ell, paper_weights, paper_settings
+    )
+    paper_figure_3.savefig(directory / "paper_figure_3.png", dpi=160)
+    plt.show()
+
+
+# %% [markdown]
+# ## Exports: labeled Fisher matrices
+#
+# NetCDF files preserve fiducials, LaTeX labels and successful Cholesky covariances. Full-response matrices are saved separately without inversion.
+
+# %%
+for label, matrix in matrices.items():
+    fimx.io.save_dataset(
+        directory / f"{directory.name}_{label}.nc",
+        matrix,
+        covariance=covariances[label],
+        fiducials=fiducials.sel(row=matrix.row),
+        labels=[latex_label(name) for name in matrix.row.values.tolist()],
+    )
+for label, matrix in full.items():
+    fimx.io.save_dataset(
+        directory / f"{directory.name}_{label}_full_response.nc",
+        matrix,
+        fiducials=fiducials.sel(row=matrix.row),
+        labels=[latex_label(name) for name in matrix.row.values.tolist()],
+    )
+
+
+# %% [markdown]
+# ## Exports: tables, spectra and windows
+#
+# CSV files retain the bin table and uncertainty columns, including an empty uncertainty table when Fisher forecasts are disabled. HDF5 stores spectra, noise, masks, windows and SNR.
+
+# %%
+uncertainties.to_csv(directory / "multitracer_uncertainties.csv", index=False)
+bins.to_csv(directory / "bins.csv", index=False)
+git_commit, git_status = (
+    git_output("rev-parse", "HEAD"),
+    git_output("status", "--porcelain"),
+)
+with h5py.File(directory / "results.h5", "w") as f:
+    f.attrs.update(
+        run_id=run_id,
+        config_hash=config_hash,
+        settings_json=settings_json,
+        git_commit=git_commit or "",
+        git_dirty=bool(git_status),
+    )
+    for name, value in dict(
+        ells=np.asarray(cl.ells),
+        cl_signal=np.asarray(cl.signal),
+        cl_noise=np.asarray(cl.noise),
+        pair_mask=mask,
+        snr_squared_summed=snr2,
+        z=z,
+    ).items():
+        f.create_dataset(name, data=value)
+    f.create_dataset(
+        "labels",
+        data=np.asarray(cl.labels, dtype=object),
+        dtype=h5py.string_dtype(),
+    )
+    for group, group_windows in windows.items():
+        f.create_dataset(f"windows/{group}", data=np.asarray(group_windows))
+
+
+# %% [markdown]
+# ## Exports: metadata and provenance
+#
+# Write metadata.json last, after the figures and data exports are complete.
+
+# %%
+metadata = dict(
+    run_id=run_id,
+    config_hash=config_hash,
+    created_at=datetime.now(UTC).isoformat(),
+    settings=asdict(settings),
+    git_commit=git_commit,
+    git_dirty=bool(git_status),
+    source="https://arxiv.org/pdf/2312.16289",
+    limitations=LIMITATIONS,
+    calibration=calibration,
+    bins=bins.to_dict("records"),
+    labels=list(cl.labels),
+    parameter_names=list(ct.path_names(theta)),
+    matrix_parameters={
+        label: matrix.row.values.tolist() for label, matrix in (full | matrices).items()
+    },
+    diagnostics=diagnostics,
+)
+(directory / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+logger.info(
+    "Wrote %s; inversion status: %s",
+    directory,
+    {k: v["status"] for k, v in diagnostics.items()},
+)
+print(uncertainties[uncertainties.parameter == "cosmo.fNL"].to_string(index=False))
