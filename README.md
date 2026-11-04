@@ -99,6 +99,33 @@ Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers
 
 `notebooks/pyccl_comparison.py` compares C_ℓ against CCL (Limber and exact non-Limber) for density, RSD, magnification, shear, PNG and CMB lensing. `scripts/compare_v0_v1_fisher.py` compares Fisher forecasts with v0.
 
+## LSST 3×2pt + BBH forecasts
+
+`notebooks/fisher_3x2pt_bbh_fnl.py` is a v1 percent-format notebook and script
+using the survey tables of [2312.16289](https://arxiv.org/pdf/2312.16289).
+
+```shell
+uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py --config config/fisher_3x2pt_bbh_fnl_v1.toml
+uv run --group notebooks pytest tests/test_lsst_bbh_notebook.py -q
+```
+
+The v1 TOML defaults to GW setup 3, `fNL = 0`, and full table multipole coverage.
+Choose `setup = 1`, `2`, or `3`; `ell_min_lsst` overrides the LSST lower cut.
+Set `make_plots = false` or `fisher = false` for spectra-only runs.
+`validation_ell_max` is an optional smoke-test cap, absent in production.
+Each output directory contains spectra/windows/SNR in HDF5, labeled Fisher and
+covariance matrices in NetCDF, uncertainty CSVs, and metadata with inversion
+diagnostics, bin tables and git provenance. Use a separate directory per run.
+
+This forecast uses linear ΛCDM power calibrated to the paper's sigma8;
+Halofit, wCDM and CMB lensing are excluded. Window binning approximations and
+optional physics extensions are documented in the notebook and metadata.
+The legacy source and `config/fisher_3x2pt_bbh_fnl.toml` remain unchanged.
+Legacy finite-difference steps are replaced by one autodiff Jacobian per setup.
+PNG responses are independent parameters; constraints fix them and compare
+fixed versus marginalized linear biases. Full response Fisher matrices are
+also saved, without attempting their degenerate inversion.
+
 ## Development
 
 ```shell
