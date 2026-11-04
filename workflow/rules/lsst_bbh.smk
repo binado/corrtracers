@@ -21,13 +21,13 @@ LSST_BBH_MATRICES = [
     for suffix in [*LSST_BBH_TREATMENTS, "full_response"]
 ]
 LSST_BBH_CORNERS = [
-    str(LSST_BBH_OUTPUT / f"corner_gg_vs_joint_{treatment}{CORNER_FORMAT}")
+    str(LSST_BBH_OUTPUT / f"corner_lsst_vs_joint_{treatment}{CORNER_FORMAT}")
     for treatment in LSST_BBH_TREATMENTS
 ]
 
 
 rule run_lsst_bbh:
-    """Run the v1 LSST/BBH notebook, including the separate gg-only forecast."""
+    """Run the v1 LSST/BBH notebook and export its Fisher matrices."""
     input:
         config=str(LSST_BBH_CONFIG),
         notebook="notebooks/fisher_3x2pt_bbh_fnl.py",
@@ -43,12 +43,12 @@ rule run_lsst_bbh:
 
 
 rule corner_lsst_bbh:
-    """Overlay galaxy-count clustering alone with LSST 3x2pt + BBH joint."""
+    """Overlay LSST 3x2pt alone with the LSST 3x2pt + BBH joint forecast."""
     input:
-        gg=lambda wildcards: lsst_bbh_fisher(f"gg_{wildcards.treatment}"),
+        lsst=lambda wildcards: lsst_bbh_fisher(f"LSST_{wildcards.treatment}"),
         joint=lambda wildcards: lsst_bbh_fisher(f"joint_{wildcards.treatment}"),
     output:
-        str(LSST_BBH_OUTPUT / f"corner_gg_vs_joint_{{treatment}}{CORNER_FORMAT}"),
+        str(LSST_BBH_OUTPUT / f"corner_lsst_vs_joint_{{treatment}}{CORNER_FORMAT}"),
     wildcard_constraints:
         treatment="bias_marginalized|bias_fixed",
     params:
@@ -56,21 +56,21 @@ rule corner_lsst_bbh:
     shell:
         """
         uv run --active --no-sync fimx plot \
-            --file {input.gg:q} --file {input.joint:q} \
-            --analysis-label 'gg only' --analysis-label 'joint (LSST 3x2pt + BBH)' \
+            --file {input.lsst:q} --file {input.joint:q} \
+            --analysis-label 'LSST 3x2pt only' --analysis-label 'joint (LSST 3x2pt + BBH)' \
             --missing-params marginalize --inversion-method cholesky \
             --figure-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
         """
 
 
 rule lsst_bbh_corners:
-    """Generate gg-only versus joint cosmology corners for both bias treatments."""
+    """Generate LSST 3x2pt versus joint cosmology corners for both bias treatments."""
     input:
         LSST_BBH_CORNERS,
 
 
 rule lsst_bbh:
-    """Run only the LSST/BBH forecast and its gg-only versus joint corners."""
+    """Run only the LSST/BBH forecast and its LSST 3x2pt versus joint corners."""
     input:
         str(LSST_BBH_OUTPUT / "metadata.json"),
         LSST_BBH_CORNERS,
