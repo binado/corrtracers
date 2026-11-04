@@ -63,7 +63,7 @@ class NumberCounts(Tracer):
         return nz_support_max(self.z, self.nz)
 
     def default_params(self) -> dict:
-        return dict(self.bias.default_params())
+        return {**self.bias.default_params(), **super().default_params()}
 
     def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
         return nz_selection(self.z, self.nz, z, state)

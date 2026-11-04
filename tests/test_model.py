@@ -41,7 +41,11 @@ def make_tracers() -> TracerFactory:
                 "rsd": ct.RSD(),
             }
         else:  # inserted unsorted: stored as density, png, rsd
-            terms = {"density": ct.Density(), "rsd": ct.RSD(), "png": ct.PNG()}
+            terms = {
+                "density": ct.Density(),
+                "rsd": ct.RSD(),
+                "png": ct.PNG(bphi=float(ct.bias.universal_bphi(1.5))),
+            }
         if reverse_terms:
             terms = dict(reversed(terms.items()))
         return {
@@ -246,8 +250,9 @@ def test_integrator_non_positive_ell_batch_size_raises(
 def distinct_bias_params(model: ct.Model) -> dict:
     """Different bias per bin, so a misaligned params mapping changes the result."""
     params = model.default_params()
-    params["tracers"]["g"] = [{"b": 1.3}, {"b": 1.7}]
-    params["tracers"]["bbh"] = [{"b": 2.0}]
+    for entry, b in zip(params["tracers"]["g"], (1.3, 1.7)):
+        entry["b"] = b
+    params["tracers"]["bbh"][0]["b"] = 2.0
     return params
 
 

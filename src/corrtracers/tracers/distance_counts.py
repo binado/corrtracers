@@ -92,7 +92,7 @@ class DistanceCounts(Tracer):
         return float(np.interp((1.0 + _CHI_MARGIN) * self.dl_max, dl, chi))
 
     def default_params(self) -> dict:
-        return dict(self.bias.default_params())
+        return {**self.bias.default_params(), **super().default_params()}
 
     def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
         return dl_selection(self.dl, self.ndl, chi, z, state)
