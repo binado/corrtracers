@@ -23,7 +23,6 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
-from corrtracers.constants import DELTA_C
 from corrtracers.cosmology.state import CosmoState, Transfer
 
 
@@ -41,6 +40,7 @@ class Term:
         sel: ArrayLike,
         bias: ArrayLike,
         *,
+        params: dict,
         limber: bool,
     ) -> Array:
         r"""Radial window on the :math:`\chi` grid, in the Limber convention.
@@ -55,11 +55,17 @@ class Term:
             Tracer selection :math:`dN/d\chi` on ``chi`` (ones for tracers without one).
         bias
             Tracer bias :math:`b(z(\chi))` on ``chi`` (ones for tracers without one).
+        params
+            Runtime parameters belonging to this named term.
         limber
             ``True`` for the Limber integrator. Terms whose window diverges as
             :math:`1/\chi` differ from the FFTLog form by a factor of :math:`\chi`.
         """
         raise NotImplementedError
+
+    def default_params(self) -> dict:
+        """Default runtime parameters for this term."""
+        return {}
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         return np.ones_like(ells, dtype=float)
@@ -82,6 +88,7 @@ class Density(Term):
         sel: ArrayLike,
         bias: ArrayLike,
         *,
+        params: dict,
         limber: bool,
     ) -> Array:
         return jnp.asarray(bias) * jnp.asarray(sel)
@@ -126,6 +133,7 @@ class RSD(Term):
         sel: ArrayLike,
         bias: ArrayLike,
         *,
+        params: dict,
         limber: bool,
     ) -> Array:
         z = state.z_of_chi(chi)
@@ -141,21 +149,24 @@ class RSD(Term):
 @register_dataclass
 @dataclass(frozen=True)
 class PNG(Term):
-    r"""Primordial non-Gaussianity through the scale-dependent bias.
+    r"""Primordial non-Gaussianity with an independent response bias.
 
-    :math:`\Delta b(k, z) = 2 \delta_c (b - p) f_{\mathrm{NL}} \cdot 3 \Omega_m H_0^2 / (2 k^2 T(k) D_{\mathrm{md}}(z))`
-    with :math:`T` the transfer function normalised to 1 at low :math:`k` and
-    :math:`D_{\mathrm{md}} \to a` in matter domination. ``f_NL`` is read from the
-    ``cosmo`` parameters.
+    :math:`\Delta b(k,z) = b_\phi f_{\mathrm{NL}} \cdot
+    3\Omega_m H_0^2 / (2 k^2 T(k) D_{\mathrm{md}}(z))`.
+    ``fNL`` is shared through the cosmological parameters.
 
     Parameters
     ----------
-    p
-        Response to the tracer's formation history (``p = 1`` for recent
-        mergers/halos, ``1.6`` for mass-selected samples).
+    bphi
+        Default response, constant within the tracer/bin. Initialize with
+        :func:`corrtracers.bias.universal_bphi` if desired; runtime density
+        bias changes do not alter this independent parameter.
     """
 
-    p: float = 1.0
+    bphi: float
+
+    def default_params(self) -> dict:
+        return {"bphi": self.bphi}
 
     transfer: ClassVar[Transfer] = Transfer.DENSITY
 
@@ -166,10 +177,11 @@ class PNG(Term):
         sel: ArrayLike,
         bias: ArrayLike,
         *,
+        params: dict,
         limber: bool,
     ) -> Array:
         z = state.z_of_chi(chi)
-        return 2.0 * DELTA_C * (bias - self.p) * sel / state.D_md(z)
+        return params["bphi"] * sel / state.D_md(z)
 
     def k_prefactor(self, k: ArrayLike, state: CosmoState) -> Array | float:
         return state.fNL * 1.5 * state.omega_m * state.H0**2 / (k**2 * state.T_shape(k))
@@ -201,6 +213,7 @@ class Magnification(Term):
         sel: ArrayLike,
         bias: ArrayLike,
         *,
+        params: dict,
         limber: bool,
     ) -> Array:
         g = lensing_efficiency(chi, sel)
@@ -236,6 +249,7 @@ class Lensing(Term):
         sel: ArrayLike,
         bias: ArrayLike,
         *,
+        params: dict,
         limber: bool,
     ) -> Array:
         if self.source == "galaxies":
@@ -271,6 +285,7 @@ class Velocity(Term):
         sel: ArrayLike,
         bias: ArrayLike,
         *,
+        params: dict,
         limber: bool,
     ) -> Array:
         return jnp.asarray(sel)

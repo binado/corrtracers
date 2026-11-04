@@ -235,7 +235,17 @@ def radial_window(
     z = state.z_of_chi(chi_j)
     sel = tracer.selection(chi_j, z, state)
     bias = tracer.bias_at(z, state, p)
-    return np.asarray(term.window(chi_j, state, sel, bias, limber=limber))
+    name = next(name for name, candidate in tracer.terms.items() if candidate is term)
+    return np.asarray(
+        term.window(
+            chi_j,
+            state,
+            sel,
+            bias,
+            params=p.get("terms", {}).get(name, {}),
+            limber=limber,
+        )
+    )
 
 
 def model_params(model: ct.Model) -> dict:

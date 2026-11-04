@@ -34,7 +34,11 @@ tracers = {
         ct.NumberCounts(
             z,
             nz,
-            terms={"density": ct.Density(), "rsd": ct.RSD(), "png": ct.PNG()},
+            terms={
+                "density": ct.Density(),
+                "rsd": ct.RSD(),
+                "png": ct.PNG(bphi=float(ct.bias.universal_bphi(1.2))),
+            },
             bias=ct.bias.Linear(1.2),
             noise=ct.noise.Shot(n_bar=1e7),
         )
@@ -49,7 +53,7 @@ model = ct.Model(
     integrator=ct.FFTLog(n_chi=2048, ell_batch_size=32),
 )
 
-# {"cosmo": {...}, "tracers": {"g": [{"b": 1.2}], "kappa": [{}]}}
+# Galaxy parameters include {"b": 1.2, "terms": {"png": {"bphi": ...}}}.
 params = model.default_params()
 cl = jax.jit(model.cl)(params)  # ct.Cl
 cl["g[0]", "kappa[0]"]  # label lookup
@@ -63,7 +67,7 @@ Free parameters are the leaves of `theta`; everything else is closed over by `re
 def reparam(theta):
     p = model.default_params()
     p["cosmo"] = {**p["cosmo"], **theta["cosmo"]}
-    p["tracers"]["g"] = [{"b": theta["b_g"]}]
+    p["tracers"]["g"][0]["b"] = theta["b_g"]  # retain PNG response defaults
     return p
 
 
@@ -106,3 +110,8 @@ The pytest suite is being rebuilt for v1.
 ## Acknowledgements
 
 Giani, L., Howlett, C., Ruggeri, R., Bianchini, F., Said, K., & Davis, T. M. (2023). Cross-correlating radial peculiar velocities and CMB lensing convergence. JCAP, 2023(05), 002.
+
+PNG responses are explicit: `PNG(bphi=...)` initializes
+`params["tracers"][...]["terms"]["png"]["bphi"]`.
+`ct.bias.universal_bphi(b, p=1.0)` supplies a fiducial value; subsequent
+density-bias changes leave the response independent.

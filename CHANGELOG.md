@@ -20,8 +20,9 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - `ct.gaussian_loglike`: Gaussian log-likelihood of the unique-pair spectra with a fixed Knox covariance (`ct.knox_covariance`, per-pair sky fractions with footprint overlap `f_abcd / (f_ab f_cd)`), honouring `GaussianCovariance.ell_ranges` and `observables` globs. Pure and reverse-mode friendly, for gradient-based samplers; `notebooks/nuts_example.py` runs blackjax NUTS on it.
 
 ### Changed (convention differences from v0)
+- `PNG(bphi=...)` now requires an explicit independent response, stored under each named term's runtime parameters (`terms.png.bphi`). `ct.bias.universal_bphi(b, p=1.0)` initializes fiducials; `PNG(p=...)` is removed. Term windows receive a keyword-only `params` dictionary. Active PNG notebooks include response arrays in the full Fisher matrices and fix them before default inversion.
 - **`FisherResult` is removed.** `ct.fisher` and `ct.fisher_from_jacobian` return a plain `jax.Array` (rows in `path_names(theta)` / `jac[-1]` order), so they stay traceable. Labelled post-processing moves to [fimx](https://github.com/binado/fimx) (optional extra `fimx`, Python >= 3.12): `ct.to_fimx(F, names)` builds the `xarray.DataArray`, then `fimx.fix`, `fimx.marginalize`, `fimx.combine` + `fimx.gaussian_prior`, `fimx.inv`, `fimx.errors`; `ct.matching(names, *globs)` resolves `fnmatch` globs. Fisher files are NetCDF (`fimx.io.save_dataset`, with `fiducials`) rather than `.npz`, and `fimx plot` overlays runs. `euclid_bbh.py` writes `<matrix>.nc` per forecast instead of Fisher groups in `results.h5`.
-- **PNG** uses the standard scale-dependent bias `Δb = 2δ_c(b−p) f_NL · 3Ω_m H0² / (2k² T(k) D_md(z))` instead of v0's Weyl-potential proxy.
+- **PNG** uses the standard scale-dependent bias `Δb = b_φ f_NL · 3Ω_m H0² / (2k² T(k) D_md(z))` instead of v0's Weyl-potential proxy.
 - **Magnification** follows CCL/CAMB: `−(5s−2) ℓ(ℓ+1) ∫ (g/χ) Ψ_W`.
 - **RSD** carries `f(z)` through the velocity transfer; the Kaiser term is `−f D T_δ j''`.
 - Velocity transfer is `a H f D T_δ / k` from continuity (differs from CAMB's Newtonian-gauge velocity on horizon scales).

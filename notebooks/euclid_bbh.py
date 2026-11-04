@@ -604,14 +604,16 @@ def sky_localization_deg2(ell_damp: float) -> float:
     return float(np.pi**1.5 / ell_damp**2 / (np.pi / 180.0) ** 2)
 
 
-def bin_terms(s: float) -> dict[str, ct.Term]:
+def bin_terms(s: float, b: float) -> dict[str, ct.Term]:
     terms: dict[str, ct.Term] = {"density": ct.Density()}
     if settings.include_rsd:
         terms["rsd"] = ct.RSD()
     if settings.include_galaxy_lensing:
         terms["magnification"] = ct.Magnification(s=s)
     if settings.include_fnl_png:
-        terms["png"] = ct.PNG(p=settings.universality_relation_p)
+        terms["png"] = ct.PNG(
+            bphi=float(ct.bias.universal_bphi(b, settings.universality_relation_p))
+        )
     return terms
 
 
@@ -620,7 +622,7 @@ tracers = {
         ct.NumberCounts(
             z_gal,
             nz,
-            bin_terms(float(s_gal(row.z_center))),
+            bin_terms(float(s_gal(row.z_center)), float(b_gal(row.z_center))),
             ct.bias.Linear(float(b_gal(row.z_center))),
             noise=ct.noise.Shot(n_bar=row.N_bin / sky_area["g"]),
         )
@@ -630,7 +632,9 @@ tracers = {
         ct.DistanceCounts(
             dl_gw,
             ndl,
-            bin_terms(float(s_gw(row.z_center, settings.network))),
+            bin_terms(
+                float(s_gw(row.z_center, settings.network)), float(b_gw(row.z_center))
+            ),
             ct.bias.Linear(float(b_gw(row.z_center))),
             noise=ct.noise.Shot(n_bar=row.N_bin / sky_area["bbh"]),
             beam=ct.beam.SkyLocalization(sky_localization_deg2(row.ell_damp)),
@@ -681,11 +685,18 @@ theta_cosmo: dict[str, float] = {
 }
 if settings.include_fnl_png:
     theta_cosmo["fNL"] = settings.f_nl_fiducial
-theta = {
+theta: dict = {
     "b_g": jnp.asarray(b_gal(galaxy_bins["z_center"].to_numpy())),
     "b_bbh": jnp.asarray(b_gw(bbh_bins["z_center"].to_numpy())),
     "cosmo": {k: jnp.asarray(v) for k, v in theta_cosmo.items()},
 }
+
+# Universality sets fiducials only; bphi remains independent of runtime b.
+if settings.include_fnl_png:
+    for population in ("g", "bbh"):
+        theta[f"bphi_{population}"] = ct.bias.universal_bphi(
+            theta[f"b_{population}"], settings.universality_relation_p
+        )
 
 
 def reparam(theta: dict) -> dict:
@@ -701,8 +712,11 @@ def reparam(theta: dict) -> dict:
         "ln10As": jnp.log(10.0 * c["A_s"]),
         "fNL": c["fNL"],
     }
-    params["tracers"]["g"] = [{"b": b} for b in theta["b_g"]]
-    params["tracers"]["bbh"] = [{"b": b} for b in theta["b_bbh"]]
+    for population in ("g", "bbh"):
+        for i, entry in enumerate(params["tracers"][population]):
+            entry["b"] = theta[f"b_{population}"][i]
+            if f"bphi_{population}" in theta:
+                entry["terms"]["png"]["bphi"] = theta[f"bphi_{population}"][i]
     return params
 
 
@@ -967,9 +981,17 @@ if settings.fisher:
 
     fisher_results = {
         "joint": labelled(),
-        "AA": fix_matching(labelled("g*"), "b_bbh*"),
-        "BB": fix_matching(labelled("bbh*"), "b_g*"),
+        "AA": fimx.fix(labelled("g*"), ct.matching(jac[-1], "b_bbh*", "bphi_bbh*")),
+        "BB": fimx.fix(labelled("bbh*"), ct.matching(jac[-1], "b_g*", "bphi_g*")),
     }
+
+# Retain full matrices for free-response/prior experiments. At fNL=0, bphi
+# derivatives vanish; fix responses before the default Cholesky inversion.
+full_fisher_results = fisher_results
+fisher_results = {
+    label: fix_matching(result, "bphi_*")
+    for label, result in full_fisher_results.items()
+}
 
 fiducial_values = dict(zip(ct.path_names(theta), np.asarray(ravel_pytree(theta)[0])))
 # Cholesky (fimx's default) fails loudly on a matrix that is not positive
@@ -1078,6 +1100,11 @@ COSMO_LATEX = {
 }
 
 BIAS_LATEX = {
+    **{
+        f"bphi_{population}[{i}]": rf"b_{{\phi,{population},{i + 1}}}"
+        for population in ("g", "bbh")
+        for i in range(len(tracers[population]))
+    },
     **{f"b_g[{index}]": rf"b_{{g,{index + 1}}}" for index in range(len(tracers["g"]))},
     **{
         f"b_bbh[{index}]": rf"b_{{GW,{index + 1}}}"

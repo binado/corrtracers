@@ -37,7 +37,12 @@ class Tracer:
     z_max: float | None = None
 
     def default_params(self) -> dict:
-        return {}
+        terms = {
+            name: defaults
+            for name, term in self.terms.items()
+            if (defaults := term.default_params())
+        }
+        return {"terms": terms} if terms else {}
 
     def chi_max(self, state: CosmoState) -> float | None:
         r"""Largest :math:`\chi` with support at ``state`` (host side).
@@ -64,8 +69,15 @@ class Tracer:
         sel = self.selection(chi, z, state)
         bias = self.bias_at(z, state, p)
         rows = []
-        for term in self.terms.values():
-            w = term.window(chi, state, sel, bias, limber=limber)
+        for name, term in self.terms.items():
+            w = term.window(
+                chi,
+                state,
+                sel,
+                bias,
+                params=p.get("terms", {}).get(name, {}),
+                limber=limber,
+            )
             _, z_part = state.transfer_factors(term.transfer)
             rows.append(w * z_part(z))
         return jnp.stack(rows)

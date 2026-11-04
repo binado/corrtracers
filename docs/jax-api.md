@@ -93,14 +93,21 @@ tracers = {
     "g": bins(
         z_lsst,
         nz_lsst,
-        terms={"density": ct.Density(), "rsd": ct.RSD(), "png": ct.PNG()},
+        terms={
+            "density": ct.Density(),
+            "rsd": ct.RSD(),
+            "png": ct.PNG(bphi=float(ct.bias.universal_bphi(1.2))),
+        },
         bias=ct.bias.Linear(1.2),
         noise=ct.noise.Shot(n_bar=...),
     ),
     "bbh": bins(
         z_gw,
         nz_gw,
-        terms={"density": ct.Density(), "png": ct.PNG(p=1.0)},
+        terms={
+            "density": ct.Density(),
+            "png": ct.PNG(bphi=float(ct.bias.universal_bphi(2.0))),
+        },
         bias=ct.bias.Linear(2.0),
         beam=ct.beam.SkyLocalization(area_deg2=...),
     ),
@@ -119,8 +126,8 @@ model = ct.Model(
 
 params = model.default_params()
 # {'cosmo': {'omega_b': .., 'omega_cdm': .., 'h': .., 'n_s': .., 'ln10As': .., 'fNL': 0.0},
-#  'tracers': {'g':     [{'b': 1.2}, {'b': 1.2}, ...],
-#              'bbh':   [{'b': 2.0}, ...],
+#  'tracers': {'g':     [{'b': 1.2, 'terms': {'png': {'bphi': ...}}}, ...],
+#              'bbh':   [{'b': 2.0, 'terms': {'png': {'bphi': ...}}}, ...],
 #              'kappa': [{}],
 #              'v':     [{}]}}
 
@@ -135,8 +142,10 @@ cl["g[2]", "kappa[0]"]  # label lookup (host-side)
 def reparam(theta):
     p = model.default_params()
     p["cosmo"] = {**p["cosmo"], **theta["cosmo"]}
-    p["g"] = [{"b": b} for b in theta["b_g"]]  # per-bin
-    p["bbh"] = [{"b": theta["b_bbh"]}] * len(p["bbh"])  # shared across bins
+    for entry, b in zip(p["tracers"]["g"], theta["b_g"]):
+        entry["b"] = b  # retain the independent PNG response defaults
+    for entry in p["tracers"]["bbh"]:
+        entry["b"] = theta["b_bbh"]  # shared density bias across bins
     return p
 
 
@@ -217,7 +226,7 @@ class Term:
     derivative_order: ClassVar[int] = 0  # j_ℓ^{(n)}
     fftlog_shift: ClassVar[int] = 0
 
-    def window(self, chi, state, sel, p) -> Array: ...
+    def window(self, chi, state, sel, bias, *, params, limber) -> Array: ...
     def ell_prefactor(self, ells) -> Array: ...
     def k_prefactor(self, k, state, p) -> Array: ...
 ```
@@ -242,6 +251,26 @@ replaces the analytic gradients.
 - `default_params()` must round-trip through `ravel_pytree`; tracers without
   parameters contribute `{}` and therefore no leaves.
 - `fNL` lives in `cosmo`, since it is shared by every PNG term.
+
+#### Independent PNG responses
+
+`PNG(bphi=...)` requires an explicit scalar response, constant within its
+tracer/bin. `ct.bias.universal_bphi(b, p=1.0)` computes `2 * DELTA_C * (b - p)`
+for fiducial initialization. The model never recomputes it from runtime `b`.
+For a term named `"png"`, defaults include
+`params["tracers"]["g"][0]["terms"]["png"]["bphi"]`; its parameter name is
+`tracers.g[0].terms.png.bphi`. Other term names use their own namespaces.
+
+Terms expose `default_params()` and receive their own parameter dictionary
+through the keyword-only `params` argument to `window`; custom terms must
+accept that argument. Parameter-free terms return `{}` and ignore it.
+To enforce universality instead, explicitly compute `bphi` from the current
+`b` in a user-supplied `reparam` function.
+
+Fixing responses, freeing them and applying Gaussian priors use existing
+Fisher post-processing. At fiducial `fNL = 0`, all response derivatives vanish:
+free responses have zero Fisher rows, and finite response priors do not degrade
+the local Fisher error on `fNL`. An unconstrained inversion is singular.
 
 ### 5.4 Cosmology and CosmoState
 
@@ -582,7 +611,7 @@ classDiagram
     class Density
     class RSD
     class PNG {
-        +p float
+        +bphi float
     }
     class Magnification
     class Lensing

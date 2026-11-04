@@ -118,7 +118,10 @@ def run_v1(out: Path) -> None:
             ct.NumberCounts(
                 Z,
                 s.dn_dz,
-                {"density": ct.Density(), "png": ct.PNG(1.0)},
+                {
+                    "density": ct.Density(),
+                    "png": ct.PNG(bphi=float(ct.bias.universal_bphi(s.bias))),
+                },
                 ct.bias.Linear(s.bias),
                 noise=ct.noise.Shot(s.n_bar),
             )
@@ -136,7 +139,10 @@ def run_v1(out: Path) -> None:
             ct.NumberCounts(
                 Z,
                 s.dn_dz,
-                {"density": ct.Density(), "png": ct.PNG(1.0)},
+                {
+                    "density": ct.Density(),
+                    "png": ct.PNG(bphi=float(ct.bias.universal_bphi(s.bias))),
+                },
                 ct.bias.Linear(s.bias),
                 noise=ct.noise.Shot(s.n_bar),
             )
@@ -180,8 +186,11 @@ def run_v1(out: Path) -> None:
             "ln10As": th["ln1e9As"] + np.log(10.0),
             "fNL": th["fNL"],
         }
-        p["tracers"]["g"] = [{"b": b} for b in th["b_g"]]
-        p["tracers"]["bbh"] = [{"b": b} for b in th["b_bbh"]]
+        # This comparison enforces universality through explicit composition.
+        for population in ("g", "bbh"):
+            for entry, b in zip(p["tracers"][population], th[f"b_{population}"]):
+                entry["b"] = b
+                entry["terms"]["png"]["bphi"] = ct.bias.universal_bphi(b)
         return p
 
     ranges = {g: bins[g][0].ell_range for g in bins}
