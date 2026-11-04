@@ -626,6 +626,26 @@ def git_output(*args):
         return None
 
 
+COSMO_LATEX = {
+    "cosmo.h": r"h",
+    "cosmo.Omega_b": r"\Omega_\mathrm{b}",
+    "cosmo.Omega_c": r"\Omega_\mathrm{c}",
+    "cosmo.ln1e9As": r"\ln(10^9 A_\mathrm{s})",
+    "cosmo.n_s": r"n_\mathrm{s}",
+    "cosmo.fNL": r"f_\mathrm{NL}",
+}
+
+
+def parameter_labels(theta):
+    """Map parameter paths to LaTeX axis labels without dollar signs."""
+    labels = dict(COSMO_LATEX)
+    for population, symbol in (("g", "g"), ("bbh", "GW")):
+        for i in range(len(theta[f"b_{population}"])):
+            labels[f"b_{population}[{i}]"] = rf"b_{{{symbol},{i + 1}}}"
+            labels[f"bphi_{population}[{i}]"] = rf"b_{{\phi,{population},{i + 1}}}"
+    return labels
+
+
 def run(s: Settings):
     """Run and export one configured setup; return objects for live exploration."""
     directory = Path(s.output_dir)
@@ -652,6 +672,11 @@ def run(s: Settings):
         dims="row",
         coords={"row": list(ct.path_names(work["theta"]))},
     )
+    latex_symbols = parameter_labels(work["theta"])
+
+    def latex_label(name):
+        return latex_symbols.get(name, name.replace("_", r"\_"))
+
     rows = []
     for label, matrix in matrices.items():
         cov = covariances[label]
@@ -674,12 +699,14 @@ def run(s: Settings):
             matrix,
             covariance=cov,
             fiducials=fiducials.sel(row=matrix.row),
+            labels=[latex_label(name) for name in matrix.row.values.tolist()],
         )
     for label, matrix in full.items():
         fimx.io.save_dataset(
             directory / f"{directory.name}_{label}_full_response.nc",
             matrix,
             fiducials=fiducials.sel(row=matrix.row),
+            labels=[latex_label(name) for name in matrix.row.values.tolist()],
         )
     uncertainties = pd.DataFrame(
         rows,
