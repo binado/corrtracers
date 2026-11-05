@@ -1,6 +1,9 @@
 # One SLURM job for the Euclid x BBH baseline, and one per config in
 # config/euclid-bbh-fnl-sweep (the f_NL sensitivity sweep, run by
-# notebooks/euclid_bbh_fnl.py; `snakemake fnl_sweep` runs only that one).
+# notebooks/euclid_bbh_fnl.py).
+#
+# Independent entry points: `snakemake euclid_bbh`, `snakemake euclid_bbh_fnl`
+# (`snakemake fnl_sweep` is a kept alias), and `snakemake lsst_bbh`.
 #
 # Submit from the repo root:
 #     uv run snakemake --profile profiles/slurm --cores N
@@ -67,6 +70,8 @@ fi
 # Cheap steps that need no SLURM allocation.
 localrules:
     all,
+    euclid_bbh,
+    euclid_bbh_fnl,
     fnl_summary,
     fnl_sweep,
     lsst_bbh,

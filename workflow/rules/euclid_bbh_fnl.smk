@@ -59,6 +59,13 @@ rule fnl_summary:
         """
 
 
+rule euclid_bbh_fnl:
+    """Run the full Euclid x BBH f_NL sweep and its summary."""
+    input:
+        list(FNL_OUTPUTS.values()),
+        FNL_SIGMA_SUMMARY,
+
+
 rule fnl_sweep:
     """Run only the f_NL sweep and its summary."""
     input:
