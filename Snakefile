@@ -1,4 +1,4 @@
-# One SLURM job per config in config/euclid-bbh-sweep, and one per config in
+# One SLURM job for the Euclid x BBH baseline, and one per config in
 # config/euclid-bbh-fnl-sweep (the f_NL sensitivity sweep, run by
 # notebooks/euclid_bbh_fnl.py; `snakemake fnl_sweep` runs only that one).
 #
@@ -9,9 +9,8 @@
 # Local dry-run (does not submit):
 #     uv run snakemake -n
 #
-# After the SLURM jobs, corner plots run on the submit host: for each config
-# other than the baseline, `corner_cosmo` overlays its joint Fisher matrix on
-# the baseline's; `corner_aa_joint` compares that config's AA and joint matrices.
+# After the SLURM jobs, `corner_aa_joint` compares the baseline AA and joint
+# Fisher matrices.
 # `fnl_summary` collects sigma(f_NL) from every f_NL sweep run into a CSV and one
 # figure per fiducial f_NL.
 
@@ -68,7 +67,6 @@ fi
 # Cheap steps that need no SLURM allocation.
 localrules:
     all,
-    corner_cosmo,
     fnl_summary,
     fnl_sweep,
     lsst_bbh,
@@ -85,9 +83,8 @@ include: "workflow/rules/lsst_bbh.smk"
 rule all:
     default_target: True
     input:
-        list(OUTPUTS.values()),
-        CORNER_FIGURES,
-        AA_JOINT_CORNER_FIGURES,
+        BASELINE_OUTPUT,
+        BASELINE_CORNER,
         list(FNL_OUTPUTS.values()),
         FNL_SIGMA_SUMMARY,
         LSST_BBH_CORNERS,

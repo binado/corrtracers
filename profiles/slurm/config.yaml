@@ -1,4 +1,4 @@
-# Euclid x BBH sweep on SLURM:
+# Euclid x BBH analyses on SLURM:
 #   uv run snakemake --profile profiles/slurm
 # Requires `uv sync --group notebooks`.
 # Job logs land under .snakemake/slurm_logs/.
