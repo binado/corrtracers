@@ -22,7 +22,7 @@
 #
 # ```bash
 # uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py \
-#     --config config/fisher_3x2pt_bbh_fnl_v1.toml
+#     --config config/lsst_bbh/fixed.toml
 # ```
 #
 # Table densities set noise directly: selecting and normalizing a window never
@@ -77,7 +77,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from jax.flatten_util import ravel_pytree
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from scipy.integrate import cumulative_trapezoid
 from scipy.special import erf
@@ -96,7 +96,7 @@ LIMITATIONS = [
     "True-z grid [0,6], zero padded; source quantiles on [0,4]; GW block quantiles on [0,.5], [.4,1.3], [1.3,3].",
     "Table 3 overrides prose: 3/12/19 GW bins and tabulated bias/density/cuts.",
     "Gaussian selection windows approximate convolution and unpublished Smail fits; frozen under differentiation.",
-    "PNG response held fixed for constraints even at nonzero fiducial fNL; full response Fisher saved without inversion.",
+    "PNG response treatment (fixed, flat-marginalized or Gaussian prior) set by bphi_treatment; at fNL=0 the bphi rows vanish, so only a fixed or prior treatment is invertible. Full response Fisher saved without inversion.",
 ]
 
 
@@ -107,15 +107,17 @@ LIMITATIONS = [
 
 
 # %%
-DEFAULT_CONFIG = ROOT / "config/fisher_3x2pt_bbh_fnl_v1.toml"
+DEFAULT_CONFIG = ROOT / "config/lsst_bbh/fixed.toml"
 
 
 class Settings(BaseSettings):
     """Static notebook configuration; no finite-difference forecast settings.
 
     Read from a TOML file (``--config``, default
-    ``config/fisher_3x2pt_bbh_fnl_v1.toml``). Unknown keys and out-of-range
-    values raise a ``ValidationError``.
+    ``config/lsst_bbh/fixed.toml``). Unknown keys and out-of-range
+    values raise a ``ValidationError``. ``--output-dir`` overrides
+    ``output_dir``; both ``--config`` and ``--output-dir`` have defaults, so the
+    notebook also runs unmodified in Jupyter.
 
     Parameters
     ----------
@@ -131,6 +133,14 @@ class Settings(BaseSettings):
         Minimum LSST multipole, in ``[2, 217]``.
     validation_ell_max : int or None
         Smoke-test multipole cap; must retain some LSST modes (>= 50).
+    bphi_treatment : {"fixed", "marginalized", "prior"}
+        PNG response treatment in the constraints. ``"fixed"`` holds every
+        ``bphi`` at its fiducial value, ``"marginalized"`` leaves them free with
+        a flat prior, and ``"prior"`` marginalizes with an independent Gaussian
+        prior of relative width ``bphi_prior_rel`` on each ``bphi``.
+    bphi_prior_rel : float or None
+        Gaussian prior width as a fraction of ``|bphi|`` per bin; required for
+        (and only allowed with) ``bphi_treatment = "prior"``.
     """
 
     model_config = SettingsConfigDict(
@@ -138,7 +148,7 @@ class Settings(BaseSettings):
     )
 
     setup: Literal[1, 2, 3] = 3
-    output_dir: str = "outputs/lsst_bbh_v1"
+    output_dir: str = "outputs/lsst_bbh"
     h: float = 0.71
     Omega_b: float = 0.0448
     Omega_c: float = 0.22
@@ -163,19 +173,33 @@ class Settings(BaseSettings):
     make_plots: bool = True
     # Explicit smoke-test cap only; production uses all table multipoles.
     validation_ell_max: int | None = Field(None, ge=50)
+    bphi_treatment: Literal["fixed", "marginalized", "prior"] = "fixed"
+    bphi_prior_rel: float | None = Field(None, gt=0)
+
+    @model_validator(mode="after")
+    def _check_bphi_prior(self) -> Settings:
+        if (self.bphi_treatment == "prior") != (self.bphi_prior_rel is not None):
+            raise ValueError("bphi_prior_rel is required iff bphi_treatment='prior'")
+        return self
 
     @classmethod
-    def from_toml(cls, path: str | Path) -> Settings:
+    def from_toml(cls, path: str | Path, **overrides: Any) -> Settings:
+        """Validate a TOML file, with keyword ``overrides`` taking precedence."""
         with Path(path).open("rb") as f:
-            return cls.model_validate(tomllib.load(f))
+            return cls.model_validate({**tomllib.load(f), **overrides})
 
     @classmethod
     def from_cli(cls, args: Sequence[str] | None = None) -> Settings:
         parser = argparse.ArgumentParser(add_help=False)
         parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+        # Decoupled from the TOML so a workflow can route outputs per run.
+        parser.add_argument("--output-dir", type=Path, default=None)
         parsed, _ = parser.parse_known_args(args=args)
         logger.info("Loading settings from %s", parsed.config)
-        return cls.from_toml(parsed.config)
+        overrides = (
+            {} if parsed.output_dir is None else {"output_dir": str(parsed.output_dir)}
+        )
+        return cls.from_toml(parsed.config, **overrides)
 
 
 # %%
@@ -585,6 +609,11 @@ work = dict(
 # then compare linear biases marginalized or fixed. Full Fisher matrices keep
 # responses and are saved separately without inversion. Cholesky failures are
 # reported and saved; there is no pseudoinverse fallback.
+#
+# The ``bphi_treatment`` setting selects fixed, flat-marginalized or
+# Gaussian-prior bphi per run (one config file each). At fNL=0 the bphi rows
+# vanish, so flat marginalization fails and a prior leaves sigma(fNL) unchanged;
+# use a nonzero fiducial fNL for the marginalized and prior runs.
 
 
 # %%
@@ -592,6 +621,9 @@ def fix_patterns(matrix, *patterns):
     """Fix only parameter names present in this labeled matrix."""
     names = ct.matching(matrix.row.values.tolist(), *patterns)
     return fimx.fix(matrix, names) if names else matrix
+
+
+CONSISTENCY_TOL = 1e-3  # relative ``F C F = F`` error; matches fimx.io save check
 
 
 def invert(matrix):
@@ -608,6 +640,14 @@ def invert(matrix):
         cov, diag = fimx.inv(matrix, method="cholesky", return_diagnostics=True)
         if not np.isfinite(cov.values).all() or np.any(np.diag(cov.values) <= 0):
             raise ValueError("Cholesky returned nonfinite or nonpositive covariance")
+        # Near-singular matrices (e.g. flat bphi with fNL-bphi degeneracy) can
+        # pass Cholesky yet return a numerically meaningless inverse.
+        consistency = np.max(
+            np.abs(matrix.values @ cov.values @ matrix.values - matrix.values)
+        ) / np.max(np.abs(matrix.values))
+        info["consistency_error"] = float(consistency)
+        if consistency > CONSISTENCY_TOL:
+            raise ValueError(f"Inverse inconsistent with Fisher: {consistency:.2e}")
         info.update(status="ok", residual=float(diag["residual"]))
         return cov, info
     except (ValueError, np.linalg.LinAlgError) as error:
@@ -616,8 +656,45 @@ def invert(matrix):
         return None, info
 
 
+def fiducial_values(theta):
+    """Fiducial parameter values labeled by flattened path name."""
+    return xr.DataArray(
+        np.asarray(ravel_pytree(theta)[0]),
+        dims="row",
+        coords={"row": list(ct.path_names(theta))},
+    )
+
+
+def add_gaussian_prior(matrix, fiducials, rel_width, *patterns):
+    r"""Add :math:`1/\sigma_i^2` with :math:`\sigma_i = r|x_i|` to the diagonal.
+
+    Only parameters present in ``matrix`` and matching ``patterns`` are touched.
+    """
+    names = ct.matching(matrix.row.values.tolist(), *patterns)
+    out = matrix.copy(deep=True)
+    values = np.array(out.values)
+    for name in names:
+        i = matrix.row.values.tolist().index(name)
+        sigma = rel_width * abs(float(fiducials.sel(row=name)))
+        if sigma == 0:
+            raise ValueError(f"Zero fiducial for {name}: relative prior undefined")
+        values[i, i] += 1.0 / sigma**2
+    out.values = values
+    return out
+
+
+def treat_bphi(matrix, settings, fiducials):
+    """Apply the configured ``bphi`` treatment to a full-response Fisher matrix."""
+    if settings.bphi_treatment == "fixed":
+        return fix_patterns(matrix, "bphi_*")
+    if settings.bphi_treatment == "prior":
+        return add_gaussian_prior(matrix, fiducials, settings.bphi_prior_rel, "bphi_*")
+    return matrix
+
+
 def fisher_matrices(work, jac):
     """Reuse one Jacobian for gg-only, LSST, GW and joint constraints."""
+    fiducials = fiducial_values(work["theta"])
     full, constraints, covariances, diagnostics = {}, {}, {}, {}
     for survey, selection, irrelevant in [
         ("gg", "g*", ("b_bbh*", "bphi_bbh*")),
@@ -630,7 +707,7 @@ def fisher_matrices(work, jac):
             jac[-1],
         )
         full[survey] = fix_patterns(raw, *irrelevant) if irrelevant else raw
-        response_fixed = fix_patterns(full[survey], "bphi_*")
+        response_fixed = treat_bphi(full[survey], work["settings"], fiducials)
         for treatment in ("bias_marginalized", "bias_fixed"):
             label = f"{survey}_{treatment}"
             matrix = (
@@ -731,11 +808,7 @@ def parameter_labels(theta):
 # Retain the same labeled columns even when Fisher forecasts are disabled.
 
 # %%
-fiducials = xr.DataArray(
-    np.asarray(ravel_pytree(theta)[0]),
-    dims="row",
-    coords={"row": list(ct.path_names(theta))},
-)
+fiducials = fiducial_values(theta)
 latex_symbols = parameter_labels(theta)
 
 
@@ -865,23 +938,23 @@ if settings.make_plots:
 # %% [markdown]
 # ## Bias comparison
 #
-# Compare the fNL uncertainties with linear biases marginalized or fixed, holding PNG responses fixed.
+# Compare the fNL uncertainties with linear biases marginalized or fixed, under the configured bphi treatment.
 
 
 # %%
-def plot_bias_comparison(uncertainties) -> plt.Figure:
+def plot_bias_comparison(uncertainties, work_settings) -> plt.Figure:
     """Compare the available fNL constraints for each bias treatment."""
     rows = uncertainties[uncertainties.parameter == "cosmo.fNL"]
     fig, ax = plt.subplots(figsize=(10, 4))
     ax.bar(rows.matrix, rows.marginalized_uncertainty)
     ax.tick_params(axis="x", rotation=30)
-    ax.set(ylabel="sigma(fNL), bphi fixed")
+    ax.set(ylabel=f"sigma(fNL), bphi {work_settings.bphi_treatment}")
     fig.tight_layout()
     return fig
 
 
 if settings.make_plots and not uncertainties.empty:
-    bias_comparison_figure = plot_bias_comparison(uncertainties)
+    bias_comparison_figure = plot_bias_comparison(uncertainties, settings)
     bias_comparison_figure.savefig(directory / "bias_comparison.png", dpi=160)
     plt.show()
 # %% [markdown]

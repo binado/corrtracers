@@ -105,11 +105,17 @@ Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers
 using the survey tables of [2312.16289](https://arxiv.org/pdf/2312.16289).
 
 ```shell
-uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py --config config/fisher_3x2pt_bbh_fnl_v1.toml
+uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py --config config/lsst_bbh/fixed.toml
 uv run --group notebooks pytest tests/test_lsst_bbh_notebook.py -q
 ```
 
-The v1 TOML defaults to GW setup 3, `fNL = 0`, and full table multipole coverage.
+The three TOMLs in `config/lsst_bbh/` differ in how the PNG responses `bphi` enter
+the constraints (`bphi_treatment`): `fixed` (fiducial fNL = 0), `marginalized`
+(flat prior) and `prior` (Gaussian, `bphi_prior_rel` of each fiducial). The
+latter two use `fNL = 10`: at `fNL = 0` the `bphi` rows of the Fisher matrix
+vanish. Flat marginalization is exactly degenerate with fNL, so that run is
+expected to report failed inversions and has no covariance-based plots. The output directory comes from `--output-dir` (the workflow passes
+`outputs/lsst_bbh/<run>`); it can still be set in a TOML as a fallback. The base setup is GW setup 3, and full table multipole coverage.
 Choose `setup = 1`, `2`, or `3`; `ell_min_lsst` overrides the LSST lower cut.
 Set `make_plots = false` or `fisher = false` for spectra-only runs.
 `validation_ell_max` is an optional smoke-test cap, absent in production.
@@ -120,8 +126,8 @@ Snakemake (the aggregate target also runs the forecast when needed):
 uv run snakemake lsst_bbh --cores 2
 uv run snakemake run_lsst_bbh --cores 2       # forecast only
 uv run snakemake lsst_bbh_corners --cores 2   # both overlays
-# Run a different TOML, using its output_dir:
-uv run snakemake lsst_bbh --cores 2 --config lsst_bbh_config=path/to/config.toml
+# One run per config/lsst_bbh/{run}.toml (fixed, marginalized, prior); select a subset:
+uv run snakemake lsst_bbh --cores 2 --config lsst_bbh_runs=fixed,prior
 # Submit the forecast to SLURM; corner plots run locally:
 uv run snakemake lsst_bbh --profile profiles/slurm --cores 8
 ```

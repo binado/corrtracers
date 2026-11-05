@@ -1,10 +1,10 @@
 # v1 linear LCDM approximation to arXiv:2312.16289, Tables 1 and 3.
-# Run: uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py --config config/fisher_3x2pt_bbh_fnl_v1.toml
+# Run: snakemake lsst_bbh --config lsst_bbh_runs=fixed  (output dir comes from the workflow, or --output-dir)
 # Finite-difference step/active settings from the legacy config are removed.
 # All cosmological parameters and independent biases/responses enter autodiff.
 setup = 3
+bphi_treatment = "fixed"
 fNL = 0.0
-output_dir = "outputs/lsst_bbh_v1"
 h = 0.71
 Omega_b = 0.0448
 Omega_c = 0.22

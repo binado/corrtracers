@@ -1,67 +1,90 @@
 # LSST 3x2pt + BBH: run independently with `snakemake lsst_bbh`.
-# Override the TOML with --config lsst_bbh_config=path/to/config.toml.
-LSST_BBH_CONFIG = Path(config.get("lsst_bbh_config", "config/fisher_3x2pt_bbh_fnl_v1.toml"))
-with LSST_BBH_CONFIG.open("rb") as handle:
-    LSST_BBH_SETTINGS = tomllib.load(handle)
-LSST_BBH_OUTPUT = Path(LSST_BBH_SETTINGS["output_dir"])
+#
+# One run per config/lsst_bbh/{run}.toml, differing in the treatment of the PNG
+# responses bphi (fixed, flat-marginalized, Gaussian prior). Select runs with
+# --config lsst_bbh_runs=fixed,prior (default: all). The output directory
+# outputs/lsst_bbh/{run} is passed to the notebook via --output-dir.
+LSST_BBH_CONFIG_DIR = Path("config/lsst_bbh")
+LSST_BBH_ROOT = Path("outputs/lsst_bbh")
+_runs = config.get("lsst_bbh_runs") or sorted(
+    path.stem for path in LSST_BBH_CONFIG_DIR.glob("*.toml")
+)
+LSST_BBH_RUNS = _runs.split(",") if isinstance(_runs, str) else list(_runs)
 LSST_BBH_TREATMENTS = ["bias_marginalized", "bias_fixed"]
+LSST_BBH_SURVEYS = ("gg", "LSST", "GW", "joint")
 LSST_BBH_PLOT_CONFIG = "config/plotting/lsst_bbh.toml"
 LSST_BBH_PLOT_SCRIPT = "workflow/scripts/plot_lsst_bbh.py"
 
+LSST_BBH_PLOT_RUNS = []
+for _run in LSST_BBH_RUNS:
+    with (LSST_BBH_CONFIG_DIR / f"{_run}.toml").open("rb") as handle:
+        _settings = tomllib.load(handle)
+    # A flat bphi prior is exactly degenerate with fNL, so no covariance is
+    # stored and the covariance-based plots cannot be made.
+    if _settings.get("bphi_treatment", "fixed") != "marginalized":
+        LSST_BBH_PLOT_RUNS.append(_run)
+LSST_BBH_RUN_CONSTRAINT = "|".join(LSST_BBH_RUNS)
 
-def lsst_bbh_fisher(matrix: str) -> str:
-    return str(LSST_BBH_OUTPUT / f"{LSST_BBH_OUTPUT.name}_{matrix}.h5")
-
-
+# Full-response matrices are saved without inversion.
 LSST_BBH_MATRICES = [
-    lsst_bbh_fisher(f"{survey}_{suffix}")
-    for survey in ("gg", "LSST", "GW", "joint")
+    str(LSST_BBH_ROOT / "{run}" / f"{{run}}_{survey}_{suffix}.h5")
+    for survey in LSST_BBH_SURVEYS
     for suffix in [*LSST_BBH_TREATMENTS, "full_response"]
 ]
-# Correlation heatmaps need a stored covariance, so the full-response matrices
-# (saved without inversion) are left out.
 LSST_BBH_COVARIANCE_MATRICES = [
     f"{survey}_{treatment}"
-    for survey in ("gg", "LSST", "GW", "joint")
+    for survey in LSST_BBH_SURVEYS
     for treatment in LSST_BBH_TREATMENTS
 ]
 LSST_BBH_MATRIX_PLOTS = [
-    str(LSST_BBH_OUTPUT / f"correlation_{matrix}{CORNER_FORMAT}")
+    str(LSST_BBH_ROOT / run / f"correlation_{matrix}{CORNER_FORMAT}")
+    for run in LSST_BBH_PLOT_RUNS
     for matrix in LSST_BBH_COVARIANCE_MATRICES
 ]
 LSST_BBH_CORNERS = [
-    str(LSST_BBH_OUTPUT / f"corner_lsst_vs_joint_{treatment}{CORNER_FORMAT}")
+    str(LSST_BBH_ROOT / run / f"corner_lsst_vs_joint_{treatment}{CORNER_FORMAT}")
+    for run in LSST_BBH_PLOT_RUNS
     for treatment in LSST_BBH_TREATMENTS
 ]
 
 
+def lsst_bbh_fisher(run: str, matrix: str) -> str:
+    return str(LSST_BBH_ROOT / run / f"{run}_{matrix}.h5")
+
+
 rule run_lsst_bbh:
-    """Run the v1 LSST/BBH notebook and export its Fisher matrices."""
+    """Run the v1 LSST/BBH notebook for one config and export its Fisher matrices."""
     input:
-        config=str(LSST_BBH_CONFIG),
+        config=str(LSST_BBH_CONFIG_DIR / "{run}.toml"),
         notebook="notebooks/fisher_3x2pt_bbh_fnl.py",
     output:
-        metadata=str(LSST_BBH_OUTPUT / "metadata.json"),
-        spectra=str(LSST_BBH_OUTPUT / "results.h5"),
+        metadata=str(LSST_BBH_ROOT / "{run}" / "metadata.json"),
+        spectra=str(LSST_BBH_ROOT / "{run}" / "results.h5"),
         matrices=LSST_BBH_MATRICES,
+    params:
+        output_dir=lambda wildcards: str(LSST_BBH_ROOT / wildcards.run),
+    wildcard_constraints:
+        run=LSST_BBH_RUN_CONSTRAINT,
     threads: workflow.cores
     shell:
         ANALYSIS_ENV + """
         export MPLBACKEND=Agg
-        $NANNY uv run --active --no-sync --group notebooks python {input.notebook:q} --config {input.config:q}
+        $NANNY uv run --active --no-sync --group notebooks python {input.notebook:q} --config {input.config:q} \
+            --output-dir {params.output_dir:q}
         """
 
 
 rule corner_lsst_bbh:
     """Overlay LSST 3x2pt alone with the LSST 3x2pt + BBH joint forecast."""
     input:
-        lsst=lambda wildcards: lsst_bbh_fisher(f"LSST_{wildcards.treatment}"),
-        joint=lambda wildcards: lsst_bbh_fisher(f"joint_{wildcards.treatment}"),
+        lsst=lambda wildcards: lsst_bbh_fisher(wildcards.run, f"LSST_{wildcards.treatment}"),
+        joint=lambda wildcards: lsst_bbh_fisher(wildcards.run, f"joint_{wildcards.treatment}"),
         config=LSST_BBH_PLOT_CONFIG,
         script=LSST_BBH_PLOT_SCRIPT,
     output:
-        str(LSST_BBH_OUTPUT / f"corner_lsst_vs_joint_{{treatment}}{CORNER_FORMAT}"),
+        str(LSST_BBH_ROOT / "{run}" / f"corner_lsst_vs_joint_{{treatment}}{CORNER_FORMAT}"),
     wildcard_constraints:
+        run=LSST_BBH_RUN_CONSTRAINT,
         treatment="bias_marginalized|bias_fixed",
     shell:
         """
@@ -74,12 +97,13 @@ rule corner_lsst_bbh:
 rule correlation_lsst_bbh:
     """Correlation heatmap (fNL, cosmology, then biases) from one stored covariance."""
     input:
-        matrix=lambda wildcards: lsst_bbh_fisher(wildcards.matrix),
+        matrix=lambda wildcards: lsst_bbh_fisher(wildcards.run, wildcards.matrix),
         config=LSST_BBH_PLOT_CONFIG,
         script=LSST_BBH_PLOT_SCRIPT,
     output:
-        str(LSST_BBH_OUTPUT / f"correlation_{{matrix}}{CORNER_FORMAT}"),
+        str(LSST_BBH_ROOT / "{run}" / f"correlation_{{matrix}}{CORNER_FORMAT}"),
     wildcard_constraints:
+        run=LSST_BBH_RUN_CONSTRAINT,
         matrix="|".join(LSST_BBH_COVARIANCE_MATRICES),
     shell:
         """
@@ -90,15 +114,15 @@ rule correlation_lsst_bbh:
 
 
 rule lsst_bbh_corners:
-    """Generate LSST 3x2pt versus joint cosmology corners for both bias treatments."""
+    """Generate corners and correlation heatmaps for every run with a covariance."""
     input:
         LSST_BBH_CORNERS,
         LSST_BBH_MATRIX_PLOTS,
 
 
 rule lsst_bbh:
-    """Run only the LSST/BBH forecast, its corners and correlation heatmaps."""
+    """Run the LSST/BBH forecast for every selected config, plus its plots."""
     input:
-        str(LSST_BBH_OUTPUT / "metadata.json"),
+        expand(str(LSST_BBH_ROOT / "{run}" / "metadata.json"), run=LSST_BBH_RUNS),
         LSST_BBH_CORNERS,
         LSST_BBH_MATRIX_PLOTS,
