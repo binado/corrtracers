@@ -5,6 +5,7 @@
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
 ### Added
+- `notebooks/fisher_3x2pt_bbh_fnl.py` gains `bphi_treatment` (`fixed`, `marginalized`, `prior`) and `bphi_prior_rel`; inversions are rejected when `F C F` disagrees with `F`. The LSST BBH workflow runs one notebook per `config/lsst_bbh/{run}.toml` via a `{run}` wildcard (`--config lsst_bbh_runs=...`, replacing `lsst_bbh_config`).
 - `notebooks/fisher_3x2pt_bbh_fnl.py` now honours `--config` (previously ignored) and validates its settings with pydantic (`BaseSettings`, unknown keys rejected); `pydantic` is declared in the `notebooks` dependency group.
 - Snakemake rule `correlation_lsst_bbh`: `fimx plot matrix` correlation heatmap of the cosmological parameters from the stored covariance of each LSST/BBH matrix (`gg`, `LSST`, `GW`, `joint` × bias treatment); part of `lsst_bbh` and `all`.
 - `DistanceCounts`: number counts binned in luminosity distance (GW sources). The distribution is fixed in `d_L` and mapped to χ with the traced cosmology, `dN/dχ = n(d_L(χ)) [(1+z) + χ H]`, so the redshift footprint (and the cross-correlation with redshift-binned tracers) responds to H0 and Ω_m (Pedrotti et al. 2025, Eq. 8). Terms keep their redshift-space forms; LSD and distance-space lensing are not implemented. New `Tracer.chi_max(state)` hook sets the model's χ range; `euclid_bbh.py` uses `DistanceCounts` for the BBH bins.

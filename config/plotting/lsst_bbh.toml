@@ -11,7 +11,7 @@ parameters = [
     "cosmo.fNL", "cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c",
     "cosmo.ln1e9As", "cosmo.n_s",
 ]
-bias_families = ["b_g", "b_bbh"]
+bias_families = ["b_g", "b_bbh", "bphi_g", "bphi_bbh"]
 
 [corner]
 parameters = [
