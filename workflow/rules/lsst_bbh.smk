@@ -5,10 +5,8 @@ with LSST_BBH_CONFIG.open("rb") as handle:
     LSST_BBH_SETTINGS = tomllib.load(handle)
 LSST_BBH_OUTPUT = Path(LSST_BBH_SETTINGS["output_dir"])
 LSST_BBH_TREATMENTS = ["bias_marginalized", "bias_fixed"]
-LSST_BBH_PARAMETERS = [
-    "cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c", "cosmo.ln1e9As",
-    "cosmo.n_s", "cosmo.fNL",
-]
+LSST_BBH_PLOT_CONFIG = "config/lsst_bbh_plots.toml"
+LSST_BBH_PLOT_SCRIPT = "workflow/scripts/plot_lsst_bbh.py"
 
 
 def lsst_bbh_fisher(matrix: str) -> str:
@@ -59,45 +57,35 @@ rule corner_lsst_bbh:
     input:
         lsst=lambda wildcards: lsst_bbh_fisher(f"LSST_{wildcards.treatment}"),
         joint=lambda wildcards: lsst_bbh_fisher(f"joint_{wildcards.treatment}"),
+        config=LSST_BBH_PLOT_CONFIG,
+        script=LSST_BBH_PLOT_SCRIPT,
     output:
         str(LSST_BBH_OUTPUT / f"corner_lsst_vs_joint_{{treatment}}{CORNER_FORMAT}"),
     wildcard_constraints:
         treatment="bias_marginalized|bias_fixed",
-    params:
-        parameters=" ".join(f"--parameters {p}" for p in LSST_BBH_PARAMETERS),
     shell:
         """
         export MPLBACKEND=Agg
-        uv run --active --no-sync fimx plot corner \
-            {input.lsst:q} {input.joint:q} \
-            --analysis-label 'LSST 3x2pt only' --analysis-label 'joint (LSST 3x2pt + BBH)' \
-            --missing-params marginalize --inversion-method cholesky \
-            --output-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
+        uv run --active --no-sync python {input.script:q} --config {input.config:q} \
+            corner {input.lsst:q} {input.joint:q} --output-file {output:q}
         """
 
 
 rule correlation_lsst_bbh:
-    """Correlation heatmap of the cosmological parameters from one stored covariance."""
+    """Correlation heatmap (fNL, cosmology, then biases) from one stored covariance."""
     input:
-        lambda wildcards: lsst_bbh_fisher(wildcards.matrix),
+        matrix=lambda wildcards: lsst_bbh_fisher(wildcards.matrix),
+        config=LSST_BBH_PLOT_CONFIG,
+        script=LSST_BBH_PLOT_SCRIPT,
     output:
         str(LSST_BBH_OUTPUT / f"correlation_{{matrix}}{CORNER_FORMAT}"),
     wildcard_constraints:
         matrix="|".join(LSST_BBH_COVARIANCE_MATRICES),
-    params:
-        cosmo=" ".join(LSST_BBH_PARAMETERS),
     shell:
         """
         export MPLBACKEND=Agg
-        # fNL first, then the other cosmological parameters, then any stored biases
-        # (their number depends on the bins, so the list is read from the file).
-        parameters=()
-        while IFS= read -r line; do parameters+=("$line"); done < <(
-            uv run --active --no-sync python workflow/scripts/parameter_args.py \
-                {input:q} --cosmo {params.cosmo}
-        )
-        uv run --active --no-sync fimx plot matrix {input:q} \
-            --output-file {output:q} --figure-dpi {CORNER_DPI} "${{parameters[@]}}"
+        uv run --active --no-sync python {input.script:q} --config {input.config:q} \
+            correlation {input.matrix:q} --output-file {output:q}
         """
 
 

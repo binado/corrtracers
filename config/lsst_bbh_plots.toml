@@ -1,0 +1,23 @@
+# Plot settings for the LSST 3x2pt + BBH workflow (workflow/scripts/plot_lsst_bbh.py).
+# Parameter names are fimx paths; `fimx plot` takes them in the order listed.
+
+[common]
+dpi = 300
+
+[correlation]
+# Shown in this order, followed by whichever bias families the stored matrix holds
+# (the bias-fixed matrices hold none). Bias bins are sorted by index within a family.
+parameters = [
+    "cosmo.fNL", "cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c",
+    "cosmo.ln1e9As", "cosmo.n_s",
+]
+bias_families = ["b_g", "b_bbh"]
+
+[corner]
+parameters = [
+    "cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c", "cosmo.ln1e9As",
+    "cosmo.n_s", "cosmo.fNL",
+]
+analysis_labels = ["LSST 3x2pt only", "joint (LSST 3x2pt + BBH)"]
+missing_params = "marginalize"
+inversion_method = "cholesky"
