@@ -85,7 +85,14 @@ rule correlation_lsst_bbh:
     wildcard_constraints:
         matrix="|".join(LSST_BBH_COVARIANCE_MATRICES),
     params:
-        parameters=" ".join(f"--parameters {p}" for p in LSST_BBH_PARAMETERS),
+        # Bias-marginalized covariances also store the linear biases, whose number
+        # depends on the bins, so omit --parameters to show everything stored.
+        # Bias-fixed ones hold only the cosmological parameters.
+        parameters=lambda wildcards: (
+            ""
+            if wildcards.matrix.endswith("bias_marginalized")
+            else " ".join(f"--parameters {p}" for p in LSST_BBH_PARAMETERS)
+        ),
     shell:
         """
         export MPLBACKEND=Agg
