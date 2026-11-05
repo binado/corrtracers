@@ -36,6 +36,13 @@ rule run_euclid_bbh:
 
 
 
+rule euclid_bbh:
+    """Run the Euclid x BBH baseline and its AA-vs-joint corner."""
+    input:
+        BASELINE_OUTPUT,
+        BASELINE_CORNER,
+
+
 rule corner_aa_joint:
     """Compare the baseline AA and joint constraints."""
     input:
