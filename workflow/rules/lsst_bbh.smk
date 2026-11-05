@@ -5,7 +5,7 @@ with LSST_BBH_CONFIG.open("rb") as handle:
     LSST_BBH_SETTINGS = tomllib.load(handle)
 LSST_BBH_OUTPUT = Path(LSST_BBH_SETTINGS["output_dir"])
 LSST_BBH_TREATMENTS = ["bias_marginalized", "bias_fixed"]
-LSST_BBH_PLOT_CONFIG = "config/lsst_bbh_plots.toml"
+LSST_BBH_PLOT_CONFIG = "config/plotting/lsst_bbh.toml"
 LSST_BBH_PLOT_SCRIPT = "workflow/scripts/plot_lsst_bbh.py"
 
 

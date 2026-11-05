@@ -1,4 +1,4 @@
-"""Draw the LSST 3x2pt + BBH figures with ``fimx plot`` using ``config/lsst_bbh_plots.toml``.
+"""Draw the LSST 3x2pt + BBH figures with ``fimx plot`` using ``config/plotting/lsst_bbh.toml``.
 
 Examples
 --------
@@ -20,17 +20,45 @@ from pathlib import Path
 
 import h5py
 
-DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config" / "lsst_bbh_plots.toml"
+DEFAULT_CONFIG = (
+    Path(__file__).resolve().parents[2] / "config" / "plotting" / "lsst_bbh.toml"
+)
 
 
 def stored_parameters(path: Path) -> list[str]:
-    """Parameter names stored in a Fisher/covariance dataset."""
+    """Read the parameter names stored in a Fisher/covariance dataset.
+
+    Parameters
+    ----------
+    path : Path
+        HDF5 file with a ``row`` dataset of parameter names.
+
+    Returns
+    -------
+    list of str
+        Parameter names in storage order.
+    """
     with h5py.File(path) as handle:
         return [n.decode() if isinstance(n, bytes) else n for n in handle["row"][()]]
 
 
 def correlation_parameters(path: Path, settings: dict) -> list[str]:
-    """Configured parameters present in the file, then its biases family by family."""
+    """Order the parameters of one stored matrix for the correlation heatmap.
+
+    Parameters
+    ----------
+    path : Path
+        HDF5 file holding the matrix.
+    settings : dict
+        The ``[correlation]`` table: ``parameters`` (listed first, if stored)
+        and ``bias_families`` (bias bins follow, sorted by index within each
+        family).
+
+    Returns
+    -------
+    list of str
+        Parameter names to plot, in display order.
+    """
     stored = stored_parameters(path)
     names = [name for name in settings["parameters"] if name in stored]
     for family in settings["bias_families"]:
@@ -43,10 +71,12 @@ def correlation_parameters(path: Path, settings: dict) -> list[str]:
 
 
 def parameter_flags(names: list[str]) -> list[str]:
+    """Expand parameter names into repeated ``--parameters NAME`` CLI tokens."""
     return [token for name in names for token in ("--parameters", name)]
 
 
 def fimx(*args: str | Path | int) -> None:
+    """Run ``fimx plot`` with the given arguments, failing if it exits non-zero."""
     executable = shutil.which("fimx")
     if executable is None:
         raise SystemExit("`fimx` not found on PATH; run through `uv run`.")
@@ -54,6 +84,7 @@ def fimx(*args: str | Path | int) -> None:
 
 
 def main() -> None:
+    """Parse the command line and draw the requested figure."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     sub = parser.add_subparsers(dest="kind", required=True)
