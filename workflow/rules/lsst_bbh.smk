@@ -12,13 +12,24 @@ LSST_BBH_PARAMETERS = [
 
 
 def lsst_bbh_fisher(matrix: str) -> str:
-    return str(LSST_BBH_OUTPUT / f"{LSST_BBH_OUTPUT.name}_{matrix}.nc")
+    return str(LSST_BBH_OUTPUT / f"{LSST_BBH_OUTPUT.name}_{matrix}.h5")
 
 
 LSST_BBH_MATRICES = [
     lsst_bbh_fisher(f"{survey}_{suffix}")
     for survey in ("gg", "LSST", "GW", "joint")
     for suffix in [*LSST_BBH_TREATMENTS, "full_response"]
+]
+# Correlation heatmaps need a stored covariance, so the full-response matrices
+# (saved without inversion) are left out.
+LSST_BBH_COVARIANCE_MATRICES = [
+    f"{survey}_{treatment}"
+    for survey in ("gg", "LSST", "GW", "joint")
+    for treatment in LSST_BBH_TREATMENTS
+]
+LSST_BBH_MATRIX_PLOTS = [
+    str(LSST_BBH_OUTPUT / f"correlation_{matrix}{CORNER_FORMAT}")
+    for matrix in LSST_BBH_COVARIANCE_MATRICES
 ]
 LSST_BBH_CORNERS = [
     str(LSST_BBH_OUTPUT / f"corner_lsst_vs_joint_{treatment}{CORNER_FORMAT}")
@@ -55,11 +66,28 @@ rule corner_lsst_bbh:
         parameters=" ".join(f"--parameters {p}" for p in LSST_BBH_PARAMETERS),
     shell:
         """
-        uv run --active --no-sync fimx plot \
-            --file {input.lsst:q} --file {input.joint:q} \
+        uv run --active --no-sync fimx plot corner \
+            {input.lsst:q} {input.joint:q} \
             --analysis-label 'LSST 3x2pt only' --analysis-label 'joint (LSST 3x2pt + BBH)' \
             --missing-params marginalize --inversion-method cholesky \
-            --figure-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
+            --output-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
+        """
+
+
+rule correlation_lsst_bbh:
+    """Correlation heatmap of the cosmological parameters from one stored covariance."""
+    input:
+        lambda wildcards: lsst_bbh_fisher(wildcards.matrix),
+    output:
+        str(LSST_BBH_OUTPUT / f"correlation_{{matrix}}{CORNER_FORMAT}"),
+    wildcard_constraints:
+        matrix="|".join(LSST_BBH_COVARIANCE_MATRICES),
+    params:
+        parameters=" ".join(f"--parameters {p}" for p in LSST_BBH_PARAMETERS),
+    shell:
+        """
+        uv run --active --no-sync fimx plot matrix {input:q} \
+            --output-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
         """
 
 
@@ -67,10 +95,12 @@ rule lsst_bbh_corners:
     """Generate LSST 3x2pt versus joint cosmology corners for both bias treatments."""
     input:
         LSST_BBH_CORNERS,
+        LSST_BBH_MATRIX_PLOTS,
 
 
 rule lsst_bbh:
-    """Run only the LSST/BBH forecast and its LSST 3x2pt versus joint corners."""
+    """Run only the LSST/BBH forecast, its corners and correlation heatmaps."""
     input:
         str(LSST_BBH_OUTPUT / "metadata.json"),
         LSST_BBH_CORNERS,
+        LSST_BBH_MATRIX_PLOTS,

@@ -50,7 +50,7 @@ if not CONFIGS:
 OUTPUTS = {cfg.stem: output_metadata(cfg, OUTPUT_ROOT) for cfg in CONFIGS}
 
 def fisher_file(name: str, matrix: str = FISHER_MATRIX) -> str:
-    return str(OUTPUT_ROOT / name / f"{name}_{matrix}.nc")
+    return str(OUTPUT_ROOT / name / f"{name}_{matrix}.h5")
 
 
 if BASELINE not in OUTPUTS:
@@ -75,9 +75,9 @@ rule run_euclid_bbh:
         "config/euclid-bbh-sweep/{name}.toml",
     output:
         "outputs/euclid_bbh_sweep_v1/{name}/metadata.json",
-        # The Fisher matrix in fimx's NetCDF format, for fimx plot.
-        f"outputs/euclid_bbh_sweep_v1/{{name}}/{{name}}_{FISHER_MATRIX}.nc",
-        "outputs/euclid_bbh_sweep_v1/{name}/{name}_AA.nc",
+        # The Fisher matrix in fimx HDF5 format, for fimx plot.
+        f"outputs/euclid_bbh_sweep_v1/{{name}}/{{name}}_{FISHER_MATRIX}.h5",
+        "outputs/euclid_bbh_sweep_v1/{name}/{name}_AA.h5",
     # Each analysis job takes the full core allotment, so these jobs run one
     # at a time and use all cores requested with --cores.
     threads: workflow.cores
@@ -112,10 +112,10 @@ rule corner_cosmo:
         ),
     shell:
         """
-        uv run --active --no-sync fimx plot \
-            --file {input.baseline:q} --file {input.variation:q} \
+        uv run --active --no-sync fimx plot corner \
+            {input.baseline:q} {input.variation:q} \
             --analysis-label {BASELINE:q} --analysis-label {wildcards.name:q} \
-            --figure-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
+            --output-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
         """
 
 
@@ -135,8 +135,8 @@ rule corner_aa_joint:
         ),
     shell:
         """
-        uv run --active --no-sync fimx plot \
-            --file {input.aa:q} --file {input.joint:q} \
+        uv run --active --no-sync fimx plot corner \
+            {input.aa:q} {input.joint:q} \
             --analysis-label gg --analysis-label joint \
-            --figure-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
+            --output-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
         """

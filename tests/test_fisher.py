@@ -251,7 +251,7 @@ def test_matching_selects_names_by_glob() -> None:
     assert ct.matching(names, "nothing*") == []
 
 
-def test_to_fimx_labels_matrix_and_roundtrips_netcdf(
+def test_to_fimx_labels_matrix_and_roundtrips_hdf5(
     cl_fn: ClFn, theta: dict, tmp_path
 ) -> None:
     fimx = pytest.importorskip("fimx")
@@ -262,7 +262,7 @@ def test_to_fimx_labels_matrix_and_roundtrips_netcdf(
     fiducials = xr.DataArray(
         np.asarray(ravel_pytree(theta)[0]), dims="row", coords={"row": list(names)}
     )
-    path = tmp_path / "forecast.nc"
+    path = tmp_path / "forecast.h5"
     fimx.dataset(F, {"fiducials": fiducials}).to_netcdf(path, engine="h5netcdf")
     loaded = xr.load_dataset(path, engine="h5netcdf")
     np.testing.assert_array_equal(loaded["fisher"].values, F.values)

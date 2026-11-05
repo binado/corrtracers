@@ -503,9 +503,9 @@ nothing (which raises).
   (optional, Python >= 3.12): `ct.to_fimx(F, names)` gives a labelled
   `xarray.DataArray`; then `fimx.fix`, `fimx.marginalize`, `fimx.combine` with
   `fimx.gaussian_prior`, `fimx.inv` and `fimx.errors`. These take explicit names;
-  `ct.matching(names, *globs)` resolves `fnmatch` globs. I/O is NetCDF:
+  `ct.matching(names, *globs)` resolves `fnmatch` globs. I/O is HDF5 (`.h5`; the extension is free):
   `fimx.io.save_dataset(path, F, fiducials=...)`, and
-  `fimx plot --file a.nc --file b.nc` (extra `fimx[cli]`) overlays forecasts (it needs `fiducials`).
+  `fimx plot corner a.h5 b.h5` (extras `fimx[cli,plotting]`) overlays forecasts (it needs `fiducials`), and `fimx plot matrix a.h5` draws the correlation heatmap of a stored covariance.
 
 ### 5.9 Likelihood
 
