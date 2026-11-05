@@ -85,19 +85,19 @@ rule correlation_lsst_bbh:
     wildcard_constraints:
         matrix="|".join(LSST_BBH_COVARIANCE_MATRICES),
     params:
-        # Bias-marginalized covariances also store the linear biases, whose number
-        # depends on the bins, so omit --parameters to show everything stored.
-        # Bias-fixed ones hold only the cosmological parameters.
-        parameters=lambda wildcards: (
-            ""
-            if wildcards.matrix.endswith("bias_marginalized")
-            else " ".join(f"--parameters {p}" for p in LSST_BBH_PARAMETERS)
-        ),
+        cosmo=" ".join(LSST_BBH_PARAMETERS),
     shell:
         """
         export MPLBACKEND=Agg
+        # fNL first, then the other cosmological parameters, then any stored biases
+        # (their number depends on the bins, so the list is read from the file).
+        parameters=()
+        while IFS= read -r line; do parameters+=("$line"); done < <(
+            uv run --active --no-sync python workflow/scripts/parameter_args.py \
+                {input:q} --cosmo {params.cosmo}
+        )
         uv run --active --no-sync fimx plot matrix {input:q} \
-            --output-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
+            --output-file {output:q} --figure-dpi {CORNER_DPI} "${{parameters[@]}}"
         """
 
 
