@@ -47,9 +47,11 @@
 # %%
 from __future__ import annotations
 
+import builtins
 import hashlib
 import json
 import logging
+import os
 import subprocess
 import tomllib
 from dataclasses import asdict, dataclass, replace
@@ -57,6 +59,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
+
+# A Python script run should not wait for plot windows; Jupyter retains its
+# interactive backend. An explicitly selected backend is still respected.
+if __name__ == "__main__" and not hasattr(builtins, "get_ipython"):
+    os.environ.setdefault("MPLBACKEND", "Agg")
 
 import fimx
 import fimx.io

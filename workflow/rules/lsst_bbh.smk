@@ -49,6 +49,7 @@ rule run_lsst_bbh:
     threads: workflow.cores
     shell:
         ANALYSIS_ENV + """
+        export MPLBACKEND=Agg
         $NANNY uv run --active --no-sync --group notebooks python {input.notebook:q} --config {input.config:q}
         """
 
@@ -66,6 +67,7 @@ rule corner_lsst_bbh:
         parameters=" ".join(f"--parameters {p}" for p in LSST_BBH_PARAMETERS),
     shell:
         """
+        export MPLBACKEND=Agg
         uv run --active --no-sync fimx plot corner \
             {input.lsst:q} {input.joint:q} \
             --analysis-label 'LSST 3x2pt only' --analysis-label 'joint (LSST 3x2pt + BBH)' \
@@ -86,6 +88,7 @@ rule correlation_lsst_bbh:
         parameters=" ".join(f"--parameters {p}" for p in LSST_BBH_PARAMETERS),
     shell:
         """
+        export MPLBACKEND=Agg
         uv run --active --no-sync fimx plot matrix {input:q} \
             --output-file {output:q} --figure-dpi {CORNER_DPI} {params.parameters}
         """
