@@ -843,8 +843,8 @@ uncertainties[~uncertainties["parameter"].str.startswith("b_")]
 # ## Outputs
 #
 # `results.h5` holds the spectra, with the settings in its
-# attributes. Each Fisher matrix is its own NetCDF file,
-# `<output_dir name>_<label>.nc`, written with `fimx.io.save_dataset` (`fisher`,
+# attributes. Each Fisher matrix is its own HDF5 file,
+# `<output_dir name>_<label>.h5`, written with `fimx.io.save_dataset` (`fisher`,
 # `covariance` and `fiducials`); the Snakefile labels `fimx plot` overlays with
 # `--analysis-label`. The `fimx.inv` diagnostics of each matrix go
 # to `metadata.json`, which is written last: the Snakefile treats it as the
@@ -923,7 +923,7 @@ fiducials = xr.DataArray(
 )
 for label, result in fisher_results.items():
     fimx.io.save_dataset(
-        settings.output_dir / f"{settings.output_dir.name}_{label}.nc",
+        settings.output_dir / f"{settings.output_dir.name}_{label}.h5",
         result,
         covariance=covariances[label],
         fiducials=fiducials.sel(row=result.row),

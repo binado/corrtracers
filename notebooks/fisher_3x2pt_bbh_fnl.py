@@ -1029,12 +1029,12 @@ if settings.make_plots:
 # %% [markdown]
 # ## Exports: labeled Fisher matrices
 #
-# NetCDF files preserve fiducials, LaTeX labels and successful Cholesky covariances. Full-response matrices are saved separately without inversion.
+# HDF5 files preserve fiducials, LaTeX labels and successful Cholesky covariances. Full-response matrices are saved separately without inversion.
 
 # %%
 for label, matrix in matrices.items():
     fimx.io.save_dataset(
-        directory / f"{directory.name}_{label}.nc",
+        directory / f"{directory.name}_{label}.h5",
         matrix,
         covariance=covariances[label],
         fiducials=fiducials.sel(row=matrix.row),
@@ -1042,7 +1042,7 @@ for label, matrix in matrices.items():
     )
 for label, matrix in full.items():
     fimx.io.save_dataset(
-        directory / f"{directory.name}_{label}_full_response.nc",
+        directory / f"{directory.name}_{label}_full_response.h5",
         matrix,
         fiducials=fiducials.sel(row=matrix.row),
         labels=[latex_label(name) for name in matrix.row.values.tolist()],

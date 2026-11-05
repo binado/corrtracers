@@ -74,6 +74,7 @@ localrules:
     lsst_bbh,
     lsst_bbh_corners,
     corner_lsst_bbh,
+    correlation_lsst_bbh,
 
 
 include: "workflow/rules/euclid_bbh.smk"
@@ -90,3 +91,4 @@ rule all:
         list(FNL_OUTPUTS.values()),
         FNL_SIGMA_SUMMARY,
         LSST_BBH_CORNERS,
+        LSST_BBH_MATRIX_PLOTS,
