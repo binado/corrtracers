@@ -21,7 +21,8 @@
 # `config/fisher_3x2pt_bbh_fnl.toml` respectively.
 #
 # ```bash
-# uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py
+# uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py \
+#     --config config/fisher_3x2pt_bbh_fnl_v1.toml
 # ```
 #
 # Table densities set noise directly: selecting and normalizing a window never
@@ -47,6 +48,7 @@
 # %%
 from __future__ import annotations
 
+import argparse
 import builtins
 import hashlib
 import json
@@ -54,7 +56,7 @@ import logging
 import os
 import subprocess
 import tomllib
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -75,6 +77,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from jax.flatten_util import ravel_pytree
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from scipy.integrate import cumulative_trapezoid
 from scipy.special import erf
 
@@ -103,9 +107,35 @@ LIMITATIONS = [
 
 
 # %%
-@dataclass(frozen=True)
-class Settings:
-    """Static notebook configuration; no finite-difference forecast settings."""
+DEFAULT_CONFIG = ROOT / "config/fisher_3x2pt_bbh_fnl_v1.toml"
+
+
+class Settings(BaseSettings):
+    """Static notebook configuration; no finite-difference forecast settings.
+
+    Read from a TOML file (``--config``, default
+    ``config/fisher_3x2pt_bbh_fnl_v1.toml``). Unknown keys and out-of-range
+    values raise a ``ValidationError``.
+
+    Parameters
+    ----------
+    setup : {1, 2, 3}
+        GW survey setup of Table 3.
+    integrator : {"limber", "fftlog"}
+        Angular power spectrum integrator.
+    n_z, n_chi, n_k : int
+        Grid sizes; at least 32 nodes each.
+    f_sky_lsst : float
+        LSST sky fraction, in ``(0, 1]``.
+    ell_min_lsst : int
+        Minimum LSST multipole, in ``[2, 217]``.
+    validation_ell_max : int or None
+        Smoke-test multipole cap; must retain some LSST modes (>= 50).
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="LSST_BBH_", extra="forbid", frozen=True
+    )
 
     setup: Literal[1, 2, 3] = 3
     output_dir: str = "outputs/lsst_bbh_v1"
@@ -115,11 +145,11 @@ class Settings:
     sigma8: float = 0.8
     n_s: float = 0.963
     fNL: float = 0.0
-    f_sky_lsst: float = 0.3466
-    ell_min_lsst: int = 50
-    n_z: int = 2048
-    n_chi: int = 2048
-    n_k: int = 512
+    f_sky_lsst: float = Field(0.3466, gt=0, le=1)
+    ell_min_lsst: int = Field(50, ge=2, le=217)
+    n_z: int = Field(2048, ge=32)
+    n_chi: int = Field(2048, ge=32)
+    n_k: int = Field(512, ge=32)
     ell_batch_size: int = 8
     integrator: Literal["limber", "fftlog"] = "limber"
     fftlog_bias: float = -0.3
@@ -132,26 +162,28 @@ class Settings:
     fisher: bool = True
     make_plots: bool = True
     # Explicit smoke-test cap only; production uses all table multipoles.
-    validation_ell_max: int | None = None
+    validation_ell_max: int | None = Field(None, ge=50)
 
-    def __post_init__(self):
-        if self.setup not in (1, 2, 3) or self.integrator not in ("limber", "fftlog"):
-            raise ValueError("setup must be 1/2/3 and integrator limber/fftlog")
-        if min(self.n_z, self.n_chi, self.n_k) < 32:
-            raise ValueError("Use at least 32 grid nodes")
-        if not 0 < self.f_sky_lsst <= 1 or not 2 <= self.ell_min_lsst <= 217:
-            raise ValueError("Require 0 < f_sky_lsst <= 1 and 2 <= ell_min_lsst <= 217")
-        if self.validation_ell_max is not None and self.validation_ell_max < 50:
-            raise ValueError("Validation cap must retain some LSST modes (>=50)")
+    @classmethod
+    def from_toml(cls, path: str | Path) -> Settings:
+        with Path(path).open("rb") as f:
+            return cls.model_validate(tomllib.load(f))
+
+    @classmethod
+    def from_cli(cls, args: Sequence[str] | None = None) -> Settings:
+        parser = argparse.ArgumentParser(add_help=False)
+        parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+        parsed, _ = parser.parse_known_args(args=args)
+        logger.info("Loading settings from %s", parsed.config)
+        return cls.from_toml(parsed.config)
 
 
 # %%
-with (ROOT / "config/fisher_3x2pt_bbh_fnl_v1.toml").open("rb") as stream:
-    settings = Settings(**tomllib.load(stream))
+settings = Settings.from_cli()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 directory = Path(settings.output_dir)
 directory.mkdir(parents=True, exist_ok=True)
-settings_json = json.dumps(asdict(settings), sort_keys=True)
+settings_json = json.dumps(settings.model_dump(mode="json"), sort_keys=True)
 config_hash = hashlib.sha256(settings_json.encode()).hexdigest()[:12]
 run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "_" + config_hash
 logger.info("Building setup %s (%s)", settings.setup, run_id)
@@ -867,7 +899,7 @@ if settings.make_plots and not uncertainties.empty:
 
 # %%
 if settings.make_plots:
-    paper_settings = replace(settings, setup=3)
+    paper_settings = settings.model_copy(update={"setup": 3})
     paper_z, paper_bins, paper_windows = prepare_windows(paper_settings, state)
     paper_tracers = build_tracers(paper_settings, paper_z, paper_bins, paper_windows)
     paper = dict(z=paper_z, windows=paper_windows)
@@ -1104,7 +1136,7 @@ metadata = dict(
     run_id=run_id,
     config_hash=config_hash,
     created_at=datetime.now(UTC).isoformat(),
-    settings=asdict(settings),
+    settings=settings.model_dump(mode="json"),
     git_commit=git_commit,
     git_dirty=bool(git_status),
     source="https://arxiv.org/pdf/2312.16289",
