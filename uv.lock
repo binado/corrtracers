@@ -544,6 +544,7 @@ notebooks = [
     { name = "nbconvert" },
     { name = "pandas" },
     { name = "pyccl" },
+    { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
 
@@ -583,6 +584,7 @@ notebooks = [
     { name = "nbconvert", specifier = ">=7.16.6,<8" },
     { name = "pandas", specifier = ">=3.0.1,<4" },
     { name = "pyccl", specifier = ">=3.3.0,<4" },
+    { name = "pydantic", specifier = ">=2.13,<3" },
     { name = "pydantic-settings", specifier = ">=2.15.0,<3" },
 ]
 

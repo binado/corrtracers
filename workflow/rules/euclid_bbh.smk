@@ -28,7 +28,7 @@ rule run_euclid_bbh:
         # storage-local-copies the cwd is a node-local copy of this job's
         # inputs and has no pyproject.toml, so plain `uv run` cannot resolve
         # a project and ignores VIRTUAL_ENV. --group notebooks is the group
-        # this analysis imports (camb, h5py, pandas, pydantic-settings). Under --no-sync it is
+        # this analysis imports (camb, h5py, pandas, pydantic). Under --no-sync it is
         # not installed on the fly, so the venv must already include it
         # (`uv sync --group notebooks`).
         $NANNY uv run --active --no-sync --group notebooks python notebooks/euclid_bbh.py --config {input:q}
