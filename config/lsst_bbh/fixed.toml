@@ -2,7 +2,7 @@
 # Run: snakemake lsst_bbh --config lsst_bbh_runs=fixed  (output dir comes from the workflow, or --output-dir)
 # Finite-difference step/active settings from the legacy config are removed.
 # All cosmological parameters and independent biases/responses enter autodiff.
-setup = 3
+bbh_setup = 3
 bphi_treatment = "fixed"
 fNL = 0.0
 h = 0.71

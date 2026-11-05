@@ -1,9 +1,9 @@
 # LSST 3x2pt + BBH: run independently with `snakemake lsst_bbh`.
 #
-# One run per config/lsst_bbh/{run}.toml, differing in the treatment of the PNG
-# responses bphi (fixed, flat-marginalized, Gaussian prior). Select runs with
-# --config lsst_bbh_runs=fixed,prior (default: all). The output directory
-# outputs/lsst_bbh/{run} is passed to the notebook via --output-dir.
+# One run per config/lsst_bbh/{run}.toml, varying the BBH setup or the PNG
+# response treatment. Select runs with --config lsst_bbh_runs=setup-1,setup-2
+# (all runs are selected by default). The workflow passes outputs/lsst_bbh/{run}
+# to the notebook via --output-dir.
 LSST_BBH_CONFIG_DIR = Path("config/lsst_bbh")
 LSST_BBH_ROOT = Path("outputs/lsst_bbh")
 _runs = config.get("lsst_bbh_runs") or sorted(
