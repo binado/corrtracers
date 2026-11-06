@@ -21,3 +21,12 @@ parameters = [
 analysis_labels = ["LSST 3x2pt only", "joint (LSST 3x2pt + BBH)"]
 missing_params = "marginalize"
 inversion_method = "cholesky"
+
+[table]
+# Marginalized errors from a stored covariance, as a LaTeX table (`fimx table`).
+parameters = [
+    "cosmo.fNL", "cosmo.h", "cosmo.Omega_b", "cosmo.Omega_c",
+    "cosmo.ln1e9As", "cosmo.n_s",
+]
+significant_digits = 2
+fiducials = true
