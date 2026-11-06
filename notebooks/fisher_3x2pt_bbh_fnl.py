@@ -77,7 +77,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from jax.flatten_util import ravel_pytree
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from scipy.integrate import cumulative_trapezoid
 from scipy.special import erf
@@ -121,8 +121,9 @@ class Settings(BaseSettings):
 
     Parameters
     ----------
-    setup : {1, 2, 3}
-        GW survey setup of Table 3.
+    bbh_setup : {1, 2, 3}
+        Cumulative GW survey setup from Table 3. Defaults to 3. Older
+        TOMLs may use ``setup``. If both keys are set, ``bbh_setup`` takes precedence.
     integrator : {"limber", "fftlog"}
         Angular power spectrum integrator.
     n_z, n_chi, n_k : int
@@ -144,10 +145,12 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_prefix="LSST_BBH_", extra="forbid", frozen=True
+        env_prefix="LSST_BBH_", env_prefix_target="all", extra="forbid", frozen=True
     )
 
-    setup: Literal[1, 2, 3] = 3
+    bbh_setup: int = Field(
+        3, strict=True, ge=1, le=3, validation_alias=AliasChoices("bbh_setup", "setup")
+    )
     output_dir: str = "outputs/lsst_bbh"
     h: float = 0.71
     Omega_b: float = 0.0448
@@ -185,6 +188,8 @@ class Settings(BaseSettings):
     @classmethod
     def from_toml(cls, path: str | Path, **overrides: Any) -> Settings:
         """Validate a TOML file, with keyword ``overrides`` taking precedence."""
+        if "setup" in overrides:
+            overrides.setdefault("bbh_setup", overrides.pop("setup"))
         with Path(path).open("rb") as f:
             return cls.model_validate({**tomllib.load(f), **overrides})
 
@@ -210,7 +215,7 @@ directory.mkdir(parents=True, exist_ok=True)
 settings_json = json.dumps(settings.model_dump(mode="json"), sort_keys=True)
 config_hash = hashlib.sha256(settings_json.encode()).hexdigest()[:12]
 run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "_" + config_hash
-logger.info("Building setup %s (%s)", settings.setup, run_id)
+logger.info("Building BBH setup %s (%s)", settings.bbh_setup, run_id)
 
 
 # %% [markdown]
@@ -362,16 +367,16 @@ def prepare_windows(s: Settings, state):
     gw_host = sfr * chi**2 / np.asarray(state.H(host_z)) / (1 + host_z)
     lens_edges = np.r_[0.205, (LENS[:-1, 0] + LENS[1:, 0]) / 2, 1.195]
     source_edges = quantile_edges(host_z, source_host, 0, 4, 5)
-    n_gw = {1: 3, 2: 12, 3: 19}[s.setup]
-    blocks = [(0, 0.5, 3), (0.4, 1.3, 9), (1.3, 3, 7)][: s.setup]
+    n_gw = {1: 3, 2: 12, 3: 19}[s.bbh_setup]
+    blocks = [(0, 0.5, 3), (0.4, 1.3, 9), (1.3, 3, 7)][: s.bbh_setup]
     edges = [quantile_edges(host_z, gw_host, lo, hi, n) for lo, hi, n in blocks]
     gw_edges = [(a, b) for edge in edges for a, b in zip(edge[:-1], edge[1:])]
     gw_density = np.r_[np.full(3, 1.14e-5), np.full(9, 1.6e-5), np.full(7, 4.2e-5)][
         :n_gw
-    ] * 10 ** (s.setup - 1)
-    gw_lmax = np.full(n_gw, {1: 29, 2: 59, 3: 89}[s.setup])
+    ] * 10 ** (s.bbh_setup - 1)
+    gw_lmax = np.full(n_gw, {1: 29, 2: 59, 3: 89}[s.bbh_setup])
     gw_lmax[12:] = 56
-    fractional_error = 0.05 if s.setup == 3 else 0.13
+    fractional_error = 0.05 if s.bbh_setup == 3 else 0.13
     chi = np.asarray(state.chi(z))
     sigma_gw = (
         fractional_error * (1 + z) * chi / (chi + (1 + z) / np.asarray(state.H(z)))
@@ -972,7 +977,7 @@ if settings.make_plots and not uncertainties.empty:
 
 # %%
 if settings.make_plots:
-    paper_settings = settings.model_copy(update={"setup": 3})
+    paper_settings = settings.model_copy(update={"bbh_setup": 3})
     paper_z, paper_bins, paper_windows = prepare_windows(paper_settings, state)
     paper_tracers = build_tracers(paper_settings, paper_z, paper_bins, paper_windows)
     paper = dict(z=paper_z, windows=paper_windows)
