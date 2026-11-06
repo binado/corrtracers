@@ -552,7 +552,7 @@ notebooks = [
 requires-dist = [
     { name = "cosmopower-jax", marker = "extra == 'emulator'" },
     { name = "fftloggin", specifier = ">=0.6" },
-    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12' and extra == 'fimx'", specifier = ">=0.5" },
+    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12' and extra == 'fimx'", specifier = ">=0.6" },
     { name = "jax", specifier = ">=0.10" },
     { name = "numpy", specifier = ">=2" },
 ]
@@ -561,7 +561,7 @@ provides-extras = ["emulator", "fimx"]
 [package.metadata.requires-dev]
 dev = [
     { name = "cosmopower-jax", specifier = ">=0.5.8" },
-    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12'", specifier = ">=0.5" },
+    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12'", specifier = ">=0.6" },
     { name = "interpax", specifier = ">=0.3.15" },
     { name = "ipykernel", specifier = ">=7.4.0" },
     { name = "matplotlib", specifier = ">=3.10.9" },
@@ -575,7 +575,7 @@ dev = [
 notebooks = [
     { name = "blackjax", specifier = ">=1.6.2" },
     { name = "camb", specifier = ">=1.6.5,<2" },
-    { name = "fimx", extras = ["cli", "plotting"], marker = "python_full_version >= '3.12'", specifier = ">=0.5" },
+    { name = "fimx", extras = ["cli", "plotting"], marker = "python_full_version >= '3.12'", specifier = ">=0.6" },
     { name = "getdist", specifier = ">=1.7.7" },
     { name = "h5py", specifier = ">=3.16.0,<4" },
     { name = "ipython", specifier = ">=9.13.0" },
@@ -729,21 +729,22 @@ wheels = [
 
 [[package]]
 name = "fimx"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "xarray" },
     { name = "xarray-einstats" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5c/e9/28630b7d975a6092c524044918357e37eb4ec5282453d971f3905e226c0e/fimx-0.5.0.tar.gz", hash = "sha256:481e48f05b1a5dd0ace498a22476563e250944ae7ce7f7f2662aaaf1f341b268", size = 27694, upload-time = "2026-11-05T03:13:59.662Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c5/fd/a9ec43d7dc02873a6cac15976666e9f3d423ba7270f910c82bd41d000697/fimx-0.6.0.tar.gz", hash = "sha256:f0ca575e40fc59b96e97ee7e847c933367d0a321bfcf8ef1632d236a00e85667", size = 29788, upload-time = "2026-11-06T12:49:58.281Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/91/f7/32ec0e2cea69064416d1206f61f19515ca2b51bb4af6e02a12c199d1cfdb/fimx-0.5.0-py3-none-any.whl", hash = "sha256:a256333408535f98dc6ad1733b9e04399a6305877aa6eea82135b37ba57c5989", size = 35738, upload-time = "2026-11-05T03:13:58.374Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/29/fd15c24630dd417fe02eb78e05fc092716d184e9320297dcea74b775135f/fimx-0.6.0-py3-none-any.whl", hash = "sha256:6f052369088f383d652e7629af3a709ba93bcc7e007fbc9194320bd4a1fab0de", size = 39062, upload-time = "2026-11-06T12:49:57.07Z" },
 ]
 
 [package.optional-dependencies]
 cli = [
     { name = "h5netcdf", extra = ["h5py"] },
+    { name = "jinja2" },
     { name = "typer" },
 ]
 io = [

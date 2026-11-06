@@ -1,4 +1,4 @@
-"""Draw the LSST 3x2pt + BBH figures with ``fimx plot`` using ``config/plotting/lsst_bbh.toml``.
+"""Draw the LSST 3x2pt + BBH figures and tables with ``fimx`` using ``config/plotting/lsst_bbh.toml``.
 
 Examples
 --------
@@ -9,6 +9,10 @@ Correlation heatmap of one stored covariance::
 Corner overlay of several matrices (labels come from the config)::
 
     python plot_lsst_bbh.py corner lsst.h5 joint.h5 -o corner.pdf
+
+LaTeX table of the marginalized errors of one stored covariance::
+
+    python plot_lsst_bbh.py table matrix.h5 -o errors.tex
 """
 
 import argparse
@@ -75,12 +79,20 @@ def parameter_flags(names: list[str]) -> list[str]:
     return [token for name in names for token in ("--parameters", name)]
 
 
-def fimx(*args: str | Path | int) -> None:
-    """Run ``fimx plot`` with the given arguments, failing if it exits non-zero."""
+def fimx(command: str, *args: str | Path | int) -> None:
+    """Run ``fimx <command>`` with the given arguments, failing if it exits non-zero.
+
+    Parameters
+    ----------
+    command : str
+        Command group and name, e.g. ``"plot corner"`` or ``"table"``.
+    *args : str, Path or int
+        Remaining command-line tokens.
+    """
     executable = shutil.which("fimx")
     if executable is None:
         raise SystemExit("`fimx` not found on PATH; run through `uv run`.")
-    subprocess.run([executable, "plot", *map(str, args)], check=True)
+    subprocess.run([executable, *command.split(), *map(str, args)], check=True)
 
 
 def main() -> None:
@@ -88,7 +100,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     sub = parser.add_subparsers(dest="kind", required=True)
-    for kind in ("correlation", "corner"):
+    for kind in ("correlation", "corner", "table"):
         p = sub.add_parser(kind)
         p.add_argument("files", nargs="+" if kind == "corner" else 1, type=Path)
         p.add_argument("-o", "--output-file", required=True, type=Path)
@@ -96,6 +108,22 @@ def main() -> None:
 
     with args.config.open("rb") as handle:
         config = tomllib.load(handle)
+
+    if args.kind == "table":
+        table = config["table"]
+        (path,) = args.files
+        fimx(
+            "table",
+            path,
+            "--output-file",
+            args.output_file,
+            "--significant-digits",
+            table["significant_digits"],
+            "--fiducials" if table["fiducials"] else "--no-fiducials",
+            *parameter_flags(table["parameters"]),
+        )
+        return
+
     common = [
         "--output-file",
         args.output_file,
@@ -106,7 +134,7 @@ def main() -> None:
     if args.kind == "correlation":
         (path,) = args.files
         names = correlation_parameters(path, config["correlation"])
-        fimx("matrix", path, *common, *parameter_flags(names))
+        fimx("plot matrix", path, *common, *parameter_flags(names))
     else:
         corner = config["corner"]
         labels = [
@@ -115,7 +143,7 @@ def main() -> None:
             for flag in ("--analysis-label", label)
         ]
         fimx(
-            "corner",
+            "plot corner",
             *args.files,
             *labels,
             "--missing-params",

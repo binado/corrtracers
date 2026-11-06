@@ -41,6 +41,11 @@ LSST_BBH_MATRIX_PLOTS = [
     for run in LSST_BBH_PLOT_RUNS
     for matrix in LSST_BBH_COVARIANCE_MATRICES
 ]
+LSST_BBH_TABLES = [
+    str(LSST_BBH_ROOT / run / f"errors_{matrix}.tex")
+    for run in LSST_BBH_PLOT_RUNS
+    for matrix in LSST_BBH_COVARIANCE_MATRICES
+]
 LSST_BBH_CORNERS = [
     str(LSST_BBH_ROOT / run / f"corner_lsst_vs_joint_{treatment}{CORNER_FORMAT}")
     for run in LSST_BBH_PLOT_RUNS
@@ -113,11 +118,30 @@ rule correlation_lsst_bbh:
         """
 
 
+rule table_lsst_bbh:
+    """LaTeX table of marginalized errors from one stored covariance."""
+    input:
+        matrix=lambda wildcards: lsst_bbh_fisher(wildcards.run, wildcards.matrix),
+        config=LSST_BBH_PLOT_CONFIG,
+        script=LSST_BBH_PLOT_SCRIPT,
+    output:
+        str(LSST_BBH_ROOT / "{run}" / "errors_{matrix}.tex"),
+    wildcard_constraints:
+        run=LSST_BBH_RUN_CONSTRAINT,
+        matrix="|".join(LSST_BBH_COVARIANCE_MATRICES),
+    shell:
+        """
+        uv run --active --no-sync python {input.script:q} --config {input.config:q} \
+            table {input.matrix:q} --output-file {output:q}
+        """
+
+
 rule lsst_bbh_corners:
-    """Generate corners and correlation heatmaps for every run with a covariance."""
+    """Generate corners, correlation heatmaps and error tables for every run with a covariance."""
     input:
         LSST_BBH_CORNERS,
         LSST_BBH_MATRIX_PLOTS,
+        LSST_BBH_TABLES,
 
 
 rule lsst_bbh:
@@ -126,3 +150,4 @@ rule lsst_bbh:
         expand(str(LSST_BBH_ROOT / "{run}" / "metadata.json"), run=LSST_BBH_RUNS),
         LSST_BBH_CORNERS,
         LSST_BBH_MATRIX_PLOTS,
+        LSST_BBH_TABLES,
