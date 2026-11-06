@@ -118,7 +118,9 @@ reports failed inversions and has no covariance-based plots.
 
 Choose `bbh_setup = 1`, `2`, or `3` for 3, 12, or 19 cumulative BBH bins.
 Setup 3 is the default. The `setup-1` and `setup-2` runs use the same settings
-as `fixed` apart from the BBH setup. The workflow passes `outputs/lsst_bbh/<run>`
+as `fixed` apart from the BBH setup. The `rate-1e5` run uses setup 3 with
+`bbh_rate_per_year = 1e5`, rescaling the Table 3 densities from the paper's
+`1e6` detections per year (`None` keeps the paper rate). The workflow passes `outputs/lsst_bbh/<run>`
 via `--output-dir`. For standalone runs, the output directory can also be set
 in the TOML. Use `ell_min_lsst` to override the LSST lower cut.
 Set `make_plots = false` or `fisher = false` for spectra-only runs.

@@ -90,6 +90,9 @@ ROOT = Path(__file__).resolve().parents[1] if "__file__" in globals() else Path.
 if not (ROOT / "config").is_dir():
     ROOT = ROOT.parent
 ARCMIN2_SR = (np.pi / (180 * 60)) ** 2
+# Detections per year assumed by the paper for each GW setup (Sec. 3.2); Table 3
+# densities correspond to these rates over ten years.
+PAPER_BBH_RATE = {1: 1e4, 2: 1e5, 3: 1e6}
 LIMITATIONS = [
     "Linear CosmoPower-JAX power, massless neutrinos, flat LCDM; paper uses Halofit.",
     "Lens edges inferred from table centers despite equipopulation wording and varying densities.",
@@ -142,6 +145,10 @@ class Settings(BaseSettings):
     bphi_prior_rel : float or None
         Gaussian prior width as a fraction of ``|bphi|`` per bin; required for
         (and only allowed with) ``bphi_treatment = "prior"``.
+    bbh_rate_per_year : float or None
+        BBH detections per year. ``None`` keeps the paper's rate for the setup
+        (``PAPER_BBH_RATE``). Table 3 densities are rescaled linearly, so the
+        windows and their relative counts are unchanged; only shot noise moves.
     """
 
     model_config = SettingsConfigDict(
@@ -178,6 +185,7 @@ class Settings(BaseSettings):
     validation_ell_max: int | None = Field(None, ge=50)
     bphi_treatment: Literal["fixed", "marginalized", "prior"] = "fixed"
     bphi_prior_rel: float | None = Field(None, gt=0)
+    bbh_rate_per_year: float | None = Field(None, gt=0)
 
     @model_validator(mode="after")
     def _check_bphi_prior(self) -> Settings:
@@ -371,9 +379,13 @@ def prepare_windows(s: Settings, state):
     blocks = [(0, 0.5, 3), (0.4, 1.3, 9), (1.3, 3, 7)][: s.bbh_setup]
     edges = [quantile_edges(host_z, gw_host, lo, hi, n) for lo, hi, n in blocks]
     gw_edges = [(a, b) for edge in edges for a, b in zip(edge[:-1], edge[1:])]
-    gw_density = np.r_[np.full(3, 1.14e-5), np.full(9, 1.6e-5), np.full(7, 4.2e-5)][
-        :n_gw
-    ] * 10 ** (s.bbh_setup - 1)
+    rate = s.bbh_rate_per_year or PAPER_BBH_RATE[s.bbh_setup]
+    gw_density = (
+        np.r_[np.full(3, 1.14e-5), np.full(9, 1.6e-5), np.full(7, 4.2e-5)][:n_gw]
+        * 10 ** (s.bbh_setup - 1)
+        * rate
+        / PAPER_BBH_RATE[s.bbh_setup]
+    )
     gw_lmax = np.full(n_gw, {1: 29, 2: 59, 3: 89}[s.bbh_setup])
     gw_lmax[12:] = 56
     fractional_error = 0.05 if s.bbh_setup == 3 else 0.13
@@ -977,7 +989,9 @@ if settings.make_plots and not uncertainties.empty:
 
 # %%
 if settings.make_plots:
-    paper_settings = settings.model_copy(update={"bbh_setup": 3})
+    paper_settings = settings.model_copy(
+        update={"bbh_setup": 3, "bbh_rate_per_year": None}
+    )
     paper_z, paper_bins, paper_windows = prepare_windows(paper_settings, state)
     paper_tracers = build_tracers(paper_settings, paper_z, paper_bins, paper_windows)
     paper = dict(z=paper_z, windows=paper_windows)
