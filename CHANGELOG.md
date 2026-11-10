@@ -5,6 +5,7 @@
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
 ### Added
+- `notebooks/fisher_3x2pt_bbh_fnl.py` gains `bbh_window` (`redshift`, the default, or `luminosity_distance`). The latter fixes the GW bins in `d_L` (same fiducial edges, Gaussian `sigma_dL = f d_L`) and uses `DistanceCounts`, so the BBH×galaxy overlap responds to H0 and Ω_m as in `euclid_bbh.py`; `config/lsst_bbh/dl-window.toml` runs setup 3 this way.
 - `notebooks/fisher_3x2pt_bbh_fnl.py` gains `bbh_rate_per_year`, which rescales the Table 3 GW densities linearly from the paper's rate for the setup (`None` keeps it); the new `config/lsst_bbh/rate-1e5.toml` runs setup 3 at 1e5 detections per year.
 - `notebooks/fisher_3x2pt_bbh_fnl.py` gains `bphi_treatment` (`fixed`, `marginalized`, `prior`) and `bphi_prior_rel`; inversions are rejected when `F C F` disagrees with `F`. The LSST BBH workflow runs one notebook per `config/lsst_bbh/{run}.toml` via a `{run}` wildcard (`--config lsst_bbh_runs=...`, replacing `lsst_bbh_config`).
 - `notebooks/fisher_3x2pt_bbh_fnl.py` now honours `--config` (previously ignored) and validates its settings with pydantic (`BaseSettings`, unknown keys rejected); `pydantic` is declared in the `notebooks` dependency group.
