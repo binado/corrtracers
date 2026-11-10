@@ -35,8 +35,12 @@
 # Gaussian selection probabilities smooth the bins; these approximate the
 # paper's convolution and subsequent Smail fits, which are not supplied.
 # True-z grids extend to 6 with zero endpoints, retaining the smoothed tails.
-# All windows, including distance-to-redshift errors, are frozen at fiducial
-# cosmology. GW uses NumberCounts, not a runtime distance-selected observable.
+# Galaxy and shear windows, and by default the GW ones (`bbh_window = "redshift"`,
+# `NumberCounts`), are frozen at the fiducial cosmology, including the
+# distance-to-redshift error. With `bbh_window = "luminosity_distance"` the GW bins
+# are instead fixed in d_L (same fiducial edges, Gaussian sigma_dL = f d_L, the
+# exact pre-image of the redshift-space sigma) and use `DistanceCounts`, so their
+# redshift footprint moves with H0 and Omega_m, as in `euclid_bbh.py`.
 #
 # Default: Limber, density + PNG for counts, shear for sources. FFTLog, RSD,
 # magnification and localization damping are optional extensions. Magnification
@@ -98,7 +102,7 @@ LIMITATIONS = [
     "Lens edges inferred from table centers despite equipopulation wording and varying densities.",
     "True-z grid [0,6], zero padded; source quantiles on [0,4]; GW block quantiles on [0,.5], [.4,1.3], [1.3,3].",
     "Table 3 overrides prose: 3/12/19 GW bins and tabulated bias/density/cuts.",
-    "Gaussian selection windows approximate convolution and unpublished Smail fits; frozen under differentiation.",
+    "Gaussian selection windows approximate convolution and unpublished Smail fits; frozen under differentiation (GW windows are fixed in d_L instead when bbh_window = luminosity_distance).",
     "PNG response treatment (fixed, flat-marginalized or Gaussian prior) set by bphi_treatment; at fNL=0 the bphi rows vanish, so only a fixed or prior treatment is invertible. Full response Fisher saved without inversion.",
 ]
 
@@ -149,6 +153,12 @@ class Settings(BaseSettings):
         BBH detections per year. ``None`` keeps the paper's rate for the setup
         (``PAPER_BBH_RATE``). Table 3 densities are rescaled linearly, so the
         windows and their relative counts are unchanged; only shot noise moves.
+    bbh_window : {"redshift", "luminosity_distance"}
+        Space in which the GW bins are fixed. ``"redshift"`` freezes them at the
+        fiducial cosmology (``NumberCounts``). ``"luminosity_distance"`` fixes
+        them in :math:`d_L` (``DistanceCounts``), so their redshift footprint
+        responds to H0 and Omega_m. RSD and magnification keep their redshift-space
+        forms in this mode.
     """
 
     model_config = SettingsConfigDict(
@@ -186,6 +196,7 @@ class Settings(BaseSettings):
     bphi_treatment: Literal["fixed", "marginalized", "prior"] = "fixed"
     bphi_prior_rel: float | None = Field(None, gt=0)
     bbh_rate_per_year: float | None = Field(None, gt=0)
+    bbh_window: Literal["redshift", "luminosity_distance"] = "redshift"
 
     @model_validator(mode="after")
     def _check_bphi_prior(self) -> Settings:
@@ -371,8 +382,9 @@ def prepare_windows(s: Settings, state):
     source_density = z**2 * np.exp(-((z / 0.11) ** 0.68))
     source_host = host_z**2 * np.exp(-((host_z / 0.11) ** 0.68))
     sfr = (1 + host_z) ** 2.6 / (1 + ((1 + host_z) / 3.2) ** 6.2)
-    chi = np.asarray(state.chi(host_z))
-    gw_host = sfr * chi**2 / np.asarray(state.H(host_z)) / (1 + host_z)
+    host_chi = np.asarray(state.chi(host_z))
+    host_hubble = np.asarray(state.H(host_z))
+    gw_host = sfr * host_chi**2 / host_hubble / (1 + host_z)
     lens_edges = np.r_[0.205, (LENS[:-1, 0] + LENS[1:, 0]) / 2, 1.195]
     source_edges = quantile_edges(host_z, source_host, 0, 4, 5)
     n_gw = {1: 3, 2: 12, 3: 19}[s.bbh_setup]
@@ -394,13 +406,29 @@ def prepare_windows(s: Settings, state):
         fractional_error * (1 + z) * chi / (chi + (1 + z) / np.asarray(state.H(z)))
     )
     rows, windows = [], {"g": [], "shear": [], "bbh": []}
+    grids = {"g": z, "shear": z, "bbh": z}
 
-    def add(group, i, peak, density, bias, lo, hi, lmin, lmax, base, sigma):
+    # In luminosity-distance mode the GW bins keep the fiducial z-quantile edges
+    # but live on a d_L grid: dN/dd_L = dN/dz / (dd_L/dz), dd_L/dz = chi + (1+z)/H,
+    # and the Gaussian error is sigma_dL = f d_L, the pre-image of the sigma_z above.
+    dl_mode = s.bbh_window == "luminosity_distance"
+    host_dl = (1 + host_z) * host_chi
+    if dl_mode:
+        grids["bbh"] = np.linspace(0, host_dl[-1], s.n_z)
+        gw_base_dl = np.interp(
+            grids["bbh"], host_dl, gw_host / (host_chi + (1 + host_z) / host_hubble)
+        )
+
+    def add(
+        group, i, peak, density, bias, lo, hi, lmin, lmax, base, sigma, dl_edges=None
+    ):
         # Zero padding keeps moving cosmology queries away from hard nonzero
         # endpoints. Source photo-z edges still end at 4; true-z tails extend to 6.
-        selected = base * gaussian_selection(z, lo, hi, np.maximum(sigma, 1e-12))
+        grid = grids[group]
+        a, b = (lo, hi) if dl_edges is None else dl_edges
+        selected = base * gaussian_selection(grid, a, b, np.maximum(sigma, 1e-12))
         selected[[0, -1]] = 0.0
-        nz = normalized(z, selected)
+        nz = normalized(grid, selected)
         windows[group].append(nz)
         rows.append(
             dict(
@@ -409,6 +437,7 @@ def prepare_windows(s: Settings, state):
                 z_peak=peak,
                 z_min=lo,
                 z_max=hi,
+                **({} if dl_edges is None else dict(dl_min=a, dl_max=b)),
                 n_arcmin2=density,
                 n_sr=density / ARCMIN2_SR,
                 N_bin=density
@@ -463,21 +492,50 @@ def prepare_windows(s: Settings, state):
             hi,
             3,
             int(gw_lmax[i]),
-            np.interp(z, host_z, gw_host),
-            sigma_gw,
+            gw_base_dl if dl_mode else np.interp(z, host_z, gw_host),
+            fractional_error * grids["bbh"] if dl_mode else sigma_gw,
+            dl_edges=tuple(np.interp([lo, hi], host_z, host_dl)) if dl_mode else None,
         )
     bins = pd.DataFrame(rows).set_index("label", drop=False)
-    return z, bins, windows
+    return z, bins, windows, grids
 
 
-def build_tracers(s: Settings, z, bins, windows):
-    """Construct tracers with the configured count terms, noise and beams."""
+def windows_in_z(s: Settings, state, z, windows, grids):
+    r"""Windows on the redshift grid ``z``, for plotting and comparison.
+
+    Redshift-space windows pass through. Luminosity-distance GW windows are mapped
+    with the fiducial :math:`d_L(z)`, :math:`n(z) = n(d_L)\,(\chi + (1+z)/H)`.
+    """
+    if s.bbh_window == "redshift":
+        return windows
+    chi = np.asarray(state.chi(z))
+    jacobian = chi + (1 + z) / np.asarray(state.H(z))
+    bbh = [
+        normalized(z, np.interp((1 + z) * chi, grids["bbh"], w) * jacobian)
+        for w in windows["bbh"]
+    ]
+    return {**windows, "bbh": bbh}
+
+
+def build_tracers(s: Settings, grids, bins, windows):
+    """Construct tracers with the configured count terms, noise and beams.
+
+    ``grids`` holds the native grid of each group's windows (redshift, or
+    luminosity distance for GW bins with ``bbh_window = "luminosity_distance"``).
+    """
+    if s.bbh_window == "luminosity_distance" and (
+        s.include_rsd or s.include_magnification
+    ):
+        logger.info(
+            "GW RSD/magnification keep their redshift-space forms in DistanceCounts."
+        )
     tracers: dict[str, list] = {g: [] for g in windows}
     for row in [SimpleNamespace(**r) for r in bins.to_dict("records")]:
         i = len(tracers[row.group])
         nz = windows[row.group][i]
+        grid = grids[row.group]
         if row.group == "shear":
-            tracer = ct.WeakLensing(z, nz, noise=ct.noise.Shape(0.26, row.n_sr))
+            tracer = ct.WeakLensing(grid, nz, noise=ct.noise.Shape(0.26, row.n_sr))
         else:
             terms: dict[str, ct.Term] = {
                 "density": ct.Density(),
@@ -494,8 +552,13 @@ def build_tracers(s: Settings, z, bins, windows):
                 if s.apply_damping and row.group == "bbh"
                 else None
             )
-            tracer = ct.NumberCounts(
-                z,
+            counts = (
+                ct.DistanceCounts
+                if row.group == "bbh" and s.bbh_window == "luminosity_distance"
+                else ct.NumberCounts
+            )
+            tracer = counts(
+                grid,
                 nz,
                 terms,
                 ct.bias.Linear(row.bias),
@@ -524,7 +587,7 @@ state = cosmology(fid, ct.Grids.background_only())
 # The bin table and normalized windows are available for inspection before model construction.
 
 # %%
-z, bins, windows = prepare_windows(settings, state)
+z, bins, windows, grids = prepare_windows(settings, state)
 bins
 
 
@@ -534,7 +597,7 @@ bins
 # Count tracers include density and PNG, plus the configured optional terms.
 
 # %%
-tracers = build_tracers(settings, z, bins, windows)
+tracers = build_tracers(settings, grids, bins, windows)
 
 
 # %% [markdown]
@@ -610,6 +673,8 @@ work = dict(
     bins=bins,
     z=z,
     windows=windows,
+    grids=grids,
+    windows_z=windows_in_z(settings, state, z, windows, grids),
     calibration=calibration,
     settings=settings,
 )
@@ -873,7 +938,7 @@ uncertainties
 def plot_windows(work) -> plt.Figure:
     """Inspect the normalized redshift distributions of the configured survey bins."""
     fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-    for ax, (group, values) in zip(axes, work["windows"].items()):
+    for ax, (group, values) in zip(axes, work["windows_z"].items()):
         for window in values:
             ax.plot(work["z"], window)
         ax.set(xlabel="z", ylabel="normalized n(z)", title=group)
@@ -992,9 +1057,18 @@ if settings.make_plots:
     paper_settings = settings.model_copy(
         update={"bbh_setup": 3, "bbh_rate_per_year": None}
     )
-    paper_z, paper_bins, paper_windows = prepare_windows(paper_settings, state)
-    paper_tracers = build_tracers(paper_settings, paper_z, paper_bins, paper_windows)
-    paper = dict(z=paper_z, windows=paper_windows)
+    paper_z, paper_bins, paper_windows, paper_grids = prepare_windows(
+        paper_settings, state
+    )
+    paper_tracers = build_tracers(
+        paper_settings, paper_grids, paper_bins, paper_windows
+    )
+    paper = dict(
+        z=paper_z,
+        windows=windows_in_z(
+            paper_settings, state, paper_z, paper_windows, paper_grids
+        ),
+    )
     paper_model = ct.Model(
         {
             "lens3": paper_tracers["g"][2],
@@ -1216,6 +1290,8 @@ with h5py.File(directory / "results.h5", "w") as f:
     )
     for group, group_windows in windows.items():
         f.create_dataset(f"windows/{group}", data=np.asarray(group_windows))
+    if settings.bbh_window == "luminosity_distance":
+        f.create_dataset("dl_bbh", data=grids["bbh"])
 
 
 # %% [markdown]
@@ -1234,7 +1310,7 @@ metadata = dict(
     source="https://arxiv.org/pdf/2312.16289",
     limitations=LIMITATIONS,
     calibration=calibration,
-    bins=bins.to_dict("records"),
+    bins=bins.astype(object).where(bins.notna(), None).to_dict("records"),
     labels=list(cl.labels),
     parameter_names=list(ct.path_names(theta)),
     matrix_parameters={

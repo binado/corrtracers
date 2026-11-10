@@ -4,6 +4,7 @@
 # All cosmological parameters and independent biases/responses enter autodiff.
 bbh_setup = 3
 bphi_treatment = "fixed"
+bbh_window = "redshift"  # or "luminosity_distance": GW bins fixed in d_L (DistanceCounts)
 fNL = 0.0
 h = 0.71
 Omega_b = 0.0448
