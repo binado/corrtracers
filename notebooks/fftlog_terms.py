@@ -194,7 +194,7 @@ def build(integrator, ells=ELLS):
     params["tracers"]["bbh"] = [{"b": 1.0}]
     params["tracers"]["g"] = [{"b": b_bin}]
     g_slots = np.array(
-        [i for i, s in enumerate(model.slot_labels) if s.startswith("g[0]")]
+        [i for i, s in enumerate(model.slot_labels) if s.startswith("g.0.")]
     )
     names = [model.slot_labels[i].rsplit(".", 1)[1] for i in g_slots]
     return model, params, g_slots, names

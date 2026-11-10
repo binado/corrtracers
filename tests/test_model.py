@@ -111,7 +111,7 @@ def test_cl_any_ell_batch_size_matches_single_batch(
 def test_model_dict_tracers_labels_follow_tree_order(
     make_model: ModelFactory,
 ) -> None:
-    assert make_model().labels == ("bbh[0]", "g[0]", "g[1]")
+    assert make_model().labels == ("bbh.0", "g.0", "g.1")
 
 
 def test_model_dict_tracers_slot_obs_follow_tree_order(
@@ -122,13 +122,13 @@ def test_model_dict_tracers_slot_obs_follow_tree_order(
 
 def test_model_slot_labels_name_tracer_and_term(make_model: ModelFactory) -> None:
     assert make_model().slot_labels == (
-        "bbh[0].terms.density",
-        "g[0].terms.density",
-        "g[0].terms.png",
-        "g[0].terms.rsd",
-        "g[1].terms.density",
-        "g[1].terms.png",
-        "g[1].terms.rsd",
+        "bbh.0.terms.density",
+        "g.0.terms.density",
+        "g.0.terms.png",
+        "g.0.terms.rsd",
+        "g.1.terms.density",
+        "g.1.terms.png",
+        "g.1.terms.rsd",
     )
 
 
@@ -195,7 +195,7 @@ def test_fisher_reversed_group_insertion_same_matrix(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
     cov = ct.GaussianCovariance(
-        f_sky={"g": 0.4, "bbh": 1.0}, ell_ranges={"bbh": (2, 15), "g[1]": (5, 20)}
+        f_sky={"g": 0.4, "bbh": 1.0}, ell_ranges={"bbh": (2, 15), "g.1": (5, 20)}
     )
 
     def fisher(model: ct.Model) -> Array:
@@ -309,8 +309,8 @@ def test_model_mixed_tree_labels_from_paths(
     tracers = {"lsst": g, "cmb": ct.CMBLensing()}
     assert make_model("limber", tracers=tracers).labels == (
         "cmb",
-        "lsst[0]",
-        "lsst[1]",
+        "lsst.0",
+        "lsst.1",
     )
 
 
@@ -320,7 +320,7 @@ def test_model_nested_tuple_tree_labels_from_paths(
     g = make_tracers("limber")["g"]
     tracers = {"a": {"x": g[0], "y": (g[1], ct.CMBLensing())}}
     model = make_model("limber", tracers=tracers)
-    assert model.labels == ("a.x", "a.y[0]", "a.y[1]")
+    assert model.labels == ("a.x", "a.y.0", "a.y.1")
     assert model.slot_labels[0] == "a.x.terms.density"
 
 
@@ -342,7 +342,7 @@ def test_model_cosmo_is_a_valid_tracer_group_name(
 ) -> None:
     tracers = {"cosmo": make_tracers("limber")["g"]}
     model = make_model("limber", tracers=tracers)
-    assert model.labels == ("cosmo[0]", "cosmo[1]")
+    assert model.labels == ("cosmo.0", "cosmo.1")
     assert signal(model).shape == (N_ELL, 2, 2)
 
 
@@ -380,3 +380,16 @@ def test_model_non_tracer_leaf_raises(
 def test_model_no_tracers_raises(make_model: ModelFactory) -> None:
     with pytest.raises(ValueError, match="at least one"):
         make_model("limber", tracers={})
+
+
+@pytest.mark.parametrize("bad_key", ["", "lsst.g", "g[0]", "g]", "g*", "lsst g", "g-0"])
+def test_model_invalid_dict_key_in_tracers_raises(
+    make_model: ModelFactory, bad_key: str
+) -> None:
+    with pytest.raises(ValueError, match="pytree dict key"):
+        make_model("limber", tracers={bad_key: ct.CMBLensing()})
+
+
+def test_model_non_string_dict_key_in_tracers_raises(make_model: ModelFactory) -> None:
+    with pytest.raises(TypeError, match="pytree dict keys must be strings"):
+        make_model("limber", tracers={0: ct.CMBLensing()})  # type: ignore[arg-type]

@@ -39,7 +39,7 @@ class Cl:
     ells
         ``(n_ell,)`` multipoles.
     labels
-        Observable labels such as ``"g[0]"`` (static).
+        Observable labels such as ``"g.0"`` (static).
     """
 
     signal: Array
@@ -78,7 +78,7 @@ def _flatten_slots(
     obs
         Observable index of each slot (sorted).
     slot_labels
-        Slot labels such as ``"g[3].terms.rsd"``.
+        Slot labels such as ``"g.3.terms.rsd"``.
     """
     terms: list[Term] = []
     obs: list[int] = []
@@ -120,7 +120,7 @@ class Model:
     tracers
         Any pytree whose leaves are :class:`~corrtracers.Tracer` (for example
         ``{"lsst": [g0, g1], "cmb": kappa}``). Observables are labelled by the
-        leaf's path (``"lsst[0]"``, ``"cmb"``) and ordered as ``tree_flatten``
+        leaf's path (``"lsst.0"``, ``"cmb"``) and ordered as ``tree_flatten``
         visits them (dict keys sorted), so the layout does not depend on
         insertion order. A bare ``Tracer`` has no path and is rejected.
     ells
@@ -298,7 +298,7 @@ class Model:
         Cl
             ``signal`` of shape ``(n_ell, n_slots, n_slots)``, zero ``noise`` of
             shape ``(n_ell, n_slots)`` and ``labels`` equal to
-            :attr:`slot_labels` (``"g[3].terms.rsd"``). Select slots by glob
+            :attr:`slot_labels` (``"g.3.terms.rsd"``). Select slots by glob
             with :func:`corrtracers.select`.
         """
         cl = self._slot_model.cl(self._slot_params(params))

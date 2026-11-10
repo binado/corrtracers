@@ -411,7 +411,7 @@ def bin_terms(s: float) -> dict[str, ct.Term]:
 
 
 def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
-    """Model with only `g[G_BIN]` and `bbh[BBH_BIN]`; labels are `g[0]` and `bbh[0]`."""
+    """Model with only `g[G_BIN]` and `bbh[BBH_BIN]`; labels are `g.0` and `bbh.0`."""
     g_row = galaxy_bins.iloc[G_BIN]
     bbh_row = bbh_bins.iloc[BBH_BIN]
     b_g = float(b_gal(g_row.z_center))
@@ -558,7 +558,7 @@ def plot_term_comparison(a: str, b: str, title: str) -> plt.Figure:
 # term that Limber gets wrong at low $\ell$.
 
 # %%
-plot_term_comparison("g[0]", "g[0]", rf"$C_\ell^{{gg}}$ $g[{G_BIN}]$").savefig(
+plot_term_comparison("g.0", "g.0", rf"$C_\ell^{{gg}}$ $g[{G_BIN}]$").savefig(
     OUTPUT_DIR / "cl_gg.png", dpi=150
 )
 
@@ -569,7 +569,7 @@ plot_term_comparison("g[0]", "g[0]", rf"$C_\ell^{{gg}}$ $g[{G_BIN}]$").savefig(
 
 # %%
 plot_term_comparison(
-    "bbh[0]", "bbh[0]", rf"$C_\ell^{{bb}}$ $\mathrm{{bbh}}[{BBH_BIN}]$"
+    "bbh.0", "bbh.0", rf"$C_\ell^{{bb}}$ $\mathrm{{bbh}}[{BBH_BIN}]$"
 ).savefig(OUTPUT_DIR / "cl_bb.png", dpi=150)
 
 # %% [markdown]
@@ -580,7 +580,7 @@ plot_term_comparison(
 
 # %%
 plot_term_comparison(
-    "g[0]",
-    "bbh[0]",
+    "g.0",
+    "bbh.0",
     rf"$C_\ell^{{gb}}$ $g[{G_BIN}]\times\mathrm{{bbh}}[{BBH_BIN}]$",
 ).savefig(OUTPUT_DIR / "cl_gb.png", dpi=150)

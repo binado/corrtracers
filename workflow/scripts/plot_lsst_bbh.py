@@ -66,7 +66,7 @@ def correlation_parameters(path: Path, settings: dict) -> list[str]:
     stored = stored_parameters(path)
     names = [name for name in settings["parameters"] if name in stored]
     for family in settings["bias_families"]:
-        pattern = re.compile(rf"{re.escape(family)}\[(\d+)\]")
+        pattern = re.compile(rf"{re.escape(family)}\.(\d+)")
         bins = sorted(
             (int(m.group(1)), n) for n in stored if (m := pattern.fullmatch(n))
         )
