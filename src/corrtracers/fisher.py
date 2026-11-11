@@ -3,7 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Literal, Mapping, Sequence, TypeVar
+from typing import (
+    Any,
+    Callable,
+    Iterable,
+    Literal,
+    Mapping,
+    NamedTuple,
+    Sequence,
+    TypeVar,
+)
 
 import jax
 import jax.numpy as jnp
@@ -422,7 +431,7 @@ def to_fimx(F: ArrayLike, names: Sequence[str]) -> Any:
         ``(n_params, n_params)`` Fisher matrix, concrete (not traced).
     names
         Parameter names in matrix order: ``path_names(theta)`` for
-        :func:`fisher`, ``jac[-1]`` for :func:`fisher_from_jacobian` or
+        :func:`fisher`, ``jac.names`` for :func:`fisher_from_jacobian` or
         :func:`fisher_from_spectra`.
 
     Returns
@@ -459,7 +468,32 @@ def observable_mask(
     return keep
 
 
-_Jacobian = tuple[Array, Array, Array, tuple[str, ...], tuple[str, ...]]
+class Jacobian(NamedTuple):
+    r"""Jacobian of angular cross-spectra with respect to model parameters.
+
+    Attributes
+    ----------
+    total
+        ``(n_ell, n_obs, n_obs)`` signal plus noise, :math:`C`.
+    derivatives
+        ``(n_ell, n_obs, n_obs, n_params)``, :math:`\partial_a C`.
+    ells
+        ``(n_ell,)`` multipoles.
+    labels
+        Observable labels (``Cl.labels``).
+    names
+        Parameter names (:func:`~corrtracers.path_names` of ``theta``), in the
+        order of the last axis of ``derivatives``.
+    """
+
+    total: Array
+    derivatives: Array
+    ells: Array
+    labels: tuple[str, ...]
+    names: tuple[str, ...]
+
+
+_Jacobian = Jacobian
 
 
 def jacobian(
@@ -467,7 +501,7 @@ def jacobian(
     theta: Any,
     *,
     differentiate_noise: bool = True,
-) -> _Jacobian:
+) -> Jacobian:
     r"""Total spectra and their derivatives with respect to the leaves of ``theta``.
 
     One ``jax.jacfwd`` in one ``jax.jit``. This is the expensive part of a Fisher
@@ -487,17 +521,9 @@ def jacobian(
 
     Returns
     -------
-    total
-        ``(n_ell, n_obs, n_obs)`` signal plus noise, :math:`C`.
-    derivatives
-        ``(n_ell, n_obs, n_obs, n_params)``, :math:`\partial_a C`.
-    ells
-        ``(n_ell,)`` multipoles.
-    labels
-        Observable labels (``Cl.labels``).
-    names
-        Parameter names (:func:`~corrtracers.path_names` of ``theta``), in the
-        order of the last axis of ``derivatives``.
+    Jacobian
+        Named tuple containing ``total`` (:math:`C`), ``derivatives``
+        (:math:`\partial_a C`), ``ells``, ``labels``, and parameter ``names``.
     """
     flat, unravel = ravel_pytree(theta)
     names = path_names(theta)
@@ -516,7 +542,7 @@ def jacobian(
         return total, jac, ells
 
     total, derivatives, ells = compute(flat)
-    return total, derivatives, ells, labels, names
+    return Jacobian(total, derivatives, ells, labels, names)
 
 
 @jax.jit
@@ -531,7 +557,7 @@ def _trace_fisher(
 
 
 def fisher_from_jacobian(
-    jac: _Jacobian,
+    jac: Jacobian,
     cov: GaussianCovariance,
     *,
     observables: str | Sequence[str] | None = None,
@@ -567,7 +593,7 @@ def fisher_from_jacobian(
     -------
     Array
         ``(n_params, n_params)``, over every parameter of ``jac`` in the order of
-        ``jac[-1]`` (:func:`to_fimx` attaches the names). Parameters that only
+        ``jac.names`` (:func:`to_fimx` attaches the names). Parameters that only
         affect excluded observables have zero rows; drop them with
         :func:`fimx.fix`.
 
@@ -668,7 +694,7 @@ def _group_spectra_fisher(
 
 
 def fisher_from_spectra(
-    jac: _Jacobian,
+    jac: Jacobian,
     cov: GaussianCovariance,
     *,
     observables: str | Sequence[str] | None = None,
@@ -722,7 +748,7 @@ def fisher_from_spectra(
     Returns
     -------
     Array
-        ``(n_params, n_params)`` Fisher matrix in the order of ``jac[-1]``.
+        ``(n_params, n_params)`` Fisher matrix in the order of ``jac.names``.
 
     Raises
     ------
@@ -831,3 +857,15 @@ def fisher(
     """
     jac = jacobian(cl_fn, theta, differentiate_noise=differentiate_noise)
     return fisher_from_jacobian(jac, cov)
+
+
+__all__ = [
+    "GaussianCovariance",
+    "Jacobian",
+    "fisher",
+    "fisher_from_jacobian",
+    "fisher_from_spectra",
+    "jacobian",
+    "observable_mask",
+    "to_fimx",
+]

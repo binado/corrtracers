@@ -439,12 +439,12 @@ slot labels (`cl["g[0].terms.density", "g[0].terms.rsd"]`) and the noise is zero
 ### 5.8 Fisher
 
 ```python
-def jacobian(cl_fn, theta, *, differentiate_noise=True):
+def jacobian(cl_fn, theta, *, differentiate_noise=True) -> Jacobian:
     flat, unravel = ravel_pytree(theta)
     J, C = jax.jacfwd(lambda x: total(cl_fn(unravel(x))), has_aux=True)(flat)
-    return C, J, ells, labels, names                              # J: (ℓ, i, j, P)
+    return Jacobian(C, J, ells, labels, names)                    # J: (ℓ, i, j, P)
 
-def fisher_from_jacobian(jac, cov: GaussianCovariance, *, observables=None) -> Array:
+def fisher_from_jacobian(jac: Jacobian, cov: GaussianCovariance, *, observables=None) -> Array:
     C, J, ells, labels, names = jac
     keep = select(labels, *observables)                           # (i,) bool, globs
     m = cov.pair_mask(ells, labels) & keep[:, None] & keep[None]  # (ℓ, i, j) bool
@@ -464,7 +464,7 @@ auto- and joint forecasts of two surveys:
 ```python
 J = ct.jacobian(lambda th: model.cl(reparam(th)), theta)
 joint = ct.fisher_from_jacobian(J, cov)
-names = J[-1]
+names = J.names
 gg = ct.to_fimx(ct.fisher_from_jacobian(J, cov, observables="g*"), names)
 gg = fimx.fix(gg, ct.matching(names, "b_bbh*"))
 bb = ct.to_fimx(ct.fisher_from_jacobian(J, cov, observables="bbh*"), names)
@@ -498,7 +498,7 @@ nothing (which raises).
   shapes stay fixed and it compiles once for all of them.
 - `differentiate_noise=False` wraps the noise in `stop_gradient` to reproduce v0.
 - `fisher` and `fisher_from_jacobian` return a plain `(n_params, n_params)`
-  `jax.Array` in the order of `path_names(theta)` (`jac[-1]`). Labelling and
+  `jax.Array` in the order of `path_names(theta)` (`jac.names`). Labelling and
   post-processing live outside, in [fimx](https://github.com/binado/fimx)
   (optional, Python >= 3.12): `ct.to_fimx(F, names)` gives a labelled
   `xarray.DataArray`; then `fimx.fix`, `fimx.marginalize`, `fimx.combine` with
@@ -680,7 +680,7 @@ classDiagram
     }
     class fisher {
         <<function>>
-        +jacobian(cl_fn, theta) tuple
+        +jacobian(cl_fn, theta) Jacobian
         +fisher_from_jacobian(jac, cov, observables) DataArray
         +fisher(cl_fn, theta, cov) DataArray
     }

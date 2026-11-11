@@ -183,13 +183,26 @@ RANGE_IDS = ["all", "per-label"]
 def test_jacobian_shapes_labels_names(
     cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
-    total, derivatives, jac_ells, labels, names = ct.jacobian(cl_fn, theta)
-    assert total.shape == (len(ells), 3, 3)
-    assert derivatives.shape == (len(ells), 3, 3, 4)
-    np.testing.assert_array_equal(jac_ells, ells)
-    assert labels == LABELS
-    assert names == ("a[0]", "a[1]", "a[2]", "s")
-    np.testing.assert_array_equal(total, cl_fn(theta).total)
+    jac = ct.jacobian(cl_fn, theta)
+    assert isinstance(jac, ct.Jacobian)
+
+    # Attribute access
+    assert jac.total.shape == (len(ells), 3, 3)
+    assert jac.derivatives.shape == (len(ells), 3, 3, 4)
+    np.testing.assert_array_equal(jac.ells, ells)
+    assert jac.labels == LABELS
+    assert jac.names == ("a[0]", "a[1]", "a[2]", "s")
+    np.testing.assert_array_equal(jac.total, cl_fn(theta).total)
+
+    # Positional indexing and unpacking
+    assert jac[-1] == jac.names
+    assert jac[0] is jac.total
+    total, derivatives, jac_ells, labels, names = jac
+    assert total is jac.total
+    assert derivatives is jac.derivatives
+    assert jac_ells is jac.ells
+    assert labels is jac.labels
+    assert names is jac.names
 
 
 @pytest.mark.parametrize("ell_ranges", RANGES, ids=RANGE_IDS)
@@ -622,9 +635,9 @@ def test_fisher_from_spectra_reusable_jacobian_and_noise_derivatives(
 def test_fisher_from_spectra_singular_covariance_raises_naming_ell(
     cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
-    total, derivatives, jac_ells, labels, names = ct.jacobian(cl_fn, theta)
-    bad_total = total.at[4].set(0.0)
-    bad_jac = (bad_total, derivatives, jac_ells, labels, names)
+    jac = ct.jacobian(cl_fn, theta)
+    bad_total = jac.total.at[4].set(0.0)
+    bad_jac = jac._replace(total=bad_total)
     cov = ct.GaussianCovariance(
         f_sky=0.4,
         pair_ell_ranges={("g", "g"): (10, 25), ("g", "bbh"): (2, 25)},
