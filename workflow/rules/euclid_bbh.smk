@@ -7,7 +7,7 @@ BASELINE_OUTPUT = output_metadata(
 )
 BASELINE_CORNER = str(OUTPUT_ROOT / BASELINE / f"corner_AA_vs_joint{CORNER_FORMAT}")
 AA_JOINT_PARAMETERS = [
-    "cosmo.H0", "cosmo.Omega_m", "cosmo.omega_b", "cosmo.A_s", "cosmo.n_s", "b_g[5]",
+    "cosmo.H0", "cosmo.Omega_m", "cosmo.omega_b", "cosmo.A_s", "cosmo.n_s", "b_g.5",
 ]
 
 

@@ -432,7 +432,7 @@ def prepare_windows(s: Settings, state):
         windows[group].append(nz)
         rows.append(
             dict(
-                label=f"{group}[{i}]",
+                label=f"{group}.{i}",
                 group=group,
                 z_peak=peak,
                 z_min=lo,
@@ -879,8 +879,8 @@ def parameter_labels(theta):
     labels = dict(COSMO_LATEX)
     for population, symbol in (("g", "g"), ("bbh", "GW")):
         for i in range(len(theta[f"b_{population}"])):
-            labels[f"b_{population}[{i}]"] = rf"b_{{{symbol},{i + 1}}}"
-            labels[f"bphi_{population}[{i}]"] = rf"b_{{\phi,{population},{i + 1}}}"
+            labels[f"b_{population}.{i}"] = rf"b_{{{symbol},{i + 1}}}"
+            labels[f"bphi_{population}.{i}"] = rf"b_{{\phi,{population},{i + 1}}}"
     return labels
 
 
@@ -963,10 +963,10 @@ def plot_png_spectra(work, cl) -> plt.Figure:
     """Compare representative spectra at three local PNG amplitudes."""
     fig, axes = plt.subplots(1, 4, figsize=(17, 4))
     pairs = [
-        ("g[2]", "g[2]"),
-        ("g[2]", "shear[4]"),
-        ("shear[4]", "shear[4]"),
-        ("bbh[0]", "bbh[0]"),
+        ("g.2", "g.2"),
+        ("g.2", "shear.4"),
+        ("shear.4", "shear.4"),
+        ("bbh.0", "bbh.0"),
     ]
     cl_fn = jax.jit(lambda th: work["model"].cl(work["reparam"](th)))
     for fnl in (-500.0, 0.0, 500.0):

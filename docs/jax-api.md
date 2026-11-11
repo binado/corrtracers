@@ -43,7 +43,7 @@ static metadata in `meta_fields`, and free functions over plan-like objects.
 | Tracer granularity | **one tracer instance per tomographic bin**; tracers given as any pytree whose leaves are `Tracer`s (e.g. `{"lsst": [g0, g1], "cmb": kappa}`) |
 | Compute granularity | same as user granularity: a plain Python loop over tracers inside `jit` (unrolled at trace time). No grouping or stacking |
 | Parameters | pytree mirroring the tracer tree, plus a `"cosmo"` entry |
-| Parameter names | derived mechanically from the flattened tree path of `θ`: dict keys joined with `.`, sequence/array indices as `[i]` (`cosmo.fNL`, `tracers.g[3].b`, `b_g[3]`) |
+| Parameter names | derived mechanically from the flattened tree path of `θ`: dict keys, sequence indices and array indices joined with `.` (`cosmo.fNL`, `tracers.g.3.b`, `b_g.3`) |
 | Shared / derived parameters | user-supplied `reparam(θ) -> params`, composed before `model.cl` |
 | `Model` as pytree | **No.** `Model` is closed over (`jax.jit(model.cl)`); n(z) nuisances go through the `selection` hook |
 | Beam | multiplies the **signal only**; noise is added unconvolved (as in v0) |
@@ -133,7 +133,7 @@ params = model.default_params()
 
 cl = jax.jit(model.cl)(params)  # ct.Cl
 cl.total.shape  # (n_ell, n_obs, n_obs)
-cl["g[2]", "kappa[0]"]  # label lookup (host-side)
+cl["g.2", "kappa.0"]  # label lookup (host-side)
 ```
 
 ### Fisher with shared parameters
@@ -156,7 +156,7 @@ theta = {
 }
 cov = ct.GaussianCovariance(
     f_sky={"g": 0.4, "bbh": 1.0, "kappa": 0.4, "v": 0.4},
-    ell_ranges={"kappa": (8, 500), "bbh": (2, 100), "bbh[0]": (2, 50)},
+    ell_ranges={"kappa": (8, 500), "bbh": (2, 100), "bbh.0": (2, 50)},
 )
 
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
@@ -169,7 +169,7 @@ fimx.errors(F).sel(parameter="cosmo.fNL")
 `ct.fisher` knows nothing about `Model`: it takes any `θ -> Cl` function. The
 free parameters are exactly the leaves of `theta`; everything else is a constant
 closed over by `reparam`. Parameter names are the flattened paths of `theta`
-(`cosmo.fNL`, `b_g[3]`, `b_bbh`), so the same rule produces `tracers.g[3].b` when
+(`cosmo.fNL`, `b_g.3`, `b_bbh`), so the same rule produces `tracers.g.3.b` when
 `theta` is `model.default_params()` itself.
 
 ## 5. Components
@@ -210,7 +210,7 @@ class NumberCounts(Tracer):
   `PeculiarVelocity`.
 - `terms` maps a name to each term (`{"density": ct.Density(), "rsd": ct.RSD()}`)
   and is stored with its names sorted, the order `jax.tree_util` visits dict keys.
-  The names give the slot labels (`g[3].terms.rsd`) and must be unique within a
+  The names give the slot labels (`g.3.terms.rsd`) and must be unique within a
   tracer. Defaults: `CMBLensing` `{"lensing": ...}`, `WeakLensing` `{"shear": ...}`,
   `PeculiarVelocity` `{"velocity": ...}`.
 - Optional future hook: `selection: Callable[(z, nz, p), nz]` for traced photo-z
@@ -243,9 +243,9 @@ replaces the analytic gradients.
   A `params["tracers"]` whose structure differs from `tracers` raises in `cl`.
 - Built with `jax.tree.map(lambda t: t.default_params(), tracers, is_leaf=is_tracer)`.
 - Names for Fisher output come from `jax.tree_util.tree_flatten_with_path`
-  applied to `θ`, formatted by one small function: dict keys joined with `.`,
-  sequence and array indices as `[i]`. Examples: `cosmo.fNL`, `tracers.g[3].b`
-  (default layout), `b_g[3]` (reparametrised layout of §4). Dots and brackets are kept so
+  applied to `θ`, formatted by one small function: dict keys, sequence indices
+  and array indices joined with `.`. Examples: `cosmo.fNL`, `tracers.g.3.b`
+  (default layout), `b_g.3` (reparametrised layout of §4). Dots are kept so
   that `fnmatch` globs (`b_*`, `*.b`, `cosmo.*`) select parameters for
   marginalisation.
 - `default_params()` must round-trip through `ravel_pytree`; tracers without
@@ -259,7 +259,7 @@ tracer/bin. `ct.bias.universal_bphi(b, p=1.0)` computes `2 * DELTA_C * (b - p)`
 for fiducial initialization. The model never recomputes it from runtime `b`.
 For a term named `"png"`, defaults include
 `params["tracers"]["g"][0]["terms"]["png"]["bphi"]`; its parameter name is
-`tracers.g[0].terms.png.bphi`. Other term names use their own namespaces.
+`tracers.g.0.terms.png.bphi`. Other term names use their own namespaces.
 
 Terms expose `default_params()` and receive their own parameter dictionary
 through the keyword-only `params` argument to `window`; custom terms must
@@ -395,12 +395,12 @@ At construction the model:
 1. builds the background ln a grid and, from `fiducial` and the tracers'
    redshift support, the χ range every integrator grid must cover;
 2. flattens `tracers` once with `Tracer`s as leaves. Each leaf's pytree path is
-   its observable label (`g[0]`, `lsst.g[1]`, `cmb`) and the flatten order is the
+   its observable label (`g.0`, `lsst.g.1`, `cmb`) and the flatten order is the
    observable order. For dicts that is sorted key order, so the layout does not
    depend on insertion order, and a tree rebuilt by `jax.tree.map` gives the same
    model. A bare `Tracer` has an empty path and is rejected; non-`Tracer` leaves
    and an empty tree raise. The slots follow: `slot_terms`, `slot_obs` (the
-   observable of each slot) and `slot_labels` (`g[3].terms.rsd`);
+   observable of each slot) and `slot_labels` (`g.3.terms.rsd`);
 3. checks that `jax_enable_x64` is on and raises otherwise.
 
 `Model.cl` loops over tracers in Python. Under `jit` the loop is traced once and
@@ -434,7 +434,7 @@ class Cl:
 
 Noise is part of `Cl` because some noise terms depend on θ (e.g. peculiar
 velocity shot noise depends on cosmology). From `Model.cl_slots`, the labels are
-slot labels (`cl["g[0].terms.density", "g[0].terms.rsd"]`) and the noise is zero.
+slot labels (`cl["g.0.terms.density", "g.0.terms.rsd"]`) and the noise is zero.
 
 ### 5.8 Fisher
 
@@ -473,18 +473,17 @@ bb = fimx.fix(bb, ct.matching(names, "b_g*"))
 
 Slicing `Cl` inside `cl_fn` instead would rerun `jacfwd` through the whole model
 for each subset. A subset leaves the rows of parameters that only affect excluded
-observables at zero, hence the `fimx.fix`. `observables` are `fnmatch` globs, in which
-brackets form a character class: one bin is `"g[[]0]"`, and `"g[*]"` matches
-nothing (which raises).
+observables at zero, hence the `fimx.fix`. `observables` are `fnmatch` globs
+on the labels (e.g. `"g*"`, `"g.*"`, `"g.0"`).
 
 - f_sky per observable pair is the **min** of the two tracers' f_sky (as in v0,
   `_fisher_matrix_trace`).
 - Keys of `ell_ranges` and `f_sky` are label path prefixes: a key applies to a
-  label equal to it or starting with it followed by `.` or `[` (`"lsst"` and
-  `"lsst.g"` both cover `"lsst.g[0]"`), and the longest matching key wins.
+  label equal to it or starting with it followed by `.` (`"lsst"` and
+  `"lsst.g"` both cover `"lsst.g.0"`), and the longest matching key wins.
   An observable without a matching `ell_ranges` key uses every ℓ; `f_sky`
   needs a key for every label. A key naming a missing leaf under a present
-  prefix (`"g[5]"` with five bins) raises; keys under a prefix absent from the
+  prefix (`"g.5"` with five bins) raises; keys under a prefix absent from the
   labels are ignored (one `cov` serves spectra sliced to a subset).
 - Per-observable ℓ ranges become a boolean pair mask per ℓ. Outside an
   observable's range its row and column of C are replaced by the identity and its

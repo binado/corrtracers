@@ -56,7 +56,7 @@ model = ct.Model(
 # Galaxy parameters include {"b": 1.2, "terms": {"png": {"bphi": ...}}}.
 params = model.default_params()
 cl = jax.jit(model.cl)(params)  # ct.Cl
-cl["g[0]", "kappa[0]"]  # label lookup
+cl["g.0", "kappa.0"]  # label lookup
 ```
 
 ### Fisher forecasts
@@ -81,7 +81,7 @@ F = fimx.marginalize(F, ct.matching(F.row.values.tolist(), "b_*"))
 fimx.errors(F).sel(parameter="cosmo.fNL")
 ```
 
-Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g[3].b`), `ct.fisher` returns a plain `jax.Array` in that order. [fimx](https://github.com/binado/fimx) (`pip install corrtracers[fimx]`, Python ≥ 3.12) does the labelled post-processing: `ct.to_fimx` attaches the names, `ct.matching(names, "b_*")` turns `fnmatch` globs into the names `fimx.marginalize`, `fimx.fix` and `fimx.combine` take, and `fimx.io.save_dataset` plus `fimx plot corner a.h5 b.h5` and `fimx plot matrix a.h5` (extras `fimx[cli,plotting]`) save and overlay runs and draw stored-covariance correlation heatmaps.
+Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g.3.b`), `ct.fisher` returns a plain `jax.Array` in that order. [fimx](https://github.com/binado/fimx) (`pip install corrtracers[fimx]`, Python ≥ 3.12) does the labelled post-processing: `ct.to_fimx` attaches the names, `ct.matching(names, "b_*")` turns `fnmatch` globs into the names `fimx.marginalize`, `fimx.fix` and `fimx.combine` take, and `fimx.io.save_dataset` plus `fimx plot corner a.h5 b.h5` and `fimx plot matrix a.h5` (extras `fimx[cli,plotting]`) save and overlay runs and draw stored-covariance correlation heatmaps.
 
 ### Likelihood
 

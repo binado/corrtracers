@@ -130,8 +130,8 @@ def model(
 @pytest.mark.parametrize(
     ("distance_pair", "twin_pair"),
     [
-        (("gw[0]", "gw[0]"), ("nc[0]", "nc[0]")),
-        (("g[0]", "gw[0]"), ("g[0]", "nc[0]")),
+        (("gw.0", "gw.0"), ("nc.0", "nc.0")),
+        (("g.0", "gw.0"), ("g.0", "nc.0")),
     ],
     ids=["auto", "cross"],
 )
@@ -175,7 +175,7 @@ def test_distance_counts_h_derivative_differs_from_redshift_twin(
 
     def cross(p: dict) -> jax.Array:
         cl = model.cl(p)
-        return jnp.stack([cl["g[0]", "gw[0]"], cl["g[0]", "nc[0]"]])
+        return jnp.stack([cl["g.0", "gw.0"], cl["g.0", "nc.0"]])
 
     jac = jax.jit(jax.jacfwd(cross))(model.default_params())
     d_gw, d_twin = np.asarray(jac["cosmo"]["h"])
@@ -183,7 +183,7 @@ def test_distance_counts_h_derivative_differs_from_redshift_twin(
 
 
 def test_distance_counts_h_derivative_is_finite(model: ct.Model) -> None:
-    jac = jax.jit(jax.jacfwd(lambda p: model.cl(p)["g[0]", "gw[0]"]))(
+    jac = jax.jit(jax.jacfwd(lambda p: model.cl(p)["g.0", "gw.0"]))(
         model.default_params()
     )
     assert np.all(np.isfinite(np.asarray(jac["cosmo"]["h"])))
@@ -229,4 +229,4 @@ def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
     )
     model = ct.Model({"gw": [tracer]}, ells, cosmology, ct.Limber(n_chi=1024))
     cl = jax.jit(model.cl)(model.default_params())
-    assert np.all(np.asarray(cl["gw[0]", "gw[0]"]) > 0)
+    assert np.all(np.asarray(cl["gw.0", "gw.0"]) > 0)

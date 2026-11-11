@@ -34,8 +34,8 @@ def _pairs(n_obs: int) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
 
 
 def _is_prefix(key: str, label: str) -> bool:
-    """``key`` is ``label`` or a path prefix of it (``"lsst"`` of ``"lsst.g[0]"``)."""
-    return label == key or label.startswith((key + ".", key + "["))
+    """``key`` is ``label`` or a path prefix of it (``"lsst"`` of ``"lsst.g.0"``)."""
+    return label == key or label.startswith(key + ".")
 
 
 def _best_key(label: str, keys: Iterable[str]) -> str | None:
@@ -45,8 +45,8 @@ def _best_key(label: str, keys: Iterable[str]) -> str | None:
 
 
 def _parent(key: str) -> str | None:
-    """``key`` without its last path segment (``"lsst.g[5]"`` -> ``"lsst.g"``)."""
-    cut = max(key.rfind("."), key.rfind("["))
+    """``key`` without its last path segment (``"lsst.g.5"`` -> ``"lsst.g"``)."""
+    cut = key.rfind(".")
     return key[:cut] if cut > 0 else None
 
 
@@ -181,9 +181,9 @@ class GaussianCovariance:
     r"""Sky fractions and multipole ranges for Gaussian-covariance forecasts.
 
     Both field-level and pair-level rules are resolved against ``Cl.labels``,
-    which are pytree paths of the tracers (``"g[2]"``, ``"lsst.g[0]"``, ``"cmb"``).
+    which are pytree paths of the tracers (``"g.2"``, ``"lsst.g.0"``, ``"cmb"``).
     A key applies to a label if it is the label or a path prefix of it
-    (``"lsst"`` and ``"lsst.g"`` both cover ``"lsst.g[0]"``).
+    (``"lsst"`` and ``"lsst.g"`` both cover ``"lsst.g.0"``).
 
     For pair mappings (``pair_ell_ranges`` and ``pair_f_sky``), keys are symmetric
     2-tuples ``(prefix_a, prefix_b)``. After accounting for pair symmetry, a
@@ -200,7 +200,7 @@ class GaussianCovariance:
         two observables' ``f_sky`` values.
     ell_ranges
         ``{key: (ell_min, ell_max)}``, inclusive, keyed by observable label
-        (``"g[2]"``) or path prefix (``"g"``). An observable uses the range of
+        (``"g.2"``) or path prefix (``"g"``). An observable uses the range of
         its longest matching key, else every multipole. Keys under a prefix
         absent from ``Cl.labels`` are ignored.
     pair_ell_ranges
@@ -586,8 +586,8 @@ def fisher_from_jacobian(
         covering every label, including excluded ones. Pair-specific settings
         (``pair_ell_ranges``, ``pair_f_sky``, ``footprint_model``) are rejected.
     observables
-        ``fnmatch`` globs on the labels (``"g*"``); ``None`` keeps all of them.
-        Brackets are character classes, so one bin is ``"g[[]0]"``.
+        ``fnmatch`` globs on the labels (``"g*"``, ``"g.0"``); ``None`` keeps
+        all of them.
 
     Returns
     -------

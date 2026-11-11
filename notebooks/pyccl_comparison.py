@@ -335,7 +335,7 @@ class BaseTracerComparison:
                 fiducial=FIDUCIAL,
             )
             cl = jax.jit(model.cl)(model_params(model))
-            self._cl_cache[method] = np.asarray(cl["t[0]", "t[0]"])
+            self._cl_cache[method] = np.asarray(cl["t.0", "t.0"])
         return self._cl_cache[method]
 
     def compute_pyccl_cl(self, *, non_limber: bool) -> npt.NDArray:

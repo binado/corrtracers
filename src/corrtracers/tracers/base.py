@@ -23,7 +23,7 @@ class Tracer:
     ``terms``, ``noise`` and ``beam``. ``terms`` maps a name to each
     :class:`~corrtracers.terms.Term` and is stored with its names sorted (see
     :func:`canonical_terms`). Each term contributes one *slot*, labelled by its
-    name (``g[0].terms.rsd``); the model later mixes the slots of a tracer into
+    name (``g.0.terms.rsd``); the model later mixes the slots of a tracer into
     its observable.
     """
 

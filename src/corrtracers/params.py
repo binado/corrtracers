@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from fnmatch import fnmatchcase
 from typing import Any, Sequence
 
@@ -15,24 +16,33 @@ from jax.tree_util import (
     tree_flatten_with_path,
 )
 
+_VALID_KEY = re.compile(r"^[A-Za-z0-9_]+$")
+
 
 def _format_key(key: Any) -> str:
     if isinstance(key, DictKey):
+        if not isinstance(key.key, str):
+            raise TypeError(f"pytree dict keys must be strings, got {key.key!r}")
+        if not _VALID_KEY.match(key.key):
+            raise ValueError(
+                f"pytree dict key {key.key!r} must be non-empty and contain only "
+                "letters, digits, and underscores"
+            )
         return f".{key.key}"
     if isinstance(key, SequenceKey):
-        return f"[{key.idx}]"
+        return f".{key.idx}"
     if isinstance(key, GetAttrKey):
         return f".{key.name}"
     if isinstance(key, FlattenedIndexKey):
-        return f"[{key.key}]"
+        return f".{key.key}"
     return f".{key}"
 
 
 def format_path(path: Sequence[Any]) -> str:
-    """Format a pytree key path: dict keys and attributes as ``.key``, indices as ``[i]``.
+    """Format a pytree key path with ``.``-separated segments (``.key``, ``.i``).
 
-    Examples: ``.cosmo.fNL``, ``.g[3].b``, ``[3].terms.rsd``. A path that starts
-    with a dict key keeps its leading dot.
+    Examples: ``.cosmo.fNL``, ``.g.3.b``, ``.3.terms.rsd``. Each segment starts
+    with a leading dot.
     """
     return "".join(_format_key(k) for k in path)
 
@@ -40,9 +50,9 @@ def format_path(path: Sequence[Any]) -> str:
 def path_names(tree: Any) -> tuple[str, ...]:
     """Names of the scalar parameters of ``tree``, in ``ravel_pytree`` order.
 
-    Dict keys are joined with ``.``, sequence indices written as ``[i]``, and
-    array leaves expanded to one name per element (``b_g[0]``, ``b_g[1]``, ...).
-    Examples: ``cosmo.fNL``, ``g[3].b``, ``b_bbh``.
+    Dict keys, sequence indices and array indices are joined with ``.``
+    (array leaves expand to ``b_g.0``, ``b_g.1``, ...).
+    Examples: ``cosmo.fNL``, ``g.3.b``, ``b_bbh``.
     """
     leaves, _ = tree_flatten_with_path(tree)
     names: list[str] = []
@@ -53,7 +63,7 @@ def path_names(tree: Any) -> tuple[str, ...]:
             names.append(base)
             continue
         for idx in np.ndindex(*shape):
-            names.append(base + "".join(f"[{i}]" for i in idx))
+            names.append((base + "".join(f".{i}" for i in idx)).lstrip("."))
     return tuple(names)
 
 

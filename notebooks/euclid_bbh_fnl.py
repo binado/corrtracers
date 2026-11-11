@@ -696,17 +696,17 @@ def reparam(theta: dict) -> dict:
 
 
 ell_ranges = {
-    f"g[{i}]": (row.ell_min_gal, row.ell_max_gal)
+    f"g.{i}": (row.ell_min_gal, row.ell_max_gal)
     for i, row in enumerate(galaxy_bins.itertuples())
 } | {
-    f"bbh[{i}]": (row.ell_min_bbh, row.ell_max_bbh)
+    f"bbh.{i}": (row.ell_min_bbh, row.ell_max_bbh)
     for i, row in enumerate(bbh_bins.itertuples())
 }
 # A pair rule replaces the intersection of the two bins' ranges, so every
 # (galaxy, BBH) bin pair gets its own: the cross-spectra start at the BBH
 # ell_min whatever ell_min_gal is, and stop at the smaller ell_max.
 pair_ell_ranges = {
-    (f"g[{i}]", f"bbh[{j}]"): (
+    (f"g.{i}", f"bbh.{j}"): (
         g_row.ell_min_bbh,
         min(g_row.ell_max_gal, b_row.ell_max_bbh),
     )
@@ -898,13 +898,13 @@ COSMO_LATEX = {
 
 BIAS_LATEX = {
     **{
-        f"bphi_{population}[{i}]": rf"b_{{\phi,{population},{i + 1}}}"
+        f"bphi_{population}.{i}": rf"b_{{\phi,{population},{i + 1}}}"
         for population in ("g", "bbh")
         for i in range(len(tracers[population]))
     },
-    **{f"b_g[{index}]": rf"b_{{g,{index + 1}}}" for index in range(len(tracers["g"]))},
+    **{f"b_g.{index}": rf"b_{{g,{index + 1}}}" for index in range(len(tracers["g"]))},
     **{
-        f"b_bbh[{index}]": rf"b_{{GW,{index + 1}}}"
+        f"b_bbh.{index}": rf"b_{{GW,{index + 1}}}"
         for index in range(len(tracers["bbh"]))
     },
 }

@@ -3,7 +3,7 @@
 A 3x2pt + BBH + f_NL forecast with one shared, analytic survey configuration
 (no data files). Both versions run the Limber approximation with density-only
 clustering and the same ell ranges, sky fractions and noise. The parameters are
-``b_g[i], b_bbh[i], h, Omega_b, Omega_c, ln(1e9 A_s), n_s, f_NL`` with
+``b_g.i, b_bbh.i, h, Omega_b, Omega_c, ln(1e9 A_s), n_s, f_NL`` with
 ``Omega_x`` held fixed while ``h`` varies (v0's basis).
 
 Run v1 in the project environment and v0 from the ``v0-final`` tag in a
@@ -46,8 +46,8 @@ ARCMIN2_TO_SR = (np.pi / 180 / 60) ** 2
 Z = np.linspace(1e-3, 4.0, 1024)
 
 CANONICAL = (
-    *(f"b_g[{i}]" for i in range(3)),
-    *(f"b_bbh[{i}]" for i in range(3)),
+    *(f"b_g.{i}" for i in range(3)),
+    *(f"b_bbh.{i}" for i in range(3)),
     "h",
     "Omega_b",
     "Omega_c",

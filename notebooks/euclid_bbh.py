@@ -28,7 +28,7 @@
 # This is the v1 port of `notebooks/legacy/run_euclid_bbh_analysis.py`. Host-side
 # data preparation is plain NumPy; $C_\ell$ come from `ct.Model.cl` and the Fisher
 # matrices from `ct.jacobian` + `ct.fisher_from_jacobian`. Observables are
-# ordered by sorted group name (`bbh[*]` before `g[*]`), so everything below is
+# ordered by sorted group name (`bbh.*` before `g.*`), so everything below is
 # indexed by label, never by position.
 #
 # Run it as a notebook or as a script:
@@ -721,10 +721,10 @@ def reparam(theta: dict) -> dict:
 
 
 ell_ranges = {
-    f"g[{i}]": (row.ell_min_gal, row.ell_max_gal)
+    f"g.{i}": (row.ell_min_gal, row.ell_max_gal)
     for i, row in enumerate(galaxy_bins.itertuples())
 } | {
-    f"bbh[{i}]": (row.ell_min, row.ell_max_bbh)
+    f"bbh.{i}": (row.ell_min, row.ell_max_bbh)
     for i, row in enumerate(bbh_bins.itertuples())
 }
 covariance = ct.GaussianCovariance(
@@ -760,8 +760,8 @@ snr_squared_summed = np.sum(
     np.where(pair_mask, cl_signal**2 / cl_variance, 0.0), axis=0
 )
 
-idx_g = np.array([labels.index(f"g[{i}]") for i in range(len(galaxy_bins))])
-idx_bbh = np.array([labels.index(f"bbh[{i}]") for i in range(len(bbh_bins))])
+idx_g = np.array([labels.index(f"g.{i}") for i in range(len(galaxy_bins))])
+idx_bbh = np.array([labels.index(f"bbh.{i}") for i in range(len(bbh_bins))])
 
 
 # %% [markdown]
@@ -933,7 +933,7 @@ def plot_decomposition(slots: ct.Cl, g: str, bbh: str) -> plt.Figure:
 
 if settings.make_plots:
     slots = jax.jit(model.cl_slots)(fiducial_params)
-    plot_decomposition(slots, "g[9]", "bbh[9]").savefig(
+    plot_decomposition(slots, "g.9", "bbh.9").savefig(
         settings.output_dir / "cl_decomposition.pdf", dpi=300
     )
 
@@ -1101,13 +1101,13 @@ COSMO_LATEX = {
 
 BIAS_LATEX = {
     **{
-        f"bphi_{population}[{i}]": rf"b_{{\phi,{population},{i + 1}}}"
+        f"bphi_{population}.{i}": rf"b_{{\phi,{population},{i + 1}}}"
         for population in ("g", "bbh")
         for i in range(len(tracers[population]))
     },
-    **{f"b_g[{index}]": rf"b_{{g,{index + 1}}}" for index in range(len(tracers["g"]))},
+    **{f"b_g.{index}": rf"b_{{g,{index + 1}}}" for index in range(len(tracers["g"]))},
     **{
-        f"b_bbh[{index}]": rf"b_{{GW,{index + 1}}}"
+        f"b_bbh.{index}": rf"b_{{GW,{index + 1}}}"
         for index in range(len(tracers["bbh"]))
     },
 }
