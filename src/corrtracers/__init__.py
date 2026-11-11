@@ -5,6 +5,7 @@ from corrtracers.cosmology import pk
 from corrtracers.cosmology.state import PLANCK18, Cosmology, CosmoState, Transfer
 from corrtracers.fisher import (
     GaussianCovariance,
+    Jacobian,
     fisher,
     fisher_from_jacobian,
     fisher_from_spectra,
@@ -36,6 +37,7 @@ __all__ = [
     "FFTLog",
     "GaussianCovariance",
     "Grids",
+    "Jacobian",
     "Lensing",
     "Limber",
     "Model",
