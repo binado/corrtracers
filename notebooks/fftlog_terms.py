@@ -21,12 +21,12 @@
 #
 # $$S_a(\ell, k) = \mathrm{amp}_a(k) \int d\chi\, W_a(\chi)\, j_\ell^{(n_a)}(k\chi)$$
 #
-# of the Euclid galaxy bin `g[5]` of `notebooks/euclid_bbh.py` (baseline settings:
+# of the Euclid galaxy bin `g[5]` of the Euclid × BBH forecast (baseline settings:
 # density, RSD and magnification, `ET 2L + 2CE`). `FFTLog.spectra` contracts these
 # arrays with the primordial spectrum straight away, so here `FFTLog.sources` is
 # called directly, on the windows and grid that `FFTLog.spectra` uses.
 #
-# The data preparation is copied from `euclid_bbh.py` for this one bin. The model also
+# The data preparation is copied from the Euclid × BBH forecast for this one bin. The model also
 # holds a dummy `bbh` tracer reaching $z = 8$ only so that the fixed $\chi$ grid (and
 # hence the FFTLog grids) equals the script's.
 
@@ -70,7 +70,7 @@ BIN = 5  # g[5]
 N_CHI = 2048
 N_REF_K = 80  # k points of the brute-force reference
 
-# Fiducial cosmology and survey, as in euclid_bbh.py.
+# Fiducial cosmology and survey, as in the Euclid × BBH forecast.
 h, Omega_b_h2, Omega_c_h2, A_s, n_s, N_eff = (
     0.674,
     0.02237,
@@ -92,7 +92,7 @@ PHOTOZ_SIGMA = 0.05
 ARCMIN2_TO_SR = (np.pi / 180.0 / 60.0) ** 2
 
 # %% [markdown]
-# ## Bin data (copied from `euclid_bbh.py`)
+# ## Bin data (copied from the Euclid × BBH forecast)
 
 # %%
 euclid_table = pd.DataFrame(
