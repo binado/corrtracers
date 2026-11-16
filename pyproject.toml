@@ -33,7 +33,7 @@ lint.extend-ignore = ["E501"]
 python = ".venv"
 
 [tool.ty.src]
-include = ["src", "notebooks/pyccl_comparison.py", "notebooks/euclid_bbh.py", "notebooks/nuts_example.py"]
+include = ["src", "notebooks/nuts_example.py"]
 
 [dependency-groups]
 dev = [
@@ -43,8 +43,6 @@ dev = [
     "prek>=0.5.3",
     "pytest>=9.0.2,<10",
     "ruff>=0.16.0",
-    "snakemake>=9,<10",
-    "snakemake-executor-plugin-slurm>=1",
     "ty>=0.0.85,<0.0.86",
     "interpax>=0.3.15",
     "ipykernel>=7.4.0",
