@@ -21,7 +21,7 @@
 #
 # $$S_a(\ell, k) = \mathrm{amp}_a(k) \int d\chi\, W_a(\chi)\, j_\ell^{(n_a)}(k\chi)$$
 #
-# of the Euclid galaxy bin `g[5]` of `notebooks/euclid_bbh.py` (baseline settings:
+# of the Euclid galaxy bin `g[5]` of `../experiment/notebooks/euclid_bbh.py` (baseline settings:
 # density, RSD and magnification, `ET 2L + 2CE`). `FFTLog.spectra` contracts these
 # arrays with the primordial spectrum straight away, so here `FFTLog.sources` is
 # called directly, on the windows and grid that `FFTLog.spectra` uses.

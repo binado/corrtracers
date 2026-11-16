@@ -31,7 +31,7 @@ set -euo pipefail
 
 # --- Resolve repo root from this script's location -------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../experiment" && pwd)"
 
 # --- Defaults --------------------------------------------------------------
 CONFIG_DIR="config/euclid_bbh"

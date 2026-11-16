@@ -97,67 +97,13 @@ Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers
 
 ## Validation
 
-`notebooks/pyccl_comparison.py` compares C_ℓ against CCL (Limber and exact non-Limber) for density, RSD, magnification, shear, PNG and CMB lensing. `scripts/compare_v0_v1_fisher.py` compares Fisher forecasts with v0.
+[`experiments-corrtracers/notebooks/pyccl_comparison.py`](https://github.com/binado/experiments-corrtracers/blob/main/notebooks/pyccl_comparison.py) compares C_ℓ against CCL (Limber and exact non-Limber) for density, RSD, magnification, shear, PNG and CMB lensing.
 
-## LSST 3×2pt + BBH forecasts
+## Forecast experiments
 
-`notebooks/fisher_3x2pt_bbh_fnl.py` is a v1 percent-format notebook and script
-using the survey tables of [2312.16289](https://arxiv.org/pdf/2312.16289).
-
-```shell
-uv run --group notebooks python notebooks/fisher_3x2pt_bbh_fnl.py --config config/lsst_bbh/fixed.toml
-uv run --group notebooks pytest tests/test_lsst_bbh_notebook.py -q
-```
-
-The `fixed`, `marginalized`, and `prior` TOMLs in `config/lsst_bbh/` all use
-BBH setup 3 and vary how the PNG responses `bphi` enter the constraints. The
-`fixed` run uses fiducial `fNL = 0`. The flat-marginalized and Gaussian-prior
-runs use `fNL = 10` because the `bphi` rows of the Fisher matrix vanish at
-`fNL = 0`. Flat marginalization is exactly degenerate with fNL, so that run
-reports failed inversions and has no covariance-based plots.
-
-Choose `bbh_setup = 1`, `2`, or `3` for 3, 12, or 19 cumulative BBH bins.
-Setup 3 is the default. The `setup-1` and `setup-2` runs use the same settings
-as `fixed` apart from the BBH setup. The `rate-1e5` run uses setup 3 with
-`bbh_rate_per_year = 1e5`, rescaling the Table 3 densities from the paper's
-`1e6` detections per year (`None` keeps the paper rate). The workflow passes `outputs/lsst_bbh/<run>`
-via `--output-dir`. For standalone runs, the output directory can also be set
-in the TOML. Use `ell_min_lsst` to override the LSST lower cut.
-Set `make_plots = false` or `fisher = false` for spectra-only runs.
-`validation_ell_max` is an optional smoke-test cap, absent in production.
-Run the notebook and both `gg`-only versus joint corner overlays through
-Snakemake (the aggregate target also runs the forecast when needed):
-
-```shell
-uv run snakemake lsst_bbh --cores 2
-uv run snakemake run_lsst_bbh --cores 2       # forecast only
-uv run snakemake lsst_bbh_corners --cores 2   # both overlays
-# Select the two BBH setup variants:
-uv run snakemake lsst_bbh --cores 2 --config lsst_bbh_runs=setup-1,setup-2
-# Submit the forecast to SLURM; corner plots run locally:
-uv run snakemake lsst_bbh --profile profiles/slurm --cores 8
-```
-
-The PDFs are `corner_gg_vs_joint_bias_marginalized.pdf` and
-`corner_gg_vs_joint_bias_fixed.pdf` in the configured output directory. They
-show all six cosmological parameters, including `fNL`, with responses fixed.
-The `gg` selection uses galaxy-count clustering alone, excluding source shear;
-`joint` includes LSST counts, shear, BBH and their cross-correlations. The
-separate `LSST` matrices still include the full LSST 3×2pt selection. The
-Snakemake configuration must leave `fisher = true` to export plot inputs.
-
-Each output directory contains spectra/windows/SNR in HDF5, labeled Fisher and
-covariance matrices in NetCDF, uncertainty CSVs, and metadata with inversion
-diagnostics, bin tables and git provenance. Use a separate directory per run.
-
-This forecast uses linear ΛCDM power calibrated to the paper's sigma8;
-Halofit, wCDM and CMB lensing are excluded. Window binning approximations and
-optional physics extensions are documented in the notebook and metadata.
-The legacy source and `config/fisher_3x2pt_bbh_fnl.toml` remain unchanged.
-Legacy finite-difference steps are replaced by one autodiff Jacobian per setup.
-PNG responses are independent parameters; constraints fix them and compare
-fixed versus marginalized linear biases. Full response Fisher matrices are
-also saved, without attempting their degenerate inversion.
+The Euclid × BBH and LSST 3×2pt + BBH notebooks, run configs and
+Snakemake workflows now live in the sibling [experiments-corrtracers repository](https://github.com/binado/experiments-corrtracers).
+Run forecasts from that directory.
 
 ## Development
 

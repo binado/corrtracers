@@ -15,7 +15,7 @@ See [README](README.md), [CHANGELOG](CHANGELOG.md) and [docs/jax-api.md](docs/ja
 - Value objects (tracers, terms, bias, noise, beam, `Cl`) are frozen dataclasses registered with `jax.tree_util.register_dataclass`.
 - Units: χ in Mpc, k and H in 1/Mpc (c = 1 internally).
 - Transfers are rank-1, `T(k, z) = k_part(k) · z_part(z)`; the z-part goes into the window before the FFTLog.
-- Validate C_ℓ against pyccl in `notebooks/pyccl_comparison.py`.
+- Validate C_ℓ against pyccl in `../experiment/notebooks/pyccl_comparison.py`.
 - Docstrings are NumPy-style (`Parameters`, `Returns`, …). Write mathematics with RST `:math:` / `.. math::` (not unicode symbols); use raw docstrings (`r"""..."""`) when LaTeX backslashes appear.
 
 ### Package Management

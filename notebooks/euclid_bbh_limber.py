@@ -16,7 +16,7 @@
 # %% [markdown]
 # # Euclid × BBH: FFTLog vs Limber per term
 #
-# Compares the per-term $C_\ell$ of [notebooks/euclid_bbh.py](euclid_bbh.py) under
+# Compares the per-term $C_\ell$ of [experiment/notebooks/euclid_bbh.py](../../experiment/notebooks/euclid_bbh.py) under
 # FFTLog (solid) and Limber (dashed). The Euclid photometric
 # $n(z)$ and the ET 2L + 2CE BBH catalogue, binning and bias are copied from that
 # notebook; each `Model` holds only the selected galaxy bin and BBH bin so
