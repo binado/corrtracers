@@ -16,7 +16,7 @@
 # %% [markdown]
 # # Euclid g[9] term by term: corrtracers vs pyccl
 #
-# The Euclid photometric bin $z \in [1, 1.1]$ (g[9] of `euclid_bbh.py`, the bin
+# The Euclid photometric bin $z \in [1, 1.1]$ (g[9] of the Euclid × BBH forecast, the bin
 # of Fig. 1 of Pedrotti et al. 2025, arXiv:2504.10482) split into density, RSD
 # and magnification contributions, computed by corrtracers and by pyccl with the
 # same $n(z)$, bias, magnification slope and linear $P(k)$.
@@ -24,9 +24,9 @@
 # corrtracers reads the CCL linear $P(k, z=0)$ through `ct.pk.Tabulated`, so
 # the residuals measure the projection (windows, growth, Limber/FFTLog), not the
 # Boltzmann solver. A last section swaps in CosmoPower-JAX, the backend of
-# `euclid_bbh.py`.
+# the Euclid × BBH forecast.
 #
-# Both photo-z conventions of `euclid_bbh.py` are compared: `"relative"`
+# Both photo-z conventions of the Euclid × BBH forecast are compared: `"relative"`
 # ($\sigma_z = 0.05\,z$, which reproduces the paper's Fig. 3) and `"euclid"`
 # ($\sigma_z = 0.05\,(1+z)$). Pedrotti+25 values read by eye off their Fig. 1
 # are used only for the printed density×RSD ratio below; they are rough
@@ -62,8 +62,8 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 # %% [markdown]
 # ## Setup
 #
-# Cosmology, bin edges, $b(z)$ and $s(z)$ follow `config/euclid-bbh-sweep/baseline.toml`
-# and `euclid_bbh.py`; $b$ and $s$ are taken at the bin centre, as there.
+# Cosmology, bin edges, $b(z)$ and $s(z)$ follow a Euclid × BBH forecast baseline
+# setup; $b$ and $s$ are taken at the bin centre, as there.
 
 # %%
 ELLS = np.arange(5, 301)
@@ -104,12 +104,12 @@ cosmology = ct.Cosmology(
 
 
 def b_gal(z: float) -> float:
-    """Euclid photometric galaxy bias (cubic fit of ``euclid_bbh.py``)."""
+    """Euclid photometric galaxy bias (cubic fit of the Euclid × BBH forecast)."""
     return 0.5125 + 1.377 * z + 0.222 * z**2 - 0.249 * z**3
 
 
 def s_gal(z: float) -> float:
-    """Euclid photometric magnification slope (``euclid_bbh.py``)."""
+    """Euclid photometric magnification slope (the Euclid × BBH forecast)."""
     return 0.0842 + 0.0532 * z + 0.298 * z**2 - 0.0113 * z**3
 
 
@@ -118,7 +118,7 @@ S_BIN = s_gal(Z_CENTER)
 print(f"b = {B_BIN:.3f}, s = {S_BIN:.3f}")
 
 # %% [markdown]
-# Euclid $dN/dz$ from Table 1 of arXiv:2110.05435, splined as in `euclid_bbh.py`
+# Euclid $dN/dz$ from Table 1 of arXiv:2110.05435, splined as in the Euclid × BBH forecast
 # (the overall normalisation drops out of $C_\ell$), times each photo-z
 # selection.
 
@@ -363,7 +363,7 @@ print(
 # %% [markdown]
 # ## CosmoPower-JAX vs CCL linear $P(k)$
 #
-# `euclid_bbh.py` uses CosmoPower-JAX. Same projection (Limber, `"relative"`
+# The Euclid × BBH forecast uses CosmoPower-JAX. Same projection (Limber, `"relative"`
 # photo-z), only the power-spectrum backend changes.
 
 # %%

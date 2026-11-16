@@ -16,7 +16,7 @@
 # %% [markdown]
 # # Euclid × BBH: FFTLog vs Limber per term
 #
-# Compares the per-term $C_\ell$ of [experiment/notebooks/euclid_bbh.py](../../experiment/notebooks/euclid_bbh.py) under
+# Compares the per-term $C_\ell$ of the Euclid × BBH forecast under
 # FFTLog (solid) and Limber (dashed). The Euclid photometric
 # $n(z)$ and the ET 2L + 2CE BBH catalogue, binning and bias are copied from that
 # notebook; each `Model` holds only the selected galaxy bin and BBH bin so
@@ -60,7 +60,7 @@ logger = logging.getLogger("euclid_bbh_limber")
 # %% [markdown]
 # ## Settings
 #
-# Defaults of `NotebookSettings` in `euclid_bbh.py`. The bin indices are the
+# Defaults of `NotebookSettings` in the Euclid × BBH forecast. The bin indices are the
 # pair used by that notebook's $C_\ell$ decomposition (`g[5]`, `bbh[5]`).
 
 # %%
@@ -466,7 +466,7 @@ logger.info("slot labels: %s", slots_fft.labels)
 # %% [markdown]
 # ## Per-term comparison
 #
-# Cross terms of an auto-spectrum are counted twice, as in `euclid_bbh.py`.
+# Cross terms of an auto-spectrum are counted twice, as in the Euclid × BBH forecast.
 # Line style is the integrator (FFTLog solid, Limber dashed); a term whose
 # mean is negative is marked `(-)` instead of being drawn dashed. The lower
 # panel is $\mathrm{Limber}/\mathrm{FFTLog}-1$ on a `symlog` axis, masked where

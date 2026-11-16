@@ -95,16 +95,6 @@ Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers
 - **Units.** χ in Mpc, k and H in 1/Mpc (c = 1).
 - **Components.** Terms: `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`. Tracers: `NumberCounts`, `DistanceCounts` (binned in luminosity distance), `WeakLensing`, `CMBLensing`, `PeculiarVelocity`. Power spectra: `EisensteinHu`, `CosmoPowerJAX`, `Tabulated`. Integrators: `Limber` (on the χ grid; extended-Limber stencil for `RSD`/`Velocity`), `FFTLog`.
 
-## Validation
-
-[`experiments-corrtracers/notebooks/pyccl_comparison.py`](https://github.com/binado/experiments-corrtracers/blob/main/notebooks/pyccl_comparison.py) compares C_ℓ against CCL (Limber and exact non-Limber) for density, RSD, magnification, shear, PNG and CMB lensing.
-
-## Forecast experiments
-
-The Euclid × BBH and LSST 3×2pt + BBH notebooks, run configs and
-Snakemake workflows now live in the sibling [experiments-corrtracers repository](https://github.com/binado/experiments-corrtracers).
-Run forecasts from that directory.
-
 ## Development
 
 ```shell

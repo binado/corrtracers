@@ -777,10 +777,10 @@ at b = 8. If P grows large, tangents can also be chunked (`jax.linearize` +
 
 ## 9. Validation
 
-- **C_ℓ**: extend `notebooks/pyccl_comparison.py` to include v1 against CCL and
+- **C_ℓ**: compare v1 against CCL and
   CAMB (the reference implementations), with the `Tabulated` backend first
   (isolates pipeline errors from emulator errors), then EH and CosmoPower-JAX.
-- **Fisher**: standalone experiment comparing v1 against v0 for the
+- **Fisher**: comparison of v1 against v0 for the
   3x2pt + BBH + fNL configuration.
 - **Derivatives**: `jax.test_util.check_grads` on each component; `jacfwd`
   against finite differences of the same JAX pipeline; for each emulator, against
