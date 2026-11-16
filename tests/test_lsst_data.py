@@ -15,6 +15,7 @@ def test_npz_roundtrip(tmp_path):
         lens_photoz_edges=np.linspace(0.2, 1.2, 11),
         source_photoz_edges=np.linspace(0.0, 4.0, 6),
         metadata={"survey": "LSST Y10", "sigma_z": {"lens": 0.03, "source": 0.05}},
+        lmax=np.concatenate([np.arange(200.0, 1200.0, 100.0), np.full(5, 2000.0)]),
     )
     path = tmp_path / "lsst_y10.npz"
     inputs.to_npz(path)
@@ -43,6 +44,7 @@ def test_empty_metadata_roundtrip(tmp_path):
         source_dndz=np.ones((1, 2)),
         lens_photoz_edges=np.array([0.2, 1.2]),
         source_photoz_edges=np.array([0.0, 4.0]),
+        lmax=np.array([300.0, 2000.0]),
     )
     path = tmp_path / "lsst.npz"
     inputs.to_npz(path)
