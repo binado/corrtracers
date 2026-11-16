@@ -9,10 +9,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
+from cosmograd import Perturbations
 from jax import Array
 from jax.typing import ArrayLike
 
-from corrtracers.cosmology.state import CosmoState
 from corrtracers.integrate.base import (
     WindowFn,
     ell_prefactors,
@@ -23,6 +23,7 @@ from corrtracers.integrate.base import (
     validate_batch_size,
 )
 from corrtracers.terms import Term
+from corrtracers.transfers import transfer_factors
 from corrtracers.utils.interpolate import hermite_cubic_shift
 
 
@@ -148,7 +149,8 @@ class Limber:
         windows: WindowFn,
         ells: npt.NDArray,
         chi_range: tuple[float, float],
-        state: CosmoState,
+        state: Perturbations,
+        k_range: tuple[float, float],
     ) -> Array:
         r"""Limber spectra on the :math:`\chi` nodes; see :class:`~corrtracers.integrate.Integrator`."""
         flat, obs_index = flatten_terms(terms)
@@ -162,7 +164,7 @@ class Limber:
 
         # θ-dependent but ℓ-independent k amplitudes, computed once.
         k_parts = {
-            kind: state.transfer_factors(kind)[0](k_tab)
+            kind: transfer_factors(state, kind, k_range)[0](k_tab)
             for kind in {t.transfer for t in flat}
         }
         amp_tab = jnp.stack(
@@ -210,7 +212,7 @@ class Limber:
                     w = w[:, ::-1]
                 c = jnp.stack([coeffs[n].get(m, jnp.zeros(())) for n in orders])
                 src = src + (c * proj)[:, None] * w
-            weight = 4.0 * jnp.pi * state.primordial(k) * weights
+            weight = 4.0 * jnp.pi * state.primordial_power_spectrum(k) * weights
             return pair_spectra(src * amp, pref, obs_index, len(terms), weight)
 
         return map_ells(one_ell, ells, ell_prefactors(flat, ells), self.ell_batch_size)

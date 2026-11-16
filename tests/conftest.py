@@ -48,3 +48,22 @@ def cl_fn(ells: npt.NDArray) -> ClFn:
         return ct.Cl(signal=signal, noise=noise, ells=ell, labels=LABELS)
 
     return fn
+
+
+# Explicit physical-density coordinates retained for distance derivative tests.
+FIDUCIAL = dict(omega_b=0.02237, omega_cdm=0.12, h=0.6736, n_s=0.9649, ln10As=3.044)
+K_RANGE = (1e-5, 1e3)
+
+
+def make_cosmology(p):
+    from cosmograd import EisensteinHu, FlatLCDM
+
+    return EisensteinHu(
+        FlatLCDM(
+            H0=100 * p["h"],
+            omega_m=(p["omega_b"] + p["omega_cdm"]) / p["h"] ** 2,
+            omega_b=p["omega_b"] / p["h"] ** 2,
+            n_s=p["n_s"],
+            ln10as=p["ln10As"],
+        )
+    )

@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Mapping
 
+from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from corrtracers.beam import Beam
-from corrtracers.cosmology.state import CosmoState
 from corrtracers.noise import VelocityShot
 from corrtracers.terms import Term, Velocity
 from corrtracers.tracers.base import (
@@ -54,10 +54,10 @@ class PeculiarVelocity(Tracer):
     def z_max(self) -> float:
         return nz_support_max(self.z, self.nz)
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
         return nz_selection(self.z, self.nz, z, state)
 
-    def noise_spectrum(self, ells: ArrayLike, state: CosmoState, p: dict) -> Array:
+    def noise_spectrum(self, ells: ArrayLike, state: Perturbations, p: dict) -> Array:
         if self.noise is None:
             return super().noise_spectrum(ells, state, p)
         return self.noise(ells, state, p, z=self.z, nz=self.nz)

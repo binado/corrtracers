@@ -44,6 +44,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+from cosmograd import EisensteinHu, FlatLCDM
 from matplotlib.lines import Line2D
 from scipy.interpolate import CubicSpline
 
@@ -97,7 +98,7 @@ EUCLID_SKY_AREA_SR = EUCLID_SKY_AREA_DEG2 * (np.pi / 180.0) ** 2
 ARCMIN2_TO_SR = (np.pi / 180.0 / 60.0) ** 2
 SKY_AREA = {"g": EUCLID_SKY_AREA_SR, "bbh": 4.0 * np.pi}
 ELLS = np.arange(LMIN, LMAX + 1)
-FID_EMULATOR = {
+FID_PHYSICAL = {
     "omega_b": OMEGA_B_H2,
     "omega_cdm": OMEGA_C_H2,
     "h": H,
@@ -295,21 +296,39 @@ logger.info(
 # ## Fiducial cosmology
 #
 # Only $d_L(z) = (1+z)\,\chi(z)$ is needed to place the BBH bins in luminosity
-# distance. The power spectrum is CosmoPower-JAX, as in the baseline survey run.
+# distance. Native EH98 supports the full redshift range of this survey.
+
 
 # %%
-power_spectrum = ct.pk.CosmoPowerJAX()
-cosmology = ct.Cosmology(pk=power_spectrum, n_eff=N_EFF, m_nu=M_NU)
+def cosmology(p):
+    """Physical densities omega_b, omega_cdm; h; ln10As = ln(1e10 As).
+
+    Use EH98 for this forecast extending beyond z=5. CosmoPower growth
+    is valid only through z=5 and cannot support these full windows.
+    """
+    return EisensteinHu(
+        FlatLCDM(
+            H0=100 * p["h"],
+            omega_m=(p["omega_b"] + p["omega_cdm"]) / p["h"] ** 2,
+            omega_b=p["omega_b"] / p["h"] ** 2,
+            n_s=p["n_s"],
+            ln10as=p["ln10As"],
+            n_eff=N_EFF,
+        )
+    )
+
+
 fiducial_state = cosmology(
-    {k: jnp.asarray(v) for k, v in FID_EMULATOR.items()},
-    ct.Grids.background_only(),
+    {k: jnp.asarray(v) for k, v in FID_PHYSICAL.items()},
 )
 
 
 def luminosity_distance(z: npt.NDArray | float) -> npt.NDArray:
     """Fiducial :math:`d_L(z)` in Mpc."""
     z = np.asarray(z, dtype=float)
-    return (1.0 + z) * np.asarray(fiducial_state.chi(jnp.asarray(z)))
+    return (1.0 + z) * np.asarray(
+        fiducial_state.background.comoving_distance(jnp.asarray(z))
+    )
 
 
 # %% [markdown]
@@ -438,14 +457,10 @@ def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
         ],
     }
     model = ct.Model(
-        tracers,
-        ELLS,
-        cosmology,
-        integrator,
-        fiducial=FID_EMULATOR,
+        tracers, ELLS, cosmology, integrator, fiducial=FID_PHYSICAL, k_range=(1e-5, 1e3)
     )
     params = model.default_params()
-    params["cosmo"] = {**FID_EMULATOR, "fNL": 0.0}
+    params["cosmo"] = dict(FID_PHYSICAL)
     params["tracers"]["g"] = [{"b": b_g}]
     params["tracers"]["bbh"] = [{"b": b_bbh}]
     return model, params

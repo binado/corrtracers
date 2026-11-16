@@ -8,11 +8,12 @@ from typing import Any, ClassVar, Mapping
 import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
+from cosmograd import Perturbations
 from jax import Array
 from jax.typing import ArrayLike
 
-from corrtracers.cosmology.state import CosmoState
 from corrtracers.terms import Term
+from corrtracers.transfers import z_factor
 from corrtracers.utils.interpolate import cubic_interp
 
 
@@ -44,45 +45,56 @@ class Tracer:
         }
         return {"terms": terms} if terms else {}
 
-    def chi_max(self, state: CosmoState) -> float | None:
-        r"""Largest :math:`\chi` with support at ``state`` (host side).
+    def chi_max(self, state: Perturbations) -> Array:
+        r"""Largest :math:`\chi` with support at ``state``.
 
-        ``None`` means no finite support (e.g. CMB lensing): the model's
-        :math:`\chi` grid then extends to :math:`\chi_*`.
+        Tracers must declare finite support or override this method.
         """
         if self.z_max is None:
-            return None
-        return float(state.chi(jnp.asarray(self.z_max)))
+            raise ValueError("tracers must declare finite distance support")
+        return state.background.comoving_distance(jnp.asarray(self.z_max))
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
         r""":math:`dN/d\chi` on the :math:`\chi` grid; ones for tracers without a selection."""
         return jnp.ones_like(chi)
 
-    def bias_at(self, z: ArrayLike, state: CosmoState, p: dict) -> Array:
+    def bias_at(self, z: ArrayLike, state: Perturbations, p: dict) -> Array:
         return jnp.ones_like(z)
 
     def windows(
-        self, chi: ArrayLike, state: CosmoState, p: dict, *, limber: bool
+        self,
+        chi: ArrayLike,
+        state: Perturbations,
+        p: dict,
+        *,
+        limber: bool,
+        fNL: ArrayLike = 0.0,
     ) -> Array:
         r"""Effective windows :math:`W(\chi) \cdot z_{\mathrm{part}}(z(\chi))` of shape ``(n_terms, n_chi)``."""
-        z = state.z_of_chi(chi)
-        sel = self.selection(chi, z, state)
+        # FFTLog pads beyond physical support, potentially past the horizon.
+        # Evaluate the backend only on the supported distances and zero padding.
+        chi = jnp.asarray(chi)
+        edge = self.chi_max(state)
+        inside = chi <= edge
+        safe_chi = jnp.minimum(chi, edge)
+        z = state.background.redshift_at_comoving_distance(safe_chi)
+        sel = jnp.where(inside, self.selection(safe_chi, z, state), 0.0)
         bias = self.bias_at(z, state, p)
         rows = []
         for name, term in self.terms.items():
             w = term.window(
-                chi,
+                safe_chi,
                 state,
                 sel,
                 bias,
                 params=p.get("terms", {}).get(name, {}),
                 limber=limber,
+                fNL=fNL,
             )
-            _, z_part = state.transfer_factors(term.transfer)
-            rows.append(w * z_part(z))
+            rows.append(jnp.where(inside, w * z_factor(state, term.transfer, z), 0.0))
         return jnp.stack(rows)
 
-    def noise_spectrum(self, ells: ArrayLike, state: CosmoState, p: dict) -> Array:
+    def noise_spectrum(self, ells: ArrayLike, state: Perturbations, p: dict) -> Array:
         r"""Noise power :math:`N_\ell` of shape ``(n_ell,)``; zeros when ``noise`` is None."""
         if self.noise is None:
             return jnp.zeros_like(ells)
@@ -141,7 +153,7 @@ def nz_support_max(z: npt.ArrayLike, nz: npt.ArrayLike) -> float:
 
 
 def nz_selection(
-    z_grid: ArrayLike, nz_grid: ArrayLike, z: ArrayLike, state: CosmoState
+    z_grid: ArrayLike, nz_grid: ArrayLike, z: ArrayLike, state: Perturbations
 ) -> Array:
     r""":math:`dN/d\chi = n(z(\chi)) H(z(\chi))` with ``n`` interpolated at the current :math:`z(\chi)`.
 
@@ -151,7 +163,7 @@ def nz_selection(
     ``z_grid`` nodes (and Fisher matrices depend on the :math:`\chi` grid).
     """
     nz = cubic_interp(z, z_grid, nz_grid)
-    return nz * state.H(z)
+    return nz * state.background.hubble_parameter(z)
 
 
 def dl_selection(
@@ -159,7 +171,7 @@ def dl_selection(
     ndl_grid: ArrayLike,
     chi: ArrayLike,
     z: ArrayLike,
-    state: CosmoState,
+    state: Perturbations,
 ) -> Array:
     r""":math:`dN/d\chi` of a distribution fixed in luminosity distance.
 
@@ -176,4 +188,4 @@ def dl_selection(
     z = jnp.asarray(z)
     dl = (1.0 + z) * chi
     ndl = cubic_interp(dl, dl_grid, ndl_grid)
-    return ndl * ((1.0 + z) + chi * state.H(z))
+    return ndl * ((1.0 + z) + chi * state.background.hubble_parameter(z))

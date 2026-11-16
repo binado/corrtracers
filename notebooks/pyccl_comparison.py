@@ -44,8 +44,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 import pyccl as ccl
+from cosmograd import EisensteinHu, FlatLCDM
 
 import corrtracers as ct
+from corrtracers.transfers import k_factor, z_factor
 
 jax.config.update("jax_enable_x64", True)
 
@@ -114,13 +116,37 @@ pyccl_cosmology: Any = ccl.Cosmology(
     transfer_function="boltzmann_camb",
     matter_power_spectrum="linear",
 )
-pk = ct.pk.Tabulated.from_ccl(pyccl_cosmology, np.geomspace(1e-5, 50, 4000))
-cosmology = ct.Cosmology(pk=pk)
+
+
+def native_cosmology(p):
+    """Physical densities omega_b, omega_cdm; h; ln10As = ln(1e10 As).
+
+    Native EH98 supports the full redshift range used here.
+    """
+    return EisensteinHu(
+        FlatLCDM(
+            H0=100 * p["h"],
+            omega_m=(p["omega_b"] + p["omega_cdm"]) / p["h"] ** 2,
+            omega_b=p["omega_b"] / p["h"] ** 2,
+            n_s=p["n_s"],
+            ln10as=p["ln10As"],
+            n_eff=3.044,
+        )
+    )
+
+
+TABLE_K = np.geomspace(1e-5, 50.0, 4000)
+TABLE_P = np.asarray(pyccl_cosmology.linear_power(TABLE_K, 1.0))
+
+
+def cosmology(p):
+    return ct.Tabulated(native_cosmology(p), TABLE_K, TABLE_P)
+
+
 state = cosmology(
     {key: jnp.asarray(value) for key, value in FIDUCIAL.items()},
-    ct.Grids.background_only(),
 )
-Z_STAR = float(np.asarray(state.z_of_chi(state.chi_star)))
+Z_STAR = 1090.0
 
 limber_integrator = ct.Limber(n_k=NPOINTS, n_chi=NPOINTS)
 fftlog_integrator = ct.FFTLog(n_chi=NPOINTS, bias=FFTLOG_BIAS)
@@ -209,8 +235,12 @@ def plot_curves_with_residuals(
 
 def transfer_ratio_density_to_weyl(z: npt.NDArray) -> npt.NDArray:
     z_j = jnp.asarray(z)
-    t_density = state.transfer(ct.Transfer.DENSITY, 1.0, z_j)
-    t_weyl = state.transfer(ct.Transfer.WEYL, 1.0, z_j)
+    t_density = k_factor(state, ct.Transfer.DENSITY, 1.0, (1e-5, 50.0)) * z_factor(
+        state, ct.Transfer.DENSITY, z_j
+    )
+    t_weyl = k_factor(state, ct.Transfer.WEYL, 1.0, (1e-5, 50.0)) * z_factor(
+        state, ct.Transfer.WEYL, z_j
+    )
     return np.asarray(-t_density / t_weyl)
 
 
@@ -232,7 +262,7 @@ def radial_window(
     if p is None:
         p = tracer.default_params()
     chi_j = jnp.asarray(chi)
-    z = state.z_of_chi(chi_j)
+    z = state.background.redshift_at_comoving_distance(chi_j)
     sel = tracer.selection(chi_j, z, state)
     bias = tracer.bias_at(z, state, p)
     name = next(name for name, candidate in tracer.terms.items() if candidate is term)
@@ -250,7 +280,7 @@ def radial_window(
 
 def model_params(model: ct.Model) -> dict:
     params = model.default_params()
-    params["cosmo"] = {**params["cosmo"], **FIDUCIAL, "fNL": 0.0}
+    params["cosmo"] = dict(FIDUCIAL)
     return params
 
 
@@ -333,6 +363,7 @@ class BaseTracerComparison:
                 cosmology,
                 integrator,
                 fiducial=FIDUCIAL,
+                k_range=(1e-5, 50.0),
             )
             cl = jax.jit(model.cl)(model_params(model))
             self._cl_cache[method] = np.asarray(cl["t.0", "t.0"])
@@ -581,7 +612,7 @@ class WeakLensingComparison(BaseTracerComparison):
         limber_integrator: ct.Limber | None = None,
         fftlog_integrator: ct.FFTLog | None = None,
     ) -> None:
-        chi = np.asarray(state.chi(survey.z))
+        chi = np.asarray(state.background.comoving_distance(survey.z))
         super().__init__(
             tracer=ct.WeakLensing(survey.z, survey.nz),
             tracer_pyccl=ccl.WeakLensingTracer(
@@ -669,7 +700,7 @@ class GalaxyClusteringComparison(BaseTracerComparison):
         limber_integrator: ct.Limber | None = None,
         fftlog_integrator: ct.FFTLog | None = None,
     ) -> None:
-        chi = np.asarray(state.chi(survey.z))
+        chi = np.asarray(state.background.comoving_distance(survey.z))
         terms: dict[str, ct.Term] = {"density": ct.Density()}
         if include_rsd:
             terms["rsd"] = ct.RSD()
@@ -736,7 +767,7 @@ class GalaxyClusteringComparison(BaseTracerComparison):
             gridspec_kw={"height_ratios": [2, 1]},
         )
 
-        z_chi = np.asarray(state.z_of_chi(self.chi))
+        z_chi = np.asarray(state.background.redshift_at_comoving_distance(self.chi))
         a_chi = 1.0 / (1.0 + z_chi)
         f_pyccl = np.asarray(pyccl_cosmology.growth_rate(a_chi))
         p = self.tracer.default_params()
@@ -752,7 +783,7 @@ class GalaxyClusteringComparison(BaseTracerComparison):
                 if id_rsd is None:
                     raise RuntimeError("RSD term present but include_rsd is false")
                 chi_j = jnp.asarray(self.chi)
-                z = state.z_of_chi(chi_j)
+                z = state.background.redshift_at_comoving_distance(chi_j)
                 w_corr = np.asarray(self.tracer.selection(chi_j, z, state))
                 w_ref = w_pyccl[id_rsd] * f_pyccl
                 panel_title = f"{self.tracer_label}: RSD"
@@ -824,7 +855,7 @@ class CMBLensingComparison(BaseTracerComparison):
         limber_integrator: ct.Limber | None = None,
         fftlog_integrator: ct.FFTLog | None = None,
     ) -> None:
-        chi = np.asarray(state.chi(z))
+        chi = np.asarray(state.background.comoving_distance(z))
         super().__init__(
             tracer=ct.CMBLensing(),
             tracer_pyccl=ccl.CMBLensingTracer(

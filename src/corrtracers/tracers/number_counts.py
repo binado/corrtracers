@@ -5,13 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
+from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from corrtracers.beam import Beam
 from corrtracers.bias import Bias
-from corrtracers.cosmology.state import CosmoState
 from corrtracers.noise import Noise
 from corrtracers.terms import Term
 from corrtracers.tracers.base import (
@@ -65,8 +65,8 @@ class NumberCounts(Tracer):
     def default_params(self) -> dict:
         return {**self.bias.default_params(), **super().default_params()}
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
         return nz_selection(self.z, self.nz, z, state)
 
-    def bias_at(self, z: ArrayLike, state: CosmoState, p: dict) -> Array:
+    def bias_at(self, z: ArrayLike, state: Perturbations, p: dict) -> Array:
         return self.bias(z, state, p)

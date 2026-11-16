@@ -18,13 +18,13 @@ separate environment, then compare::
 Expected differences (v1 follows the standard conventions, see CHANGELOG):
 
 * **PNG**: v0 uses a Weyl-potential proxy for the scale-dependent bias; v1 uses
-  ``Δb = 2 δ_c (b - p) f_NL 3 Ω_m H0² / (2 k² T(k) D_md(z))``. The f_NL row and
+  the curvature window ``(3/5) f_NL bphi selection``. The f_NL row and
   its degeneracies can therefore differ.
 * **Magnification and RSD** are not included here; in the full analysis v1 uses
   the CCL/CAMB conventions (``-(5s-2) ℓ(ℓ+1)`` magnification, ``f(z)`` in the
   RSD velocity transfer), which v0 did not.
 * Linear P(k): v0 takes it from CAMB, v1 from Eisenstein-Hu here (swap in
-  ``CosmoPowerJAX`` for emulator-level agreement).
+  native cosmograd ``CosmoPower`` for supported low-redshift windows).
 """
 
 from __future__ import annotations
@@ -156,12 +156,27 @@ def run_v1(out: Path) -> None:
         "n_s": N_S,
         "ln10As": float(np.log(1e10 * A_S)),
     }
+    from cosmograd import EisensteinHu, FlatLCDM
+
+    def cosmology(p):
+        return EisensteinHu(
+            FlatLCDM(
+                H0=100 * p["h"],
+                omega_m=(p["omega_b"] + p["omega_cdm"]) / p["h"] ** 2,
+                omega_b=p["omega_b"] / p["h"] ** 2,
+                n_s=p["n_s"],
+                ln10as=p["ln10As"],
+                n_eff=N_EFF,
+            )
+        )
+
     model = ct.Model(
         tracers,
         ELLS,
-        ct.Cosmology(pk=ct.pk.EisensteinHu(), n_eff=N_EFF),
+        cosmology,
         ct.Limber(n_k=1024),
         fiducial=fid,
+        k_range=(1e-5, 1e3),
     )
 
     theta = {
@@ -184,8 +199,8 @@ def run_v1(out: Path) -> None:
             "h": h,
             "n_s": th["n_s"],
             "ln10As": th["ln1e9As"] + np.log(10.0),
-            "fNL": th["fNL"],
         }
+        p["fNL"] = th["fNL"]
         # This comparison enforces universality through explicit composition.
         for population in ("g", "bbh"):
             for entry, b in zip(p["tracers"][population], th[f"b_{population}"]):
@@ -208,6 +223,7 @@ def run_v1(out: Path) -> None:
 # -- v0 ---------------------------------------------------------------------
 def run_v0(out: Path) -> None:
     from corrtracers.correlations import AngularClIntegrator
+    from corrtracers.cosmology import CAMBCosmology
     from corrtracers.derivatives import angular_cl_derivatives
     from corrtracers.integrator import LimberSourceTermIntegrator
     from corrtracers.kernel import DensityKernel, DensityPNGKernel, WeakLensingKernel
@@ -218,7 +234,6 @@ def run_v0(out: Path) -> None:
     )
     from corrtracers.surveys import NumberCountsSurvey
 
-    from corrtracers.cosmology import CAMBCosmology
     from corrtracers.fisher import FisherResult
     from corrtracers.params import CosmologyParams, Parameter
 

@@ -62,6 +62,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import xarray as xr
+from cosmograd import EisensteinHu, FlatLCDM
 from jax.flatten_util import ravel_pytree
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -80,8 +81,8 @@ logger = logging.getLogger("euclid_bbh")
 # %% [markdown]
 # ## Settings
 #
-# Flat ΛCDM only. The power spectrum comes from CosmoPower-JAX, which is trained
-# with massless neutrinos, so `m_nu` must be 0.
+# Flat ΛCDM with native EH98, supporting the full high-redshift windows.
+# This forecast uses massless neutrinos.
 
 
 # %%
@@ -194,7 +195,7 @@ class NotebookSettings(BaseSettings):
     def _check_neutrinos(self) -> NotebookSettings:
         if self.m_nu != 0.0:
             raise ValueError(
-                f"CosmoPower-JAX is trained with massless neutrinos; got m_nu={self.m_nu}. "
+                f"This native EH98 forecast uses massless neutrinos; got m_nu={self.m_nu}. "
                 "Set m_nu = 0."
             )
         return self
@@ -411,8 +412,8 @@ binning_df
 # $(H_0, \Omega_m, \omega_b = \Omega_b h^2, 10^9 A_s, n_s)$, with $H_0$ in
 # km/s/Mpc and $\Omega_m$ held fixed while $H_0$ varies (massless neutrinos, so
 # $\omega_\mathrm{cdm} = \Omega_m h^2 - \omega_b$); `reparam` maps it onto the
-# emulator basis. The only background quantity the data preparation needs is
-# $d_L(z) = (1 + z)\, \chi(z)$, from the fiducial `CosmoState`.
+# physical-density basis. The only background quantity the data preparation needs is
+# $d_L(z) = (1 + z)\, \chi(z)$, from the fiducial native perturbations.
 
 # %%
 fid_basis = {
@@ -422,7 +423,7 @@ fid_basis = {
     "A_s": 1e9 * settings.A_s,
     "n_s": settings.n_s,
 }
-fid_emulator = {
+fid_physical = {
     "omega_b": settings.Omega_b_h2,
     "omega_cdm": settings.Omega_c_h2,
     "h": settings.h,
@@ -431,18 +432,35 @@ fid_emulator = {
 }
 
 
-power_spectrum = ct.pk.CosmoPowerJAX()
-cosmology = ct.Cosmology(pk=power_spectrum, n_eff=settings.N_eff, m_nu=settings.m_nu)
+def cosmology(p):
+    """Physical densities omega_b, omega_cdm; h; ln10As = ln(1e10 As).
+
+    Use EH98 for this forecast extending beyond z=5. CosmoPower growth
+    is valid only through z=5 and cannot support these full windows.
+    """
+    return EisensteinHu(
+        FlatLCDM(
+            H0=100 * p["h"],
+            omega_m=(p["omega_b"] + p["omega_cdm"]) / p["h"] ** 2,
+            omega_b=p["omega_b"] / p["h"] ** 2,
+            n_s=p["n_s"],
+            ln10as=p["ln10As"],
+            n_eff=settings.N_eff,
+        )
+    )
+
+
 fiducial_state = cosmology(
-    {k: jnp.asarray(v) for k, v in fid_emulator.items()},
-    ct.Grids.background_only(),
+    {k: jnp.asarray(v) for k, v in fid_physical.items()},
 )
 
 
 def luminosity_distance(z: npt.NDArray | float) -> npt.NDArray:
     """Fiducial :math:`d_L(z)` in Mpc."""
     z = np.asarray(z, dtype=float)
-    return (1.0 + z) * np.asarray(fiducial_state.chi(jnp.asarray(z)))
+    return (1.0 + z) * np.asarray(
+        fiducial_state.background.comoving_distance(jnp.asarray(z))
+    )
 
 
 # %% [markdown]
@@ -656,11 +674,7 @@ else:
     )
 ells = np.arange(settings.lmin, settings.lmax + 1)
 model = ct.Model(
-    tracers,
-    ells,
-    cosmology,
-    integrator,
-    fiducial=fid_emulator,
+    tracers, ells, cosmology, integrator, fiducial=fid_physical, k_range=(1e-5, 1e3)
 )
 logger.info(
     "%d observables, %d slots, %d multipoles, %s",
@@ -710,8 +724,8 @@ def reparam(theta: dict) -> dict:
         "h": h,
         "n_s": c["n_s"],
         "ln10As": jnp.log(10.0 * c["A_s"]),
-        "fNL": c["fNL"],
     }
+    params["fNL"] = c["fNL"]
     for population in ("g", "bbh"):
         for i, entry in enumerate(params["tracers"][population]):
             entry["b"] = theta[f"b_{population}"][i]

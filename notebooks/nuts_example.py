@@ -54,6 +54,8 @@ from jax.flatten_util import ravel_pytree
 
 jax.config.update("jax_enable_x64", True)
 
+from cosmograd import EisensteinHu, FlatLCDM  # noqa: E402
+
 import corrtracers as ct  # noqa: E402
 
 N_CHAINS = 4
@@ -96,8 +98,28 @@ tracers = {
         )
     ),
 }
+
+
+def cosmology(p):
+    """Physical densities omega_b, omega_cdm; h; ln10As = ln(1e10 As).
+
+    Native EH98 supports the full redshift range used here.
+    """
+    return EisensteinHu(
+        FlatLCDM(
+            H0=100 * p["h"],
+            omega_m=(p["omega_b"] + p["omega_cdm"]) / p["h"] ** 2,
+            omega_b=p["omega_b"] / p["h"] ** 2,
+            n_s=p["n_s"],
+            ln10as=p["ln10As"],
+            n_eff=3.044,
+        )
+    )
+
+
+FIDUCIAL = dict(omega_b=0.02237, omega_cdm=0.12, h=0.6736, n_s=0.9649, ln10As=3.044)
 model = ct.Model(
-    tracers, ells, ct.Cosmology(pk=ct.pk.EisensteinHu()), ct.Limber(n_k=512)
+    tracers, ells, cosmology, ct.Limber(n_k=512), fiducial=FIDUCIAL, k_range=(1e-5, 1e3)
 )
 cov = ct.GaussianCovariance({"g": 0.4, "cmb": 0.6})
 fid = model.default_params()
@@ -121,7 +143,7 @@ def params_of(theta: dict) -> dict:
         "g": [{**g, "b": theta["b"][i]} for i, g in enumerate(fid["tracers"]["g"])],
         "cmb": fid["tracers"]["cmb"],
     }
-    return {"cosmo": {**fid["cosmo"], **theta["cosmo"]}, "tracers": tracers}
+    return {**fid, "cosmo": {**fid["cosmo"], **theta["cosmo"]}, "tracers": tracers}
 
 
 def cl_fn(theta: dict) -> ct.Cl:

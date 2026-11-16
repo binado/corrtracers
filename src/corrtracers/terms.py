@@ -19,11 +19,12 @@ from typing import ClassVar, Literal
 import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
+from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
-from corrtracers.cosmology.state import CosmoState, Transfer
+from corrtracers.transfers import Transfer
 
 
 class Term:
@@ -36,12 +37,13 @@ class Term:
     def window(
         self,
         chi: ArrayLike,
-        state: CosmoState,
+        state: Perturbations,
         sel: ArrayLike,
         bias: ArrayLike,
         *,
         params: dict,
         limber: bool,
+        fNL: ArrayLike = 0.0,
     ) -> Array:
         r"""Radial window on the :math:`\chi` grid, in the Limber convention.
 
@@ -50,7 +52,7 @@ class Term:
         chi
             Comoving distances in Mpc, shape ``(n_chi,)``.
         state
-            Cosmological state for the current parameters.
+            Native cosmograd perturbations for the current parameters.
         sel
             Tracer selection :math:`dN/d\chi` on ``chi`` (ones for tracers without one).
         bias
@@ -60,6 +62,8 @@ class Term:
         limber
             ``True`` for the Limber integrator. Terms whose window diverges as
             :math:`1/\chi` differ from the FFTLog form by a factor of :math:`\chi`.
+        fNL
+            Shared local PNG amplitude from the top-level runtime parameters.
         """
         raise NotImplementedError
 
@@ -70,7 +74,7 @@ class Term:
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         return np.ones_like(ells, dtype=float)
 
-    def k_prefactor(self, k: ArrayLike, state: CosmoState) -> Array | float:
+    def k_prefactor(self, k: ArrayLike, state: Perturbations) -> Array | float:
         return 1.0
 
 
@@ -84,12 +88,13 @@ class Density(Term):
     def window(
         self,
         chi: ArrayLike,
-        state: CosmoState,
+        state: Perturbations,
         sel: ArrayLike,
         bias: ArrayLike,
         *,
         params: dict,
         limber: bool,
+        fNL: ArrayLike = 0.0,
     ) -> Array:
         return jnp.asarray(bias) * jnp.asarray(sel)
 
@@ -129,20 +134,21 @@ class RSD(Term):
     def window(
         self,
         chi: ArrayLike,
-        state: CosmoState,
+        state: Perturbations,
         sel: ArrayLike,
         bias: ArrayLike,
         *,
         params: dict,
         limber: bool,
+        fNL: ArrayLike = 0.0,
     ) -> Array:
-        z = state.z_of_chi(chi)
-        return sel * (1.0 + z) / state.H(z)
+        z = state.background.redshift_at_comoving_distance(chi)
+        return sel * (1.0 + z) / state.background.hubble_parameter(z)
 
     def ell_prefactor(self, ells: npt.NDArray) -> npt.NDArray:
         return -np.ones_like(ells, dtype=float)
 
-    def k_prefactor(self, k: ArrayLike, state: CosmoState) -> Array | float:
+    def k_prefactor(self, k: ArrayLike, state: Perturbations) -> Array | float:
         return jnp.asarray(k)
 
 
@@ -151,9 +157,9 @@ class RSD(Term):
 class PNG(Term):
     r"""Primordial non-Gaussianity with an independent response bias.
 
-    :math:`\Delta b(k,z) = b_\phi f_{\mathrm{NL}} \cdot
-    3\Omega_m H_0^2 / (2 k^2 T(k) D_{\mathrm{md}}(z))`.
-    ``fNL`` is shared through the cosmological parameters.
+    The curvature transfer is unity; the window is
+    :math:`(3/5) f_{\mathrm{NL}} b_\phi\,dN/d\chi`.
+    ``fNL`` is shared through the model's top-level runtime parameter.
 
     Parameters
     ----------
@@ -168,23 +174,20 @@ class PNG(Term):
     def default_params(self) -> dict:
         return {"bphi": self.bphi}
 
-    transfer: ClassVar[Transfer] = Transfer.DENSITY
+    transfer: ClassVar[Transfer] = Transfer.CURVATURE
 
     def window(
         self,
         chi: ArrayLike,
-        state: CosmoState,
+        state: Perturbations,
         sel: ArrayLike,
         bias: ArrayLike,
         *,
         params: dict,
         limber: bool,
+        fNL: ArrayLike = 0.0,
     ) -> Array:
-        z = state.z_of_chi(chi)
-        return params["bphi"] * sel / state.D_md(z)
-
-    def k_prefactor(self, k: ArrayLike, state: CosmoState) -> Array | float:
-        return state.fNL * 1.5 * state.omega_m * state.H0**2 / (k**2 * state.T_shape(k))
+        return (3.0 / 5.0) * jnp.asarray(fNL) * params["bphi"] * sel
 
 
 @register_dataclass
@@ -209,12 +212,13 @@ class Magnification(Term):
     def window(
         self,
         chi: ArrayLike,
-        state: CosmoState,
+        state: Perturbations,
         sel: ArrayLike,
         bias: ArrayLike,
         *,
         params: dict,
         limber: bool,
+        fNL: ArrayLike = 0.0,
     ) -> Array:
         g = lensing_efficiency(chi, sel)
         return g / chi if limber else g
@@ -224,7 +228,7 @@ class Magnification(Term):
         return -(5.0 * self.s - 2.0) * ells * (ells + 1.0)
 
 
-@partial(register_dataclass, data_fields=[], meta_fields=["source"])
+@partial(register_dataclass, data_fields=[], meta_fields=["source", "z_source"])
 @dataclass(frozen=True)
 class Lensing(Term):
     r"""Weak lensing of a source population.
@@ -238,6 +242,7 @@ class Lensing(Term):
     """
 
     source: Literal["cmb", "galaxies"] = "cmb"
+    z_source: float = 1090.0
 
     transfer: ClassVar[Transfer] = Transfer.WEYL
     fftlog_shift: ClassVar[int] = -1
@@ -245,17 +250,18 @@ class Lensing(Term):
     def window(
         self,
         chi: ArrayLike,
-        state: CosmoState,
+        state: Perturbations,
         sel: ArrayLike,
         bias: ArrayLike,
         *,
         params: dict,
         limber: bool,
+        fNL: ArrayLike = 0.0,
     ) -> Array:
         if self.source == "galaxies":
             efficiency = lensing_efficiency(chi, sel)
         else:
-            chi_star = state.chi_star
+            chi_star = state.background.comoving_distance(self.z_source)
             # Double `where`: the efficiency vanishes linearly at χ*, so the step
             # is continuous and gradients never meet a NaN branch.
             inside = chi < chi_star
@@ -281,11 +287,12 @@ class Velocity(Term):
     def window(
         self,
         chi: ArrayLike,
-        state: CosmoState,
+        state: Perturbations,
         sel: ArrayLike,
         bias: ArrayLike,
         *,
         params: dict,
         limber: bool,
+        fNL: ArrayLike = 0.0,
     ) -> Array:
         return jnp.asarray(sel)

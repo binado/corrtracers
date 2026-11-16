@@ -6,6 +6,7 @@ import jax
 import numpy as np
 import numpy.typing as npt
 import pytest
+from conftest import FIDUCIAL, K_RANGE, make_cosmology
 from scipy.special import spherical_jn
 
 import corrtracers as ct
@@ -33,8 +34,10 @@ def tracers(sigma_z: float = 0.1) -> dict[str, ct.Tracer]:
 
 def model(integrator: str, ells: npt.ArrayLike, sigma_z: float = 0.1) -> ct.Model:
     integ = ct.Limber(n_k=1024) if integrator == "limber" else ct.FFTLog(n_chi=2048)
-    cosmology = ct.Cosmology(pk=ct.pk.EisensteinHu())
-    return ct.Model(tracers(sigma_z), ells, cosmology, integ)
+    cosmology = make_cosmology
+    return ct.Model(
+        tracers(sigma_z), ells, cosmology, integ, fiducial=FIDUCIAL, k_range=K_RANGE
+    )
 
 
 def slot_spectrum(m: ct.Model, a: str, b: str) -> npt.NDArray:
@@ -146,8 +149,10 @@ def test_limber_narrow_window_smooth_in_ell() -> None:
     m = ct.Model(
         tracers(sigma_z=0.01),
         ells,
-        ct.Cosmology(pk=ct.pk.EisensteinHu()),
+        make_cosmology,
         ct.Limber(n_k=256),
+        fiducial=FIDUCIAL,
+        k_range=K_RANGE,
     )
     assert ell_roughness(slot_spectrum(m, "g.density", "g.rsd")) < 1e-3
 
@@ -155,9 +160,16 @@ def test_limber_narrow_window_smooth_in_ell() -> None:
 def test_limber_own_chi_grid_converges() -> None:
     """Limber sets its own χ resolution; density converges well below FFTLog's 2048."""
     ells = np.array([20.0, 200.0])
-    cosmology = ct.Cosmology(pk=ct.pk.EisensteinHu())
+    cosmology = make_cosmology
     coarse, fine = (
-        ct.Model(tracers(), ells, cosmology, ct.Limber(n_chi=n_chi))
+        ct.Model(
+            tracers(),
+            ells,
+            cosmology,
+            ct.Limber(n_chi=n_chi),
+            fiducial=FIDUCIAL,
+            k_range=K_RANGE,
+        )
         for n_chi in (512, 4096)
     )
     np.testing.assert_allclose(

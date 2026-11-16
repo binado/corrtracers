@@ -80,6 +80,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import xarray as xr
+from cosmograd import EisensteinHu, FlatLCDM
 from jax.flatten_util import ravel_pytree
 from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -98,7 +99,7 @@ ARCMIN2_SR = (np.pi / (180 * 60)) ** 2
 # densities correspond to these rates over ten years.
 PAPER_BBH_RATE = {1: 1e4, 2: 1e5, 3: 1e6}
 LIMITATIONS = [
-    "Linear CosmoPower-JAX power, massless neutrinos, flat LCDM; paper uses Halofit.",
+    "Linear native EH98 power, massless neutrinos, flat LCDM; paper uses Halofit.",
     "Lens edges inferred from table centers despite equipopulation wording and varying densities.",
     "True-z grid [0,6], zero padded; source quantiles on [0,4]; GW block quantiles on [0,.5], [.4,1.3], [1.3,3].",
     "Table 3 overrides prose: 3/12/19 GW bins and tabulated bias/density/cuts.",
@@ -344,9 +345,8 @@ def calibrate_amplitude(s, power):
         omega_cdm=s.Omega_c * s.h**2,
         n_s=s.n_s,
         ln10As=np.log(21.0),
-        fNL=s.fNL,
     )
-    k = np.geomspace(power.k_range[0], power.k_range[1], 8192)
+    k = np.geomspace(K_RANGE[0], K_RANGE[1], 8192)
     x = 8 * k / s.h
     w = np.where(
         x < 0.01, 1 - x * x / 10 + x**4 / 280, 3 * (np.sin(x) - x * np.cos(x)) / x**3
@@ -355,7 +355,12 @@ def calibrate_amplitude(s, power):
     def sigma():
         return float(
             np.sqrt(
-                np.trapezoid(k**3 * np.asarray(power(fid, k)) * w**2, np.log(k))
+                np.trapezoid(
+                    k**3
+                    * np.asarray(power(fid).linear_matter_power_spectrum(k, 0.0))
+                    * w**2,
+                    np.log(k),
+                )
                 / (2 * np.pi**2)
             )
         )
@@ -368,7 +373,7 @@ def calibrate_amplitude(s, power):
         raise ValueError(f"sigma8 calibration did not converge: {measured}")
     return fid, {
         "sigma8_integral": measured,
-        "k_range": list(power.k_range),
+        "k_range": list(K_RANGE),
         "A_s": float(np.exp(fid["ln10As"]) * 1e-10),
     }
 
@@ -382,8 +387,8 @@ def prepare_windows(s: Settings, state):
     source_density = z**2 * np.exp(-((z / 0.11) ** 0.68))
     source_host = host_z**2 * np.exp(-((host_z / 0.11) ** 0.68))
     sfr = (1 + host_z) ** 2.6 / (1 + ((1 + host_z) / 3.2) ** 6.2)
-    host_chi = np.asarray(state.chi(host_z))
-    host_hubble = np.asarray(state.H(host_z))
+    host_chi = np.asarray(state.background.comoving_distance(host_z))
+    host_hubble = np.asarray(state.background.hubble_parameter(host_z))
     gw_host = sfr * host_chi**2 / host_hubble / (1 + host_z)
     lens_edges = np.r_[0.205, (LENS[:-1, 0] + LENS[1:, 0]) / 2, 1.195]
     source_edges = quantile_edges(host_z, source_host, 0, 4, 5)
@@ -401,9 +406,12 @@ def prepare_windows(s: Settings, state):
     gw_lmax = np.full(n_gw, {1: 29, 2: 59, 3: 89}[s.bbh_setup])
     gw_lmax[12:] = 56
     fractional_error = 0.05 if s.bbh_setup == 3 else 0.13
-    chi = np.asarray(state.chi(z))
+    chi = np.asarray(state.background.comoving_distance(z))
     sigma_gw = (
-        fractional_error * (1 + z) * chi / (chi + (1 + z) / np.asarray(state.H(z)))
+        fractional_error
+        * (1 + z)
+        * chi
+        / (chi + (1 + z) / np.asarray(state.background.hubble_parameter(z)))
     )
     rows, windows = [], {"g": [], "shear": [], "bbh": []}
     grids = {"g": z, "shear": z, "bbh": z}
@@ -508,8 +516,8 @@ def windows_in_z(s: Settings, state, z, windows, grids):
     """
     if s.bbh_window == "redshift":
         return windows
-    chi = np.asarray(state.chi(z))
-    jacobian = chi + (1 + z) / np.asarray(state.H(z))
+    chi = np.asarray(state.background.comoving_distance(z))
+    jacobian = chi + (1 + z) / np.asarray(state.background.hubble_parameter(z))
     bbh = [
         normalized(z, np.interp((1 + z) * chi, grids["bbh"], w) * jacobian)
         for w in windows["bbh"]
@@ -574,11 +582,29 @@ def build_tracers(s: Settings, grids, bins, windows):
 #
 # Calibrate the fiducial amplitude once; runtime cosmological amplitudes remain free.
 
+
 # %%
-power = ct.pk.CosmoPowerJAX()
-fid, calibration = calibrate_amplitude(settings, power)
-cosmology = ct.Cosmology(pk=power, m_nu=0.0)
-state = cosmology(fid, ct.Grids.background_only())
+def cosmology(p):
+    """Physical densities omega_b, omega_cdm; h; ln10As = ln(1e10 As).
+
+    Use EH98 for this forecast extending beyond z=5. CosmoPower growth
+    is valid only through z=5 and cannot support these full windows.
+    """
+    return EisensteinHu(
+        FlatLCDM(
+            H0=100 * p["h"],
+            omega_m=(p["omega_b"] + p["omega_cdm"]) / p["h"] ** 2,
+            omega_b=p["omega_b"] / p["h"] ** 2,
+            n_s=p["n_s"],
+            ln10as=p["ln10As"],
+            n_eff=3.044,
+        )
+    )
+
+
+K_RANGE = (1e-5, 1e3)
+fid, calibration = calibrate_amplitude(settings, cosmology)
+state = cosmology(fid)
 
 
 # %% [markdown]
@@ -623,7 +649,9 @@ ellmax = (
     else min(783, settings.validation_ell_max)
 )
 ells = np.arange(2, ellmax + 1)
-model = ct.Model(tracers, ells, cosmology, integrator, fiducial=fid)
+model = ct.Model(
+    tracers, ells, cosmology, integrator, fiducial=fid, k_range=(1e-5, 1e3)
+)
 theta: dict[str, Any] = {
     "cosmo": {
         "h": jnp.asarray(settings.h),
@@ -648,8 +676,8 @@ def reparam(th):
         omega_cdm=c["Omega_c"] * c["h"] ** 2,
         ln10As=c["ln1e9As"] + jnp.log(10.0),
         n_s=c["n_s"],
-        fNL=c["fNL"],
     )
+    params["fNL"] = c["fNL"]
     for g in ("g", "bbh"):
         for i, entry in enumerate(params["tracers"][g]):
             entry["b"] = th[f"b_{g}"][i]
@@ -1080,6 +1108,7 @@ if settings.make_plots:
         cosmology,
         integrator,
         fiducial=fid,
+        k_range=(1e-5, 1e3),
     )
     paper_params = paper_model.default_params()
     paper_full_params = reparam(theta)
@@ -1089,7 +1118,7 @@ if settings.make_plots:
     for paper_fnl in (-500.0, 0.0, 500.0):
         paper_parameters = {
             **paper_params,
-            "cosmo": {**paper_params["cosmo"], "fNL": jnp.asarray(paper_fnl)},
+            "fNL": jnp.asarray(paper_fnl),
         }
         paper_spectra[paper_fnl] = paper_cl_fn(paper_parameters)
     paper_ell = np.asarray(paper_spectra[0.0].ells)

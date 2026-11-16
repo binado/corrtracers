@@ -7,10 +7,12 @@ import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
 import pytest
+from conftest import FIDUCIAL, K_RANGE, make_cosmology
+from cosmograd import Perturbations
 
 import corrtracers as ct
 
-StateFactory = Callable[..., ct.CosmoState]
+StateFactory = Callable[..., Perturbations]
 DistanceFactory = Callable[..., ct.DistanceCounts]
 
 
@@ -20,8 +22,8 @@ def ells() -> npt.NDArray:
 
 
 @pytest.fixture
-def cosmology() -> ct.Cosmology:
-    return ct.Cosmology(pk=ct.pk.EisensteinHu())
+def cosmology() -> Callable:
+    return make_cosmology
 
 
 @pytest.fixture
@@ -42,13 +44,12 @@ def chi() -> jax.Array:
 
 
 @pytest.fixture
-def state_at(cosmology: ct.Cosmology) -> StateFactory:
-    """``CosmoState`` at Planck 2018 with some parameters overridden."""
-    grids = ct.Grids.background_only()
+def state_at(cosmology: Callable) -> StateFactory:
+    """Native perturbations at the explicit fiducial with some parameters overridden."""
 
-    def factory(**cosmo: float) -> ct.CosmoState:
-        params = {k: jnp.asarray(v) for k, v in {**ct.PLANCK18, **cosmo}.items()}
-        return cosmology(params, grids)
+    def factory(**cosmo: float) -> Perturbations:
+        params = {k: jnp.asarray(v) for k, v in {**FIDUCIAL, **cosmo}.items()}
+        return cosmology(params)
 
     return factory
 
@@ -56,7 +57,9 @@ def state_at(cosmology: ct.Cosmology) -> StateFactory:
 @pytest.fixture
 def fiducial_dl_of_z(z: npt.NDArray, state_at: StateFactory) -> npt.NDArray:
     """Fiducial :math:`d_L(z) = (1 + z)\\chi(z)` on ``z``."""
-    return (1.0 + z) * np.asarray(state_at().chi(jnp.asarray(z)))
+    return (1.0 + z) * np.asarray(
+        state_at().background.comoving_distance(jnp.asarray(z))
+    )
 
 
 @pytest.fixture
@@ -113,7 +116,7 @@ def galaxies(z: npt.NDArray) -> ct.NumberCounts:
 @pytest.fixture
 def model(
     ells: npt.NDArray,
-    cosmology: ct.Cosmology,
+    cosmology: Callable,
     galaxies: ct.NumberCounts,
     make_distance_tracer: DistanceFactory,
     redshift_twin: ct.NumberCounts,
@@ -124,7 +127,14 @@ def model(
         "gw": [make_distance_tracer()],
         "nc": [redshift_twin],
     }
-    return ct.Model(tracers, ells, cosmology, ct.Limber(n_chi=2048))
+    return ct.Model(
+        tracers,
+        ells,
+        cosmology,
+        ct.Limber(n_chi=2048),
+        fiducial=FIDUCIAL,
+        k_range=K_RANGE,
+    )
 
 
 @pytest.mark.parametrize(
@@ -150,7 +160,9 @@ def test_distance_counts_selection_any_h_integrates_to_one(
     make_distance_tracer: DistanceFactory,
 ) -> None:
     state = state_at(h=h)
-    sel = make_distance_tracer().selection(chi, state.z_of_chi(chi), state)
+    sel = make_distance_tracer().selection(
+        chi, state.background.redshift_at_comoving_distance(chi), state
+    )
     assert float(jnp.trapezoid(sel, chi)) == pytest.approx(1.0, rel=1e-3)
 
 
@@ -162,7 +174,9 @@ def test_distance_counts_selection_lower_h_moves_window_outward(
 
     def mean_chi(h: float) -> float:
         state = state_at(h=h)
-        sel = tracer.selection(chi, state.z_of_chi(chi), state)
+        sel = tracer.selection(
+            chi, state.background.redshift_at_comoving_distance(chi), state
+        )
         return float(jnp.trapezoid(chi * sel, chi) / jnp.trapezoid(sel, chi))
 
     assert mean_chi(0.64) > mean_chi(0.6736) > mean_chi(0.71)
@@ -191,33 +205,49 @@ def test_distance_counts_h_derivative_is_finite(model: ct.Model) -> None:
 
 def test_model_chi_range_with_distance_counts_covers_support_with_margin(
     ells: npt.NDArray,
-    cosmology: ct.Cosmology,
+    cosmology: Callable,
     z: npt.NDArray,
     fiducial_dl_of_z: npt.NDArray,
     state_at: StateFactory,
     make_distance_tracer: DistanceFactory,
 ) -> None:
     tracer = make_distance_tracer()
-    model = ct.Model({"gw": [tracer]}, ells, cosmology, ct.Limber())
+    model = ct.Model(
+        {"gw": [tracer]},
+        ells,
+        cosmology,
+        ct.Limber(),
+        fiducial=FIDUCIAL,
+        k_range=K_RANGE,
+    )
     z_edge = np.interp(tracer.dl_max, fiducial_dl_of_z, z)
-    chi_edge = float(state_at().chi(jnp.asarray(z_edge)))
+    chi_edge = float(state_at().background.comoving_distance(jnp.asarray(z_edge)))
     assert model.chi_range[1] > 1.1 * chi_edge
 
 
 def test_model_chi_range_with_redshift_tracers_ends_at_z_max(
     ells: npt.NDArray,
-    cosmology: ct.Cosmology,
+    cosmology: Callable,
     state_at: StateFactory,
     galaxies: ct.NumberCounts,
 ) -> None:
-    model = ct.Model({"g": [galaxies]}, ells, cosmology, ct.Limber())
-    expected = float(state_at().chi(jnp.asarray(galaxies.z_max)))
+    model = ct.Model(
+        {"g": [galaxies]},
+        ells,
+        cosmology,
+        ct.Limber(),
+        fiducial=FIDUCIAL,
+        k_range=K_RANGE,
+    )
+    expected = float(
+        state_at().background.comoving_distance(jnp.asarray(galaxies.z_max))
+    )
     assert model.chi_range[1] == pytest.approx(expected, rel=1e-12)
 
 
 def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
     ells: npt.NDArray,
-    cosmology: ct.Cosmology,
+    cosmology: Callable,
     make_distance_tracer: DistanceFactory,
 ) -> None:
     tracer = make_distance_tracer(
@@ -227,6 +257,13 @@ def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
             "magnification": ct.Magnification(s=0.3),
         }
     )
-    model = ct.Model({"gw": [tracer]}, ells, cosmology, ct.Limber(n_chi=1024))
+    model = ct.Model(
+        {"gw": [tracer]},
+        ells,
+        cosmology,
+        ct.Limber(n_chi=1024),
+        fiducial=FIDUCIAL,
+        k_range=K_RANGE,
+    )
     cl = jax.jit(model.cl)(model.default_params())
     assert np.all(np.asarray(cl["gw.0", "gw.0"]) > 0)
