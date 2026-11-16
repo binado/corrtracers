@@ -28,10 +28,6 @@ class LSSTData:
     lens_photoz_edges, source_photoz_edges
         Photo-z selection boundaries, shapes ``(n_lens + 1,)`` and
         ``(n_source + 1,)``. These are not true-redshift integration limits.
-    lmax
-        Maximum multipoles, shape ``(n_lens + n_source,)``, with lens bins
-        first and source bins second, each in photo-z bin order. A real-valued
-        bound includes integer multipoles up to its floor.
     metadata
         JSON-serializable provenance, such as survey release, parent
         distribution parameters, scatter model and normalization convention.
@@ -49,7 +45,6 @@ class LSSTData:
     source_dndz: npt.NDArray
     lens_photoz_edges: npt.NDArray
     source_photoz_edges: npt.NDArray
-    lmax: npt.NDArray
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_npz(self, path: str | PathLike[str]) -> None:
@@ -68,7 +63,6 @@ class LSSTData:
             lens_photoz_edges=self.lens_photoz_edges,
             source_photoz_edges=self.source_photoz_edges,
             metadata_json=json.dumps(self.metadata),
-            lmax=self.lmax,
         )
 
     @classmethod
@@ -93,5 +87,4 @@ class LSSTData:
                 lens_photoz_edges=data["lens_photoz_edges"],
                 source_photoz_edges=data["source_photoz_edges"],
                 metadata=json.loads(data["metadata_json"].item()),
-                lmax=data["lmax"],
             )
