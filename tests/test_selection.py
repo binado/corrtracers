@@ -44,7 +44,7 @@ def distance_bin() -> TracerFactory:
 
     def factory(cosmology: Perturbations) -> ct.Tracer:
         dl_edges = (1.0 + np.array([0.9, 1.0])) * np.asarray(
-            cosmo.background.comoving_distance(jnp.array([0.9, 1.0]))
+            cosmology.background.comoving_distance(jnp.array([0.9, 1.0]))
         )
         ndl = lognormal_bin_probability(dl, *dl_edges, 0.03)
         return ct.distance_counts(dl, ndl, ct.bias.Linear(1.5))
@@ -72,7 +72,7 @@ def test_selection_quadrature_derivative_on_coarse_grid_vanishes(
     def normalisation(h: jax.Array) -> jax.Array:
         cosmo = cosmology({**fiducial, "h": h})
         sel = tracer.selection(
-            chi, cosmo.background.redshift_at_comoving_distance(chi), cosmology
+            chi, cosmo.background.redshift_at_comoving_distance(chi), cosmo
         )
         return jnp.trapezoid(sel, chi)
 
