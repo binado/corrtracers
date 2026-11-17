@@ -149,8 +149,6 @@ Bessel derivative order, FFTLog shift, radial window and k/ell prefactors.
 ```python
 native = cosmology(fiducial)
 table = ct.Tabulated(native, k, pk_at_z0)
-# Or build once, on the host:
-table = ct.Tabulated.from_ccl(native, ccl_cosmology, k)
 
 
 def tabulated_cosmology(p):

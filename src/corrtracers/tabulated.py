@@ -1,12 +1,9 @@
 """Fixed linear matter-power tables with native cosmograd growth."""
 
 from dataclasses import dataclass
-from typing import Any
 
 import jax
 import jax.numpy as jnp
-import numpy as np
-import numpy.typing as npt
 from cosmograd import Background, Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
@@ -51,11 +48,3 @@ class Tabulated:
 
     def matter_power_spectrum(self, k: ArrayLike, z: ArrayLike) -> Array:
         return self.linear_matter_power_spectrum(k, z)
-
-    @classmethod
-    def from_ccl(
-        cls, perturbations: Perturbations, cosmo: Any, k: npt.ArrayLike
-    ) -> "Tabulated":
-        """Build a fixed CCL linear table host-side, with k in 1/Mpc."""
-        k = np.asarray(k, dtype=float)
-        return cls(perturbations, k, np.asarray(cosmo.linear_power(k, 1.0)))
