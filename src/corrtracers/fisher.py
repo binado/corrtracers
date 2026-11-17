@@ -634,7 +634,6 @@ def _can_use_trace_fast_path(
         diag = np.diag(mat)
         if not np.array_equal(mat, diag[:, None] & diag[None, :]):
             return False
-        # Check that the static geometry matrix on the active pairs is constant.
         g_sub = geometry[np.ix_(pair_idx, pair_idx)]
         if not np.allclose(g_sub, g_sub[0, 0], rtol=1e-13, atol=1e-15):
             return False

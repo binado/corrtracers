@@ -81,7 +81,7 @@ def _flatten_slots(
     obs: list[int] = []
     slot_labels: list[str] = []
     for i, (label, tracer) in enumerate(zip(labels, observables)):
-        for name in tracer.terms:  # sorted
+        for name in tracer.terms:
             terms.append(name)
             obs.append(i)
             slot_labels.append(f"{label}.{name}")
@@ -274,8 +274,6 @@ class Model:
         state = self.cosmology(params["cosmo"])
         ells = jnp.asarray(self.ells)
 
-        # Raises a structure-mismatch error if `params["tracers"]` is not shaped
-        # like `tracers`.
         tracer_params = self._treedef.flatten_up_to(params["tracers"])
         noise = [
             t.noise_spectrum(ells, state, p)
@@ -342,7 +340,6 @@ class Model:
                 # Derived from validated tracers; the check cannot trace under compile-time eval.
                 _check_terms=False,
             )
-        # Splitting keeps each tracer's chi support, hence the chi range.
         assert slot.chi_range == self.chi_range
         assert np.array_equal(slot.slot_obs, np.arange(len(self.slot_labels)))
         return slot

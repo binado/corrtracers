@@ -5,6 +5,7 @@ This file provides comprehensive guidance for AI coding agents working with the 
 ### Conventions and styleguide
 
 - Use type annotations
+- Use the Conventional Commits specification for git commit messages
 - Turn on `jax_enable_x64` when executing code
 - Units in Mpc, not h / Mpc
 - Docstrings are NumPy-style (`Parameters`, `Returns`, …). Write mathematics with RST `:math:` / `.. math::` (not unicode symbols); use raw docstrings (`r"""..."""`) when LaTeX backslashes appear
