@@ -17,8 +17,9 @@ from jax.typing import ArrayLike
 
 from corrtracers.integrate.base import Integrator
 from corrtracers.params import format_path
-from corrtracers.terms import Term
+from corrtracers.terms import TERMS
 from corrtracers.tracers.base import Tracer
+from corrtracers.transfers import LinearFields, linear_fields
 
 Z_MIN = 1e-3
 
@@ -60,36 +61,32 @@ class Cl:
         return self.total[:, self.labels.index(a), self.labels.index(b)]
 
 
-def _is_term(node: Any) -> bool:
-    return isinstance(node, Term)
-
-
 def _is_tracer(node: Any) -> bool:
     return isinstance(node, Tracer)
 
 
 def _flatten_slots(
     labels: Sequence[str], observables: Sequence[Tracer]
-) -> tuple[tuple[Term, ...], npt.NDArray, tuple[str, ...]]:
+) -> tuple[tuple[str, ...], npt.NDArray, tuple[str, ...]]:
     """Slots (one per tracer term) of the observables, in observable order.
 
     Returns
     -------
     terms
-        The term of each slot.
+        The term name of each slot.
     obs
         Observable index of each slot (sorted).
     slot_labels
-        Slot labels such as ``"g.3.terms.rsd"``.
+        Slot labels such as ``"g.3.rsd"``.
     """
-    terms: list[Term] = []
+    terms: list[str] = []
     obs: list[int] = []
     slot_labels: list[str] = []
     for i, (label, tracer) in enumerate(zip(labels, observables)):
-        for name, term in tracer.terms.items():  # sorted by `canonical_terms`
-            terms.append(term)
+        for name in tracer.terms:  # sorted
+            terms.append(name)
             obs.append(i)
-            slot_labels.append(f"{label}.terms.{name}")
+            slot_labels.append(f"{label}.{name}")
     return tuple(terms), np.asarray(obs, dtype=int), tuple(slot_labels)
 
 
@@ -101,13 +98,25 @@ def _split_terms(tracers: Any) -> Any:
     over the result is slot ``k`` of a model over ``tracers``.
     """
     return jax.tree.map(
-        lambda t: {
-            name: replace(t, terms={name: term}, noise=None)
-            for name, term in t.terms.items()
-        },
+        lambda t: {name: t.only(name) for name in t.terms},
         tracers,
         is_leaf=_is_tracer,
     )
+
+
+def _supported_windows(
+    tracer: Tracer, chi: Array, state: Perturbations, p: Any, fnl: ArrayLike
+) -> Array:
+    r"""``(n_terms, n_chi)`` windows of ``tracer``, zero beyond its support.
+
+    FFTLog pads beyond physical support, potentially past the horizon. The windows
+    are evaluated only on the supported distances (clamped at the edge, where
+    the background is invertible) and zero padding.
+    """
+    edge = tracer.chi_max(state)
+    inside = chi <= edge
+    out = tracer.windows(jnp.minimum(chi, edge), state, p, fnl)
+    return jnp.stack([jnp.where(inside, out[name], 0.0) for name in tracer.terms])
 
 
 class Model:
@@ -151,6 +160,7 @@ class Model:
         fiducial: Mapping[str, ArrayLike],
         *,
         k_range: tuple[float, float],
+        _check_terms: bool = True,
     ) -> None:
         if not jax.config.jax_enable_x64:
             raise RuntimeError(
@@ -177,19 +187,45 @@ class Model:
                 "a Tracer needs a path to label it; wrap it, e.g. {'cmb': tracer}"
             )
         self._observables = [leaf for _, leaf in leaves]
+        for label, tracer in zip(self.labels, self._observables):
+            if not tracer.terms:
+                raise ValueError(f"tracer {label!r} has no terms")
+            unknown = sorted(set(tracer.terms) - set(TERMS))
+            if unknown:
+                raise ValueError(
+                    f"tracer {label!r} has terms {unknown} missing from corrtracers.terms.TERMS"
+                )
 
         self.slot_terms, self.slot_obs, self.slot_labels = _flatten_slots(
             self.labels, self._observables
         )
-        # Window rows follow `Tracer.windows`, which iterates `tracer.terms`.
-        window_order = [term for t in self._observables for term in t.terms.values()]
-        assert len(window_order) == len(self.slot_terms) and all(
-            a is b for a, b in zip(window_order, self.slot_terms)
-        )
-        self._terms = tuple(tuple(t.terms.values()) for t in self._observables)
+        self._terms = tuple(t.terms for t in self._observables)
 
         self.k_range = k_range
         self.chi_range = self._chi_range()
+        if _check_terms:
+            self._check_term_keys()
+
+    def _check_term_keys(self) -> None:
+        """Raise if a tracer's ``windows``, ``ell_factors`` or ``transfers`` keys differ from its ``terms``."""
+        state = self.cosmology(self.fiducial)
+        fiducial_tracers = self._treedef.flatten_up_to(self.default_params()["tracers"])
+        chi = jnp.linspace(*self.chi_range, 8)
+        k = jnp.geomspace(*self.k_range, 8)
+        for label, t, p in zip(self.labels, self._observables, fiducial_tracers):
+            outputs = {
+                "windows": jax.eval_shape(lambda: t.windows(chi, state, p, 0.0)),
+                "ell_factors": jax.eval_shape(lambda: t.ell_factors(2.0, p)),
+                "transfers": jax.eval_shape(
+                    lambda: t.transfers(linear_fields(state, k, self.k_range), state)
+                ),
+            }
+            for method, out in outputs.items():
+                if set(out) != set(t.terms):
+                    raise ValueError(
+                        f"tracer {label!r}: {method}() returned keys {sorted(out)}, "
+                        f"expected its terms {list(t.terms)}"
+                    )
 
     def _chi_range(self) -> tuple[float, float]:
         r""":math:`(\chi_{\min}, \chi_{\max})` covering every window, at the fiducial."""
@@ -222,14 +258,31 @@ class Model:
         ]
         beams = [t.beam_at(ells) for t in self._observables]
 
-        def windows(chi: Array, limber: bool) -> list[Array]:
+        fnl = params["fNL"]
+
+        def windows(chi: Array) -> list[Array]:
             return [
-                t.windows(chi, state, p, fNL=params["fNL"], limber=limber)
+                _supported_windows(t, chi, state, p, fnl)
                 for t, p in zip(self._observables, tracer_params)
             ]
 
+        def transfers(fields: LinearFields) -> list[Array]:
+            return [
+                jnp.stack([out[name] for name in t.terms])
+                for t in self._observables
+                for out in [t.transfers(fields, state)]
+            ]
+
+        pref = self._ell_factors(tracer_params, ells)
         signal = self.integrator.spectra(
-            self._terms, windows, self.ells, self.chi_range, state, self.k_range
+            self._terms,
+            windows,
+            transfers,
+            pref,
+            self.ells,
+            self.chi_range,
+            state,
+            self.k_range,
         )
         beam = jnp.stack(beams, axis=1)
         signal = signal * beam[:, :, None] * beam[:, None, :]
@@ -239,6 +292,14 @@ class Model:
             ells=ells,
             labels=self.labels,
         )
+
+    def _ell_factors(self, tracer_params: Sequence[Any], ells: Array) -> Array:
+        r"""The terms' :math:`\ell` factors, ``(n_ell, n_slots)`` in slot order."""
+        columns = []
+        for t, p in zip(self._observables, tracer_params):
+            factors = jax.vmap(lambda ell, t=t, p=p: t.ell_factors(ell, p))(ells)
+            columns += [factors[name] for name in t.terms]
+        return jnp.stack(columns, axis=1)
 
     @cached_property
     def _slot_model(self) -> Model:
@@ -252,6 +313,8 @@ class Model:
                 self.integrator,
                 self.fiducial,
                 k_range=self.k_range,
+                # Derived from validated tracers; the check cannot trace under compile-time eval.
+                _check_terms=False,
             )
         # Splitting keeps each tracer's chi support, hence the chi range.
         assert slot.chi_range == self.chi_range

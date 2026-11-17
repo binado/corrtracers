@@ -33,33 +33,22 @@ def make_tracers() -> TracerFactory:
     def nz(z0: float, sigma: float) -> npt.NDArray:
         return np.exp(-0.5 * ((z - z0) / sigma) ** 2)
 
-    def factory(integrator: str = "fftlog", reverse_terms: bool = False) -> Tracers:
-        terms: dict[str, ct.Term]
+    def factory(integrator: str = "fftlog") -> Tracers:
+        switches: dict[str, bool | float]
         if integrator == "limber":
-            terms = {
-                "density": ct.Density(),
-                "magnification": ct.Magnification(s=0.3),
-                "rsd": ct.RSD(),
-            }
-        else:  # inserted unsorted: stored as density, png, rsd
-            terms = {
-                "density": ct.Density(),
-                "rsd": ct.RSD(),
-                "png": ct.PNG(bphi=float(ct.bias.universal_bphi(1.5))),
-            }
-        if reverse_terms:
-            terms = dict(reversed(terms.items()))
+            switches = {"magnification": 0.3, "rsd": True}
+        else:
+            switches = {"rsd": True, "png": float(ct.bias.universal_bphi(1.5))}
         return {
             "g": [
-                ct.NumberCounts(z, nz(z0, 0.1), terms=terms, bias=ct.bias.Linear(1.5))
+                ct.galaxy_clustering(z, nz(z0, 0.1), ct.bias.Linear(1.5), **switches)
                 for z0 in (0.5, 1.0)
             ],
             "bbh": [
-                ct.NumberCounts(
+                ct.galaxy_clustering(
                     z,
                     nz(0.8, 0.3),
-                    terms={"density": ct.Density()},
-                    bias=ct.bias.Linear(2.0),
+                    ct.bias.Linear(2.0),
                     beam=ct.beam.SkyLocalization(area_deg2=20.0),
                 )
             ],
@@ -125,46 +114,18 @@ def test_model_dict_tracers_slot_obs_follow_tree_order(
 
 def test_model_slot_labels_name_tracer_and_term(make_model: ModelFactory) -> None:
     assert make_model().slot_labels == (
-        "bbh.0.terms.density",
-        "g.0.terms.density",
-        "g.0.terms.png",
-        "g.0.terms.rsd",
-        "g.1.terms.density",
-        "g.1.terms.png",
-        "g.1.terms.rsd",
+        "bbh.0.density",
+        "g.0.density",
+        "g.0.png",
+        "g.0.rsd",
+        "g.1.density",
+        "g.1.png",
+        "g.1.rsd",
     )
 
 
 def test_model_slot_terms_follow_tracer_terms(make_model: ModelFactory) -> None:
-    kinds = [type(t) for t in make_model().slot_terms]
-    assert kinds == [ct.Density] + [ct.Density, ct.PNG, ct.RSD] * 2
-
-
-def test_model_reversed_term_insertion_same_slot_labels(
-    make_model: ModelFactory, make_tracers: TracerFactory
-) -> None:
-    flipped = make_model(tracers=make_tracers(reverse_terms=True))
-    assert flipped.slot_labels == make_model().slot_labels
-
-
-@pytest.mark.parametrize("integrator", ["limber", "fftlog"])
-def test_cl_reversed_term_insertion_same_signal(
-    make_model: ModelFactory, make_tracers: TracerFactory, integrator: str
-) -> None:
-    flipped = make_model(
-        integrator, tracers=make_tracers(integrator, reverse_terms=True)
-    )
-    np.testing.assert_array_equal(signal(flipped), signal(make_model(integrator)))
-
-
-def test_tracer_terms_sequence_raises() -> None:
-    with pytest.raises(TypeError, match="terms must map names to Terms"):
-        ct.CMBLensing(terms=(ct.Lensing(),))  # type: ignore[arg-type]
-
-
-def test_tracer_terms_non_term_value_raises() -> None:
-    with pytest.raises(TypeError, match=r"terms\['lensing'\] must be a Term"):
-        ct.CMBLensing(terms={"lensing": 1.0})  # type: ignore[dict-item]
+    assert make_model().slot_terms == ("density",) + ("density", "png", "rsd") * 2
 
 
 def test_model_reversed_group_insertion_same_slot_labels(
@@ -309,7 +270,7 @@ def test_model_mixed_tree_labels_from_paths(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
     g = make_tracers("limber")["g"]
-    tracers = {"lsst": g, "cmb": ct.CMBLensing()}
+    tracers = {"lsst": g, "cmb": ct.cmb_lensing()}
     assert make_model("limber", tracers=tracers).labels == (
         "cmb",
         "lsst.0",
@@ -321,22 +282,22 @@ def test_model_nested_tuple_tree_labels_from_paths(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
     g = make_tracers("limber")["g"]
-    tracers = {"a": {"x": g[0], "y": (g[1], ct.CMBLensing())}}
+    tracers = {"a": {"x": g[0], "y": (g[1], ct.cmb_lensing())}}
     model = make_model("limber", tracers=tracers)
     assert model.labels == ("a.x", "a.y.0", "a.y.1")
-    assert model.slot_labels[0] == "a.x.terms.density"
+    assert model.slot_labels[0] == "a.x.density"
 
 
 def test_model_default_params_tracers_mirror_tree(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
     g = make_tracers("limber")["g"]
-    tracers = {"lsst": g, "cmb": ct.CMBLensing()}
+    tracers = {"lsst": g, "cmb": ct.cmb_lensing()}
     model = make_model("limber", tracers=tracers)
     params = model.default_params()
     assert set(params) == {"cosmo", "fNL", "tracers"}
     assert set(params["tracers"]) == {"cmb", "lsst"}
-    assert params["tracers"]["cmb"] == ct.CMBLensing().default_params()
+    assert params["tracers"]["cmb"] == ct.cmb_lensing().default_params()
     assert params["tracers"]["lsst"] == [t.default_params() for t in g]
 
 
@@ -369,7 +330,7 @@ def test_model_params_structure_mismatch_raises(make_model: ModelFactory) -> Non
 
 def test_model_bare_root_tracer_raises(make_model: ModelFactory) -> None:
     with pytest.raises(ValueError, match="label"):
-        make_model("limber", tracers=ct.CMBLensing())  # type: ignore[arg-type]
+        make_model("limber", tracers=ct.cmb_lensing())  # type: ignore[arg-type]
 
 
 def test_model_non_tracer_leaf_raises(
@@ -390,9 +351,9 @@ def test_model_invalid_dict_key_in_tracers_raises(
     make_model: ModelFactory, bad_key: str
 ) -> None:
     with pytest.raises(ValueError, match="pytree dict key"):
-        make_model("limber", tracers={bad_key: ct.CMBLensing()})
+        make_model("limber", tracers={bad_key: ct.cmb_lensing()})
 
 
 def test_model_non_string_dict_key_in_tracers_raises(make_model: ModelFactory) -> None:
     with pytest.raises(TypeError, match="pytree dict keys must be strings"):
-        make_model("limber", tracers={0: ct.CMBLensing()})  # type: ignore[arg-type]
+        make_model("limber", tracers={0: ct.cmb_lensing()})  # type: ignore[arg-type]

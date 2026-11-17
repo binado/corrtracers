@@ -2,8 +2,8 @@ r"""Tracer base class: one field on the sky, one row/column of the :math:`C_\ell
 
 from __future__ import annotations
 
-from dataclasses import Field
-from typing import Any, ClassVar, Mapping
+from dataclasses import Field, replace
+from typing import Any, ClassVar
 
 import jax.numpy as jnp
 import numpy as np
@@ -12,23 +12,35 @@ from cosmograd import Perturbations
 from jax import Array
 from jax.typing import ArrayLike
 
-from corrtracers.terms import Term
-from corrtracers.transfers import z_factor
+from corrtracers import physics
+from corrtracers.terms import TERMS
+from corrtracers.transfers import LinearFields
 from corrtracers.utils.interpolate import cubic_interp
 
 
 class Tracer:
-    """Base class for tracers.
+    r"""Base class for tracers.
 
     Subclasses are frozen, registered dataclasses with (at least) the attributes
-    ``terms``, ``noise`` and ``beam``. ``terms`` maps a name to each
-    :class:`~corrtracers.terms.Term` and is stored with its names sorted (see
-    :func:`canonical_terms`). Each term contributes one *slot*, labelled by its
-    name (``g.0.terms.rsd``); the model later mixes the slots of a tracer into
-    its observable.
+    ``noise`` and ``beam``, built by the factory functions in
+    :mod:`corrtracers.tracers.factories`. Which physical contributions a tracer
+    carries is fixed at construction by switches (``rsd=True``, ...) and reported
+    by :attr:`terms`. Each term contributes one *slot*, labelled by its name
+    (``g.0.rsd``); the model later mixes the slots of a tracer into its observable.
+
+    A tracer exposes three pure functions, each returning a ``dict`` keyed by term
+    name with the keys of :attr:`terms`:
+
+    * :meth:`windows` — radial window :math:`W(\chi)` including the growth part of
+      the transfer (traced, evaluated once per spectrum evaluation);
+    * :meth:`transfers` — wavenumber part :math:`T(k)` (by default read from
+      :data:`corrtracers.terms.TERMS`);
+    * :meth:`ell_factors` — multipole factor :math:`L(\ell)` for a scalar
+      :math:`\ell`.
+
+    The spectrum of a term is :math:`L(\ell)\, T(k) \int d\chi\, W(\chi)\, j_\ell^{(n)}(k\chi)`.
     """
 
-    terms: Mapping[str, Term]
     noise: Any
     beam: Any
     # Declares the dataclass contract to type checkers (e.g. for `dataclasses.replace`).
@@ -37,13 +49,18 @@ class Tracer:
     #: Largest redshift with support, or ``None`` if the tracer has no n(z).
     z_max: float | None = None
 
+    @property
+    def terms(self) -> tuple[str, ...]:
+        """Names of the enabled terms, sorted (static)."""
+        raise NotImplementedError
+
+    def only(self, term: str) -> Tracer:
+        """A noiseless copy carrying only ``term`` (for per-term slot spectra)."""
+        raise NotImplementedError
+
     def default_params(self) -> dict:
-        terms = {
-            name: defaults
-            for name, term in self.terms.items()
-            if (defaults := term.default_params())
-        }
-        return {"terms": terms} if terms else {}
+        """Default runtime parameters of this tracer (flat dict)."""
+        return {}
 
     def chi_max(self, state: Perturbations) -> Array:
         r"""Largest :math:`\chi` with support at ``state``.
@@ -54,45 +71,43 @@ class Tracer:
             raise ValueError("tracers must declare finite distance support")
         return state.background.comoving_distance(jnp.asarray(self.z_max))
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
-        r""":math:`dN/d\chi` on the :math:`\chi` grid; ones for tracers without a selection."""
-        return jnp.ones_like(chi)
-
-    def bias_at(self, z: ArrayLike, state: Perturbations, p: dict) -> Array:
-        return jnp.ones_like(z)
-
     def windows(
-        self,
-        chi: ArrayLike,
-        state: Perturbations,
-        p: dict,
-        *,
-        limber: bool,
-        fNL: ArrayLike = 0.0,
-    ) -> Array:
-        r"""Effective windows :math:`W(\chi) \cdot z_{\mathrm{part}}(z(\chi))` of shape ``(n_terms, n_chi)``."""
-        # FFTLog pads beyond physical support, potentially past the horizon.
-        # Evaluate the backend only on the supported distances and zero padding.
-        chi = jnp.asarray(chi)
-        edge = self.chi_max(state)
-        inside = chi <= edge
-        safe_chi = jnp.minimum(chi, edge)
-        z = state.background.redshift_at_comoving_distance(safe_chi)
-        sel = jnp.where(inside, self.selection(safe_chi, z, state), 0.0)
-        bias = self.bias_at(z, state, p)
-        rows = []
-        for name, term in self.terms.items():
-            w = term.window(
-                safe_chi,
-                state,
-                sel,
-                bias,
-                params=p.get("terms", {}).get(name, {}),
-                limber=limber,
-                fNL=fNL,
-            )
-            rows.append(jnp.where(inside, w * z_factor(state, term.transfer, z), 0.0))
-        return jnp.stack(rows)
+        self, chi: ArrayLike, state: Perturbations, p: dict, fnl: ArrayLike = 0.0
+    ) -> dict[str, Array]:
+        r"""Radial window of each term on the :math:`\chi` grid, growth included.
+
+        Parameters
+        ----------
+        chi
+            Comoving distances in Mpc, shape ``(n_chi,)``. The model only passes
+            distances at which the background is invertible.
+        state
+            Native cosmograd perturbations for the current parameters.
+        p
+            Runtime parameters of this tracer.
+        fnl
+            Shared local PNG amplitude from the top-level runtime parameters.
+
+        Returns
+        -------
+        dict
+            ``{term: (n_chi,) array}`` with the keys of :attr:`terms`.
+        """
+        raise NotImplementedError
+
+    def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
+        r"""Multipole factor of each term at a scalar :math:`\ell` (ones by default)."""
+        one = jnp.ones_like(jnp.asarray(ell, dtype=float))
+        return {name: one for name in self.terms}
+
+    def transfers(self, fields: LinearFields, state: Perturbations) -> dict[str, Array]:
+        r"""Wavenumber part :math:`T(k)` of each term on ``fields.k``.
+
+        The default reads the pure function of each term from
+        :data:`corrtracers.terms.TERMS`; override for transfers that depend on the
+        tracer itself.
+        """
+        return {name: TERMS[name].k_part(fields, state) for name in self.terms}
 
     def noise_spectrum(self, ells: ArrayLike, state: Perturbations, p: dict) -> Array:
         r"""Noise power :math:`N_\ell` of shape ``(n_ell,)``; zeros when ``noise`` is None."""
@@ -107,29 +122,79 @@ class Tracer:
         return self.beam(ells)
 
 
-def canonical_terms(terms: Mapping[str, Term]) -> dict[str, Term]:
-    """Check a ``{name: Term}`` mapping and return it with its names sorted.
+def counts_terms(
+    *, density: bool, rsd: bool, magnification: float | None, png: float | None
+) -> tuple[str, ...]:
+    """Sorted names of the enabled terms of a number-count tracer."""
+    enabled = {
+        "density": density,
+        "magnification": magnification is not None,
+        "png": png is not None,
+        "rsd": rsd,
+    }
+    return tuple(name for name, on in sorted(enabled.items()) if on)
 
-    Sorted is the order ``jax.tree_util`` visits dict keys, so the slots (one per
-    term) do not depend on insertion order.
 
-    Raises
-    ------
-    TypeError
-        If ``terms`` is not a mapping, a name is not a non-empty string, or a
-        value is not a :class:`~corrtracers.terms.Term`.
+def counts_only(tracer: Any, term: str) -> Any:
+    """``tracer`` (a number-count tracer) restricted to ``term``, without noise."""
+    if term not in tracer.terms:
+        raise KeyError(f"tracer has no term {term!r}; terms are {tracer.terms}")
+    return replace(
+        tracer,
+        density=term == "density",
+        rsd=term == "rsd",
+        magnification=tracer.magnification if term == "magnification" else None,
+        png=tracer.png if term == "png" else None,
+        noise=None,
+    )
+
+
+def counts_default_params(tracer: Any) -> dict:
+    """Bias parameters plus the slope ``s`` and response ``bphi`` of enabled terms."""
+    params = dict(tracer.bias.default_params())
+    if tracer.magnification is not None:
+        params["s"] = float(tracer.magnification)
+    if tracer.png is not None:
+        params["bphi"] = float(tracer.png)
+    return params
+
+
+def counts_windows(
+    tracer: Any,
+    chi: ArrayLike,
+    z: ArrayLike,
+    sel: ArrayLike,
+    state: Perturbations,
+    p: dict,
+    fnl: ArrayLike,
+) -> dict[str, Array]:
+    r"""Windows of a number-count tracer with selection ``sel`` :math:`= dN/d\chi`.
+
+    Shared by redshift-binned and luminosity-distance-binned counts; ``z`` is
+    :math:`z(\chi)` at the current parameters.
     """
-    if not isinstance(terms, Mapping):
-        raise TypeError(
-            "terms must map names to Terms, e.g. "
-            f'terms={{"density": ct.Density()}}; got {type(terms).__name__}'
-        )
-    for name, term in terms.items():
-        if not (isinstance(name, str) and name):
-            raise TypeError(f"term names must be non-empty strings, got {name!r}")
-        if not isinstance(term, Term):
-            raise TypeError(f"terms[{name!r}] must be a Term, got {term!r}")
-    return dict(sorted(terms.items()))
+    growth = state.growth_function(z)
+    out: dict[str, Array] = {}
+    if tracer.density:
+        out["density"] = physics.density(sel, tracer.bias(z, state, p), growth)
+    if tracer.rsd:
+        out["rsd"] = physics.rsd(sel, state.growth_rate(z), growth)
+    if tracer.magnification is not None:
+        efficiency = physics.lensing_efficiency(chi, sel)
+        out["magnification"] = physics.convergence(chi, efficiency, z, growth)
+    if tracer.png is not None:
+        out["png"] = physics.png(sel, fnl, p["bphi"])
+    return out
+
+
+def counts_ell_factors(tracer: Any, ell: ArrayLike, p: dict) -> dict[str, Array]:
+    r"""Multipole factors of a number-count tracer: only magnification has one."""
+    ell = jnp.asarray(ell, dtype=float)
+    one = jnp.ones_like(ell)
+    out = {name: one for name in tracer.terms}
+    if tracer.magnification is not None:
+        out["magnification"] = -(5.0 * p["s"] - 2.0) * ell * (ell + 1.0)
+    return out
 
 
 def normalise_nz(

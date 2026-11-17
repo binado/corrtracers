@@ -21,14 +21,11 @@ def gaussian_nz(z0: float, sigma: float) -> npt.NDArray:
 
 def tracers(sigma_z: float = 0.1) -> dict[str, ct.Tracer]:
     return {
-        "g": ct.NumberCounts(
-            Z,
-            gaussian_nz(0.8, sigma_z),
-            terms={"density": ct.Density(), "rsd": ct.RSD()},
-            bias=ct.bias.Linear(1.5),
+        "g": ct.galaxy_clustering(
+            Z, gaussian_nz(0.8, sigma_z), ct.bias.Linear(1.5), rsd=True
         ),
-        "v": ct.PeculiarVelocity(Z, gaussian_nz(0.3, 0.1)),
-        "cmb": ct.CMBLensing(),
+        "v": ct.peculiar_velocity(Z, gaussian_nz(0.3, 0.1)),
+        "cmb": ct.cmb_lensing(),
     }
 
 
@@ -43,7 +40,7 @@ def model(integrator: str, ells: npt.ArrayLike, sigma_z: float = 0.1) -> ct.Mode
 def slot_spectrum(m: ct.Model, a: str, b: str) -> npt.NDArray:
     """Slot spectrum ``a`` x ``b`` (``"g.rsd"`` style labels)."""
     signal = np.asarray(m.cl_slots(m.default_params()).signal)
-    i, j = (m.slot_labels.index(s.replace(".", ".terms.")) for s in (a, b))
+    i, j = (m.slot_labels.index(s) for s in (a, b))
     return signal[:, i, j]
 
 

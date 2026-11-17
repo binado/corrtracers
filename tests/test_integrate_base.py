@@ -5,43 +5,24 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-import corrtracers as ct
-from corrtracers.integrate.base import (
-    ell_prefactors,
-    flatten_terms,
-    map_ells,
-    pair_spectra,
-)
+from corrtracers.integrate.base import flatten_terms, map_ells, pair_spectra
 
 
 @pytest.fixture
-def terms() -> list[list[ct.Term]]:
+def terms() -> list[tuple[str, ...]]:
     """Three observables with two, one and three terms."""
-    return [
-        [ct.Density(), ct.RSD()],
-        [ct.Density()],
-        [ct.Density(), ct.Magnification(s=0.4), ct.RSD()],
-    ]
+    return [("density", "rsd"), ("density",), ("density", "magnification", "rsd")]
 
 
 def test_flatten_terms_keeps_order_and_observable_index(
-    terms: list[list[ct.Term]],
+    terms: list[tuple[str, ...]],
 ) -> None:
     flat, obs_index = flatten_terms(terms)
     assert flat == tuple(t for obs in terms for t in obs)
     np.testing.assert_array_equal(obs_index, [0, 0, 1, 2, 2, 2])
 
 
-def test_ell_prefactors_stack_each_term(terms: list[list[ct.Term]]) -> None:
-    flat, _ = flatten_terms(terms)
-    ells = np.array([2.0, 10.0])
-    pref = ell_prefactors(flat, ells)
-    assert pref.shape == (2, len(flat))
-    np.testing.assert_allclose(pref[:, 1], -1.0)  # RSD
-    np.testing.assert_allclose(pref[:, 4], -(5 * 0.4 - 2) * ells * (ells + 1))
-
-
-def test_pair_spectra_matches_sum_over_term_pairs(terms: list[list[ct.Term]]) -> None:
+def test_pair_spectra_matches_sum_over_term_pairs(terms: list[tuple[str, ...]]) -> None:
     _, obs_index = flatten_terms(terms)
     rng = np.random.default_rng(1)
     src = rng.normal(size=(len(obs_index), 50))

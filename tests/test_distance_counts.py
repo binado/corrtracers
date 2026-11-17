@@ -79,13 +79,8 @@ def ndl(
 def make_distance_tracer(
     dl: npt.NDArray, ndl: Callable[[npt.NDArray], npt.NDArray]
 ) -> DistanceFactory:
-    def factory(terms: dict[str, ct.Term] | None = None) -> ct.DistanceCounts:
-        return ct.DistanceCounts(
-            dl,
-            ndl(dl),
-            terms=terms or {"density": ct.Density()},
-            bias=ct.bias.Linear(2.0),
-        )
+    def factory(**terms: bool | float) -> ct.DistanceCounts:
+        return ct.distance_counts(dl, ndl(dl), ct.bias.Linear(2.0), **terms)
 
     return factory
 
@@ -98,18 +93,13 @@ def redshift_twin(
 ) -> ct.NumberCounts:
     r"""``NumberCounts`` with :math:`n(z) = n(d_L(z))\, dd_L/dz` frozen at the fiducial."""
     nz = ndl(fiducial_dl_of_z) * np.gradient(fiducial_dl_of_z, z)
-    return ct.NumberCounts(
-        z, nz, terms={"density": ct.Density()}, bias=ct.bias.Linear(2.0)
-    )
+    return ct.galaxy_clustering(z, nz, ct.bias.Linear(2.0))
 
 
 @pytest.fixture
 def galaxies(z: npt.NDArray) -> ct.NumberCounts:
-    return ct.NumberCounts(
-        z,
-        np.exp(-0.5 * ((z - 0.8) / 0.05) ** 2),
-        terms={"density": ct.Density()},
-        bias=ct.bias.Linear(1.5),
+    return ct.galaxy_clustering(
+        z, np.exp(-0.5 * ((z - 0.8) / 0.05) ** 2), ct.bias.Linear(1.5)
     )
 
 
@@ -250,13 +240,7 @@ def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
     cosmology: Callable,
     make_distance_tracer: DistanceFactory,
 ) -> None:
-    tracer = make_distance_tracer(
-        {
-            "density": ct.Density(),
-            "rsd": ct.RSD(),
-            "magnification": ct.Magnification(s=0.3),
-        }
-    )
+    tracer = make_distance_tracer(rsd=True, magnification=0.3)
     model = ct.Model(
         {"gw": [tracer]},
         ells,

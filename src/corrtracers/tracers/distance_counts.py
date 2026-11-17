@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping
+from functools import partial
 
 import jax.numpy as jnp
 import numpy as np
@@ -15,12 +15,14 @@ from jax.typing import ArrayLike
 from corrtracers.beam import Beam
 from corrtracers.bias import Bias
 from corrtracers.noise import Noise
-from corrtracers.terms import Term
 from corrtracers.tracers.base import (
     Tracer,
-    canonical_terms,
+    counts_default_params,
+    counts_ell_factors,
+    counts_only,
+    counts_terms,
+    counts_windows,
     dl_selection,
-    normalise_nz,
 )
 
 #: Relative headroom on :math:`d_{L,\max}` for the static :math:`\chi` grid: at fixed
@@ -28,15 +30,20 @@ from corrtracers.tracers.base import (
 _CHI_MARGIN = 0.25
 
 
-@register_dataclass
+@partial(
+    register_dataclass,
+    data_fields=["dl", "ndl", "bias", "noise", "beam"],
+    meta_fields=["density", "rsd", "magnification", "png"],
+)
 @dataclass(frozen=True)
 class DistanceCounts(Tracer):
     r"""Clustered sources with a distribution ``ndl`` fixed in luminosity distance.
 
     Gravitational-wave sources are binned in :math:`d_L`, not in redshift, so their
     redshift footprint depends on the cosmology through :math:`d_L(z; \theta)`
-    (Pedrotti et al. 2025, arXiv:2504.10482, Eq. 8). ``ndl`` is normalised to
-    :math:`\int n\, dd_L = 1` on construction (host side) and the selection is
+    (Pedrotti et al. 2025, arXiv:2504.10482, Eq. 8). Build it with
+    :func:`~corrtracers.tracers.factories.distance_counts`, which normalises ``ndl`` to
+    :math:`\int n\, dd_L = 1` on the host. The selection is
 
     .. math::
 
@@ -47,36 +54,44 @@ class DistanceCounts(Tracer):
     shifts in :math:`\chi` as :math:`\theta` varies.
 
     The terms are the redshift-space ones of
-    :class:`~corrtracers.tracers.NumberCounts`: ``RSD`` and ``Magnification`` stand
+    :class:`~corrtracers.tracers.NumberCounts`: ``rsd`` and ``magnification`` stand
     in for the luminosity-distance-space distortions and lensing (Pedrotti et al.
     2025, Eqs. A.6, A.8 and A.22), which are not implemented.
 
     Parameters
     ----------
     dl, ndl
-        Luminosity-distance grid (Mpc, increasing) and (unnormalised)
+        Luminosity-distance grid (Mpc, increasing) and normalised
         distribution :math:`dN/dd_L`.
-    terms
-        Named contributions to the kernel, one slot each, e.g.
-        ``{"density": Density()}``.
     bias
         Bias model, evaluated at :math:`z(\chi; \theta)`.
     noise, beam
         Optional noise spectrum (zeros if ``None``) and signal beam.
+    density, rsd, magnification, png
+        Term switches, as for :class:`~corrtracers.tracers.NumberCounts`.
     """
 
     dl: ArrayLike
     ndl: ArrayLike
-    terms: Mapping[str, Term]
     bias: Bias
     noise: Noise | None = None
     beam: Beam | None = None
+    density: bool = True
+    rsd: bool = False
+    magnification: float | None = None
+    png: float | None = None
 
-    def __post_init__(self) -> None:
-        dl, ndl = normalise_nz(self.dl, self.ndl)
-        object.__setattr__(self, "dl", dl)
-        object.__setattr__(self, "ndl", ndl)
-        object.__setattr__(self, "terms", canonical_terms(self.terms))
+    @property
+    def terms(self) -> tuple[str, ...]:
+        return counts_terms(
+            density=self.density,
+            rsd=self.rsd,
+            magnification=self.magnification,
+            png=self.png,
+        )
+
+    def only(self, term: str) -> DistanceCounts:
+        return counts_only(self, term)
 
     @property
     def dl_max(self) -> float:
@@ -92,10 +107,18 @@ class DistanceCounts(Tracer):
         return jnp.interp((1.0 + _CHI_MARGIN) * self.dl_max, dl, chi)
 
     def default_params(self) -> dict:
-        return {**self.bias.default_params(), **super().default_params()}
+        return counts_default_params(self)
 
     def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
+        r""":math:`dN/d\chi` on the :math:`\chi` grid."""
         return dl_selection(self.dl, self.ndl, chi, z, state)
 
-    def bias_at(self, z: ArrayLike, state: Perturbations, p: dict) -> Array:
-        return self.bias(z, state, p)
+    def windows(
+        self, chi: ArrayLike, state: Perturbations, p: dict, fnl: ArrayLike = 0.0
+    ) -> dict[str, Array]:
+        z = state.background.redshift_at_comoving_distance(chi)
+        sel = self.selection(chi, z, state)
+        return counts_windows(self, chi, z, sel, state, p, fnl)
+
+    def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
+        return counts_ell_factors(self, ell, p)

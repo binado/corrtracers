@@ -15,7 +15,6 @@ from corrtracers.likelihood import gaussian_loglike, knox_covariance
 from corrtracers.model import Cl, Model
 from corrtracers.params import matching, path_names, select
 from corrtracers.tabulated import Tabulated
-from corrtracers.terms import PNG, RSD, Density, Lensing, Magnification, Term, Velocity
 from corrtracers.tracers import (
     CMBLensing,
     DistanceCounts,
@@ -24,41 +23,44 @@ from corrtracers.tracers import (
     Tracer,
     WeakLensing,
 )
-from corrtracers.transfers import Transfer
+from corrtracers.tracers.factories import (
+    cmb_lensing,
+    distance_counts,
+    galaxy_clustering,
+    peculiar_velocity,
+    weak_lensing,
+)
 
 __all__ = [
     "CMBLensing",
     "Cl",
-    "Density",
     "DistanceCounts",
     "FFTLog",
     "GaussianCovariance",
     "Jacobian",
-    "Lensing",
     "Limber",
     "Model",
-    "Magnification",
     "NumberCounts",
-    "PNG",
     "PeculiarVelocity",
-    "RSD",
     "Tabulated",
-    "Term",
     "Tracer",
-    "Transfer",
-    "Velocity",
     "WeakLensing",
     "beam",
     "bias",
+    "cmb_lensing",
+    "distance_counts",
     "fisher",
     "fisher_from_jacobian",
     "fisher_from_spectra",
+    "galaxy_clustering",
     "gaussian_loglike",
     "jacobian",
     "knox_covariance",
     "noise",
     "path_names",
+    "peculiar_velocity",
     "matching",
     "select",
     "to_fimx",
+    "weak_lensing",
 ]

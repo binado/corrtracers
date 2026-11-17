@@ -8,7 +8,8 @@ from conftest import FIDUCIAL, K_RANGE, make_cosmology
 from cosmograd import EisensteinHu, FlatLCDM
 
 import corrtracers as ct
-from corrtracers.transfers import density_transfer, k_factor, z_factor
+from corrtracers import physics, transfers
+from corrtracers.transfers import density_transfer, linear_fields
 
 
 def test_density_units_normalization_and_extrapolation():
@@ -38,14 +39,11 @@ def test_transfer_signs_units_and_factorization():
     bg = state.background
     k = jnp.array([0.01, 0.1])[:, None]
     z = jnp.array([0.0, 0.5, 2.0])[None, :]
-    density = k_factor(state, ct.Transfer.DENSITY, k, K_RANGE) * z_factor(
-        state, ct.Transfer.DENSITY, z
-    )
-    weyl = k_factor(state, ct.Transfer.WEYL, k, K_RANGE) * z_factor(
-        state, ct.Transfer.WEYL, z
-    )
-    velocity = k_factor(state, ct.Transfer.VELOCITY, k, K_RANGE) * z_factor(
-        state, ct.Transfer.VELOCITY, z
+    fields = linear_fields(state, k, K_RANGE)
+    density = transfers.matter(fields, state) * state.growth_function(z)
+    weyl = transfers.weyl(fields, state) * state.growth_function(z) * (1 + z)
+    velocity = transfers.velocity(fields, state) * physics.velocity(
+        1.0, bg.hubble_parameter(z), state.growth_rate(z), state.growth_function(z), z
     )
     assert np.all(density > 0) and np.all(weyl < 0) and np.all(velocity > 0)
     np.testing.assert_allclose(
@@ -69,22 +67,12 @@ def test_png_curvature_normalization_and_previous_expression():
     state = make_cosmology(FIDUCIAL)
     k = jnp.array([0.01, 0.1])
     z = jnp.array([0.5, 1.0])
-    term = ct.PNG(bphi=2.0)
     sel = jnp.array([0.1, 0.3])
-    w = term.window(
-        jnp.ones(2),
-        state,
-        sel,
-        jnp.ones(2),
-        params=term.default_params(),
-        limber=True,
-        fNL=4.0,
-    )
+    w = physics.png(sel, 4.0, 2.0)
     np.testing.assert_allclose(w, 0.6 * 4 * 2 * sel)
     np.testing.assert_array_equal(
-        k_factor(state, term.transfer, k, K_RANGE), jnp.ones(2)
+        transfers.unity(linear_fields(state, k, K_RANGE), state), jnp.ones(2)
     )
-    np.testing.assert_array_equal(z_factor(state, term.transfer, z), jnp.ones(2))
     # With consistent T_delta = 2 k^2 T D_md(0)/(5 Omega_m H0^2),
     # the previous density-sourced PNG expression reduces exactly to 3/5.
     shape = jnp.array([0.8, 0.2])
@@ -100,7 +88,7 @@ def test_png_curvature_normalization_and_previous_expression():
 @pytest.mark.parametrize("z_source", [2.0, 1090.0, 1500.0])
 def test_cmb_source_plane_and_support(z_source):
     state = make_cosmology(FIDUCIAL)
-    tracer = ct.CMBLensing(z_source=z_source)
+    tracer = ct.cmb_lensing(z_source=z_source)
     model = ct.Model(
         {"cmb": tracer},
         [10],
@@ -111,13 +99,13 @@ def test_cmb_source_plane_and_support(z_source):
     )
     distance = float(state.background.comoving_distance(z_source))
     assert model.chi_range[1] == distance
-    assert tracer.terms["lensing"].z_source == z_source
-    term = tracer.terms["lensing"]
+    assert tracer.z_source == z_source
     chi = jnp.array([distance / 2, distance, distance * 1.1])
     np.testing.assert_allclose(
-        term.window(chi, state, jnp.ones(3), jnp.ones(3), params={}, limber=True),
-        jnp.array([1 / distance, 0, 0]),
+        physics.cmb_efficiency(chi, distance) / chi, jnp.array([1 / distance, 0, 0])
     )
+    window = tracer.windows(chi[:2], state, {})["lensing"]
+    assert window[0] > 0 and window[1] == 0
     # Static source metadata survive tracer tree transformations.
     assert jax.tree.map(lambda x: x, tracer).z_source == z_source
 
@@ -170,11 +158,8 @@ def test_native_factory_passthrough_defaults_slots_and_vmap():
         return EisensteinHu(FlatLCDM(**p))
 
     z = np.linspace(0.01, 2, 200)
-    tracer = ct.NumberCounts(
-        z,
-        np.exp(-(((z - 0.8) / 0.2) ** 2)),
-        {"density": ct.Density(), "png": ct.PNG(2)},
-        ct.bias.Linear(1.5),
+    tracer = ct.galaxy_clustering(
+        z, np.exp(-(((z - 0.8) / 0.2) ** 2)), ct.bias.Linear(1.5), png=2.0
     )
     model = ct.Model(
         {"g": tracer},
