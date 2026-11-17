@@ -5,12 +5,14 @@ in Mpc and Hubble rates and wavenumbers in 1/Mpc. CosmoPower growth is valid
 only through z=5; CosmoPower with CMB lensing is unsupported.
 """
 
+from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
 
 import jax.numpy as jnp
 from cosmograd import Perturbations
 from jax import Array
+from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 
@@ -105,3 +107,60 @@ def transfer_factors(
     return lambda k: k_factor(state, kind, k, k_range), lambda z: z_factor(
         state, kind, z
     )
+
+
+@register_dataclass
+@dataclass(frozen=True)
+class LinearFields:
+    r"""Base linear transfer functions on one wavenumber grid.
+
+    Computed once per grid by the integrator and shared by every tracer, since
+    the matter transfer calls the linear power spectrum and is the only
+    expensive piece of a term's k-part.
+
+    Attributes
+    ----------
+    k
+        Wavenumbers in 1/Mpc.
+    matter
+        Density transfer at :math:`z = 0`, :math:`[k^3 P(k, 0) / (2\pi^2 \mathcal{P}_R(k))]^{1/2}`,
+        on ``k``.
+    """
+
+    k: Array
+    matter: Array
+
+
+def linear_fields(
+    state: Perturbations, k: ArrayLike, k_range: tuple[float, float]
+) -> LinearFields:
+    """Base linear transfers of ``state`` on ``k`` (see :func:`density_transfer`)."""
+    k = jnp.asarray(k)
+    return LinearFields(k=k, matter=density_transfer(state, k, k_range))
+
+
+def matter(fields: LinearFields, state: Perturbations) -> Array:
+    r"""Matter density transfer :math:`T_\delta(k)`."""
+    return fields.matter
+
+
+def velocity(fields: LinearFields, state: Perturbations) -> Array:
+    r"""Velocity transfer :math:`T_\delta(k) / k` (:math:`c = 1`)."""
+    return fields.matter / fields.k
+
+
+def weyl(fields: LinearFields, state: Perturbations) -> Array:
+    r"""Weyl-potential transfer :math:`-\tfrac{3}{2}\Omega_m H_0^2\, T_\delta(k) / k^2`."""
+    bg = state.background
+    return (
+        -1.5
+        * bg.matter_density_parameter(0.0)
+        * bg.hubble_constant**2
+        * fields.matter
+        / fields.k**2
+    )
+
+
+def unity(fields: LinearFields, state: Perturbations) -> Array:
+    """Primordial-curvature transfer, identically one."""
+    return jnp.ones_like(fields.k)

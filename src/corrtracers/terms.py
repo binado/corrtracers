@@ -24,6 +24,7 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
+from corrtracers.physics import lensing_efficiency
 from corrtracers.transfers import Transfer
 
 
@@ -97,26 +98,6 @@ class Density(Term):
         fNL: ArrayLike = 0.0,
     ) -> Array:
         return jnp.asarray(bias) * jnp.asarray(sel)
-
-
-def lensing_efficiency(chi: ArrayLike, sel: ArrayLike) -> Array:
-    r"""Lensing efficiency :math:`g(\chi) = \int_\chi n(\chi')(1 - \chi/\chi')\, d\chi'` of a source population.
-
-    Computed as :math:`N_{\ge}(\chi) - \chi M_{\ge}(\chi)` from two reverse cumulative trapezoid sums
-    on the fixed :math:`\chi` grid (:math:`O(n_\chi)`), with :math:`n = \mathrm{sel}`
-    (:math:`dN/d\chi`) and :math:`M_{\ge} = \int_\chi n/\chi'`.
-    """
-    chi = jnp.asarray(chi)
-    sel = jnp.asarray(sel)
-    dchi = jnp.diff(chi)
-
-    def reverse_cumulative(f: ArrayLike) -> Array:
-        f = jnp.asarray(f)
-        area = 0.5 * (f[1:] + f[:-1]) * dchi
-        tail = jnp.cumsum(area[::-1])[::-1]
-        return jnp.concatenate([tail, jnp.zeros(1)])
-
-    return reverse_cumulative(sel) - chi * reverse_cumulative(sel / chi)
 
 
 @register_dataclass
