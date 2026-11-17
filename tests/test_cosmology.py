@@ -93,7 +93,7 @@ def test_cmb_source_plane_and_support(z_source):
         {"cmb": tracer},
         [10],
         make_cosmology,
-        ct.Limber(n_chi=64),
+        ct.Limber(n_chi=64, zmax=z_source),
         FIDUCIAL,
         k_range=K_RANGE,
     )
@@ -165,7 +165,7 @@ def test_native_factory_passthrough_defaults_slots_and_vmap():
         {"g": tracer},
         [10, 30],
         factory,
-        ct.Limber(n_chi=128, n_k=128),
+        ct.Limber(n_chi=128, n_k=128, zmax=2.5),
         fid,
         k_range=K_RANGE,
     )

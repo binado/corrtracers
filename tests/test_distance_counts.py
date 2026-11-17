@@ -121,7 +121,7 @@ def model(
         tracers,
         ells,
         cosmology,
-        ct.Limber(n_chi=2048),
+        ct.Limber(n_chi=2048, zmax=3.0),
         fiducial=FIDUCIAL,
         k_range=K_RANGE,
     )
@@ -193,29 +193,7 @@ def test_distance_counts_h_derivative_is_finite(model: ct.Model) -> None:
     assert np.all(np.isfinite(np.asarray(jac["cosmo"]["h"])))
 
 
-def test_model_chi_range_with_distance_counts_covers_support_with_margin(
-    ells: npt.NDArray,
-    cosmology: Callable,
-    z: npt.NDArray,
-    fiducial_dl_of_z: npt.NDArray,
-    state_at: StateFactory,
-    make_distance_tracer: DistanceFactory,
-) -> None:
-    tracer = make_distance_tracer()
-    model = ct.Model(
-        {"gw": [tracer]},
-        ells,
-        cosmology,
-        ct.Limber(),
-        fiducial=FIDUCIAL,
-        k_range=K_RANGE,
-    )
-    z_edge = np.interp(tracer.dl_max, fiducial_dl_of_z, z)
-    chi_edge = float(state_at().background.comoving_distance(jnp.asarray(z_edge)))
-    assert model.chi_range[1] > 1.1 * chi_edge
-
-
-def test_model_chi_range_with_redshift_tracers_ends_at_z_max(
+def test_model_chi_range_equals_comoving_distances_of_integrator_redshifts(
     ells: npt.NDArray,
     cosmology: Callable,
     state_at: StateFactory,
@@ -225,14 +203,34 @@ def test_model_chi_range_with_redshift_tracers_ends_at_z_max(
         {"g": [galaxies]},
         ells,
         cosmology,
-        ct.Limber(),
+        ct.Limber(zmin=1e-2, zmax=3.0),
         fiducial=FIDUCIAL,
         k_range=K_RANGE,
     )
-    expected = float(
-        state_at().background.comoving_distance(jnp.asarray(galaxies.z_max))
+    expected = np.asarray(
+        state_at().background.comoving_distance(jnp.asarray([1e-2, 3.0]))
     )
-    assert model.chi_range[1] == pytest.approx(expected, rel=1e-12)
+    np.testing.assert_allclose(model.chi_range, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("tracer_name", ["galaxies", "distance"])
+def test_model_window_unfinished_at_zmax_raises(
+    ells: npt.NDArray,
+    cosmology: Callable,
+    galaxies: ct.NumberCounts,
+    make_distance_tracer: DistanceFactory,
+    tracer_name: str,
+) -> None:
+    tracers = {"galaxies": galaxies, "distance": make_distance_tracer()}
+    with pytest.raises(ValueError, match="raise the integrator's zmax"):
+        ct.Model(
+            {"x": tracers[tracer_name]},
+            ells,
+            cosmology,
+            ct.Limber(zmax=0.9),
+            fiducial=FIDUCIAL,
+            k_range=K_RANGE,
+        )
 
 
 def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
@@ -245,7 +243,7 @@ def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
         {"gw": [tracer]},
         ells,
         cosmology,
-        ct.Limber(n_chi=1024),
+        ct.Limber(n_chi=1024, zmax=3.0),
         fiducial=FIDUCIAL,
         k_range=K_RANGE,
     )

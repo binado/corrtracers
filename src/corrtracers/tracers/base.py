@@ -46,9 +46,6 @@ class Tracer:
     # Declares the dataclass contract to type checkers (e.g. for `dataclasses.replace`).
     __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
 
-    #: Largest redshift with support, or ``None`` if the tracer has no n(z).
-    z_max: float | None = None
-
     @property
     def terms(self) -> tuple[str, ...]:
         """Names of the enabled terms, sorted (static)."""
@@ -62,15 +59,6 @@ class Tracer:
         """Default runtime parameters of this tracer (flat dict)."""
         return {}
 
-    def chi_max(self, state: Perturbations) -> Array:
-        r"""Largest :math:`\chi` with support at ``state``.
-
-        Tracers must declare finite support or override this method.
-        """
-        if self.z_max is None:
-            raise ValueError("tracers must declare finite distance support")
-        return state.background.comoving_distance(jnp.asarray(self.z_max))
-
     def windows(
         self, chi: ArrayLike, state: Perturbations, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
@@ -80,7 +68,8 @@ class Tracer:
         ----------
         chi
             Comoving distances in Mpc, shape ``(n_chi,)``. The model only passes
-            distances at which the background is invertible.
+            distances at which the background is invertible, and zeroes the
+            windows beyond the integrator's ``zmax``.
         state
             Native cosmograd perturbations for the current parameters.
         p
@@ -209,12 +198,6 @@ def normalise_nz(
     if not norm > 0:
         raise ValueError("nz must have a positive integral")
     return z, nz / norm
-
-
-def nz_support_max(z: npt.ArrayLike, nz: npt.ArrayLike) -> float:
-    """Largest redshift where ``nz > 0``."""
-    support = np.nonzero(np.asarray(nz) > 0)[0]
-    return float(np.asarray(z)[support[-1]])
 
 
 def nz_selection(

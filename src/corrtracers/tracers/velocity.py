@@ -13,7 +13,7 @@ from jax.typing import ArrayLike
 from corrtracers import physics
 from corrtracers.beam import Beam
 from corrtracers.noise import VelocityShot
-from corrtracers.tracers.base import Tracer, nz_selection, nz_support_max
+from corrtracers.tracers.base import Tracer, nz_selection
 
 
 @partial(register_dataclass, data_fields=["z", "nz", "noise", "beam"], meta_fields=[])
@@ -47,10 +47,6 @@ class PeculiarVelocity(Tracer):
         if term != "velocity":
             raise KeyError(f"tracer has no term {term!r}; terms are {self.terms}")
         return replace(self, noise=None)
-
-    @property
-    def z_max(self) -> float:
-        return nz_support_max(self.z, self.nz)
 
     def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
         r""":math:`dN/d\chi` on the :math:`\chi` grid."""

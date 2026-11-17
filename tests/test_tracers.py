@@ -196,7 +196,7 @@ def model_of() -> Callable[[ct.Tracer], ct.Model]:
             {"g": tracer},
             [10, 20],
             make_cosmology,
-            ct.Limber(n_chi=64, n_k=64),
+            ct.Limber(n_chi=64, n_k=64, zmax=3.0),
             FIDUCIAL,
             k_range=K_RANGE,
         )

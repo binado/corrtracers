@@ -5,8 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import partial
 
-import jax.numpy as jnp
-import numpy as np
 from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
@@ -24,10 +22,6 @@ from corrtracers.tracers.base import (
     counts_windows,
     dl_selection,
 )
-
-#: Relative headroom on :math:`d_{L,\max}` for the static :math:`\chi` grid: at fixed
-#: :math:`d_L` the :math:`\chi` edge of the window moves with :math:`\theta`.
-_CHI_MARGIN = 0.25
 
 
 @partial(
@@ -51,7 +45,8 @@ class DistanceCounts(Tracer):
         \qquad d_L = (1 + z)\,\chi,
 
     evaluated at the current :math:`z(\chi; \theta)`, so it stays normalised and
-    shifts in :math:`\chi` as :math:`\theta` varies.
+    shifts in :math:`\chi` as :math:`\theta` varies. Choose the integrator's ``zmax``
+    with headroom for that shift.
 
     The terms are the redshift-space ones of
     :class:`~corrtracers.tracers.NumberCounts`: ``rsd`` and ``magnification`` stand
@@ -92,19 +87,6 @@ class DistanceCounts(Tracer):
 
     def only(self, term: str) -> DistanceCounts:
         return counts_only(self, term)
-
-    @property
-    def dl_max(self) -> float:
-        """Largest luminosity distance (Mpc) where ``ndl > 0``."""
-        support = np.nonzero(np.asarray(self.ndl) > 0)[0]
-        return float(np.asarray(self.dl)[support[-1]])
-
-    def chi_max(self, state: Perturbations) -> Array:
-        r""":math:`\chi` at :math:`(1 + \mathrm{margin})\, d_{L,\max}` for ``state``."""
-        z = jnp.asarray(np.geomspace(1e-4, 20.0, 4096))
-        chi = state.background.comoving_distance(z)
-        dl = (1.0 + z) * chi
-        return jnp.interp((1.0 + _CHI_MARGIN) * self.dl_max, dl, chi)
 
     def default_params(self) -> dict:
         return counts_default_params(self)

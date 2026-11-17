@@ -65,11 +65,12 @@ def make_model(ells: npt.NDArray, make_tracers: TracerFactory) -> ModelFactory:
         integrator: str = "fftlog",
         ell_batch_size: int = 8,
         tracers: Tracers | None = None,
+        zmax: float = 3.0,
     ) -> ct.Model:
         integ = (
-            ct.Limber(n_k=256, ell_batch_size=ell_batch_size)
+            ct.Limber(n_k=256, ell_batch_size=ell_batch_size, zmax=zmax)
             if integrator == "limber"
-            else ct.FFTLog(n_chi=256, ell_batch_size=ell_batch_size)
+            else ct.FFTLog(n_chi=256, ell_batch_size=ell_batch_size, zmax=zmax)
         )
         if tracers is None:
             tracers = make_tracers(integrator)
@@ -208,7 +209,26 @@ def test_integrator_non_positive_ell_batch_size_raises(
     integrator: type[ct.Limber] | type[ct.FFTLog], ell_batch_size: int
 ) -> None:
     with pytest.raises(ValueError, match="ell_batch_size"):
-        integrator(ell_batch_size=ell_batch_size)
+        integrator(zmax=3.0, ell_batch_size=ell_batch_size)
+
+
+@pytest.mark.parametrize("integrator", [ct.Limber, ct.FFTLog])
+@pytest.mark.parametrize(
+    ("zmin", "zmax"), [(1.0, 1.0), (2.0, 1.0), (0.0, 1.0), (-1.0, 1.0)]
+)
+def test_integrator_invalid_redshift_range_raises(
+    integrator: type[ct.Limber] | type[ct.FFTLog], zmin: float, zmax: float
+) -> None:
+    with pytest.raises(ValueError, match="zmin < zmax"):
+        integrator(zmin=zmin, zmax=zmax)
+
+
+@pytest.mark.parametrize("integrator", [ct.Limber, ct.FFTLog])
+def test_integrator_without_zmax_raises(
+    integrator: type[ct.Limber] | type[ct.FFTLog],
+) -> None:
+    with pytest.raises(TypeError, match="zmax"):
+        integrator()  # type: ignore[call-arg]
 
 
 def distinct_bias_params(model: ct.Model) -> dict:
@@ -271,7 +291,7 @@ def test_model_mixed_tree_labels_from_paths(
 ) -> None:
     g = make_tracers("limber")["g"]
     tracers = {"lsst": g, "cmb": ct.cmb_lensing()}
-    assert make_model("limber", tracers=tracers).labels == (
+    assert make_model("limber", tracers=tracers, zmax=1090.0).labels == (
         "cmb",
         "lsst.0",
         "lsst.1",
@@ -283,7 +303,7 @@ def test_model_nested_tuple_tree_labels_from_paths(
 ) -> None:
     g = make_tracers("limber")["g"]
     tracers = {"a": {"x": g[0], "y": (g[1], ct.cmb_lensing())}}
-    model = make_model("limber", tracers=tracers)
+    model = make_model("limber", tracers=tracers, zmax=1090.0)
     assert model.labels == ("a.x", "a.y.0", "a.y.1")
     assert model.slot_labels[0] == "a.x.density"
 
@@ -293,7 +313,7 @@ def test_model_default_params_tracers_mirror_tree(
 ) -> None:
     g = make_tracers("limber")["g"]
     tracers = {"lsst": g, "cmb": ct.cmb_lensing()}
-    model = make_model("limber", tracers=tracers)
+    model = make_model("limber", tracers=tracers, zmax=1090.0)
     params = model.default_params()
     assert set(params) == {"cosmo", "fNL", "tracers"}
     assert set(params["tracers"]) == {"cmb", "lsst"}
@@ -305,7 +325,7 @@ def test_model_cosmo_is_a_valid_tracer_group_name(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
     tracers = {"cosmo": make_tracers("limber")["g"]}
-    model = make_model("limber", tracers=tracers)
+    model = make_model("limber", tracers=tracers, zmax=1090.0)
     assert model.labels == ("cosmo.0", "cosmo.1")
     assert signal(model).shape == (N_ELL, 2, 2)
 
@@ -338,7 +358,7 @@ def test_model_non_tracer_leaf_raises(
 ) -> None:
     tracers = {**make_tracers("limber"), "oops": 1.0}
     with pytest.raises(TypeError, match="oops"):
-        make_model("limber", tracers=tracers)  # type: ignore[arg-type]
+        make_model("limber", tracers=tracers, zmax=1090.0)  # type: ignore[arg-type]
 
 
 def test_model_no_tracers_raises(make_model: ModelFactory) -> None:

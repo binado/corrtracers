@@ -21,6 +21,7 @@ from corrtracers.integrate.base import (
     pair_spectra,
     trapezoid_weights,
     validate_batch_size,
+    validate_redshift_range,
 )
 from corrtracers.terms import TERMS
 from corrtracers.transfers import linear_fields
@@ -68,7 +69,7 @@ def bessel_stencil(ell: ArrayLike, order: int) -> dict[int, Array]:
     raise NotImplementedError(f"no Limber stencil for Bessel derivative order {order}")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Limber:
     r"""Limber approximation, :math:`k = (\ell + 1/2)/\chi`, on a log-spaced :math:`\chi` grid.
 
@@ -125,6 +126,13 @@ class Limber:
 
     Parameters
     ----------
+    zmax
+        Upper redshift edge of the :math:`\chi` grid; every window must have
+        vanished by then (checked by :class:`~corrtracers.Model` at the fiducial).
+        For luminosity-distance tracers leave headroom for the window moving
+        outward with :math:`\theta`.
+    zmin
+        Lower redshift edge of the :math:`\chi` grid.
     n_k
         Size of the log-spaced amplitude table.
     n_chi
@@ -135,11 +143,14 @@ class Limber:
         as for :class:`~corrtracers.integrate.FFTLog`.
     """
 
+    zmax: float
+    zmin: float = 1e-3
     n_k: int = 1024
     n_chi: int = 2048
     ell_batch_size: int = 32
 
     def __post_init__(self) -> None:
+        validate_redshift_range(self.zmin, self.zmax)
         validate_batch_size(self.ell_batch_size)
 
     def spectra(

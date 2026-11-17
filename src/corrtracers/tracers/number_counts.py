@@ -21,7 +21,6 @@ from corrtracers.tracers.base import (
     counts_terms,
     counts_windows,
     nz_selection,
-    nz_support_max,
 )
 
 
@@ -80,10 +79,6 @@ class NumberCounts(Tracer):
 
     def only(self, term: str) -> NumberCounts:
         return counts_only(self, term)
-
-    @property
-    def z_max(self) -> float:
-        return nz_support_max(self.z, self.nz)
 
     def default_params(self) -> dict:
         return counts_default_params(self)

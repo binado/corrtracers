@@ -30,7 +30,21 @@ class Integrator(Protocol):
     how it reduces sources to spectra; :class:`~corrtracers.Model` owns the
     tracers, parameters, noise and beams. Flat geometry and scale-independent
     growth are assumed.
+
+    The redshift range ``[zmin, zmax]`` is part of the integrator: it fixes the
+    extent of the :math:`\chi` grid (at the model's fiducial cosmology) and must
+    cover the support of every window.
     """
+
+    @property
+    def zmin(self) -> float:
+        r"""Lower redshift edge of the :math:`\chi` grid."""
+        ...
+
+    @property
+    def zmax(self) -> float:
+        r"""Upper redshift edge of the :math:`\chi` grid."""
+        ...
 
     def spectra(
         self,
@@ -76,6 +90,12 @@ class Integrator(Protocol):
             with the terms' :math:`\ell` factors applied.
         """
         ...
+
+
+def validate_redshift_range(zmin: float, zmax: float) -> None:
+    """Raise unless ``0 < zmin < zmax``."""
+    if not 0.0 < zmin < zmax:
+        raise ValueError(f"need 0 < zmin < zmax, got zmin={zmin}, zmax={zmax}")
 
 
 def validate_batch_size(ell_batch_size: int) -> None:

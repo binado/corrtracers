@@ -21,8 +21,6 @@ from corrtracers.terms import TERMS
 from corrtracers.tracers.base import Tracer
 from corrtracers.transfers import LinearFields, linear_fields
 
-Z_MIN = 1e-3
-
 
 @partial(
     register_dataclass,
@@ -104,16 +102,24 @@ def _split_terms(tracers: Any) -> Any:
     )
 
 
-def _supported_windows(
-    tracer: Tracer, chi: Array, state: Perturbations, p: Any, fnl: ArrayLike
-) -> Array:
-    r"""``(n_terms, n_chi)`` windows of ``tracer``, zero beyond its support.
+#: A window may reach this fraction of its maximum at ``zmax`` before the model objects.
+_EDGE_TOLERANCE = 1e-6
 
-    FFTLog pads beyond physical support, potentially past the horizon. The windows
-    are evaluated only on the supported distances (clamped at the edge, where
-    the background is invertible) and zero padding.
+
+def _supported_windows(
+    tracer: Tracer,
+    chi: Array,
+    edge: Array,
+    state: Perturbations,
+    p: Any,
+    fnl: ArrayLike,
+) -> Array:
+    r"""``(n_terms, n_chi)`` windows of ``tracer``, zero beyond the distance ``edge``.
+
+    FFTLog pads beyond the grid, potentially past the horizon. The windows are
+    evaluated only up to ``edge`` (the comoving distance of the integrator's
+    ``zmax``, where the background is invertible) and zero padding.
     """
-    edge = tracer.chi_max(state)
     inside = chi <= edge
     out = tracer.windows(jnp.minimum(chi, edge), state, p, fnl)
     return jnp.stack([jnp.where(inside, out[name], 0.0) for name in tracer.terms])
@@ -144,9 +150,11 @@ class Model:
     integrator
         :class:`~corrtracers.integrate.Limber` or
         :class:`~corrtracers.integrate.FFTLog`.
-        Each owns its :math:`\chi` grid and ``ell_batch_size``.
+        Each owns its redshift range ``[zmin, zmax]`` (which must cover every
+        window), :math:`\chi` grid and ``ell_batch_size``.
     fiducial
-        Cosmological defaults, also fixing the fiducial ``chi_range``.
+        Cosmological defaults, also fixing the fiducial ``chi_range``: the
+        comoving distances of the integrator's ``zmin`` and ``zmax``.
     k_range
         Explicit trusted power-spectrum range in 1/Mpc.
     """
@@ -205,6 +213,7 @@ class Model:
         self.chi_range = self._chi_range()
         if _check_terms:
             self._check_term_keys()
+            self._check_support()
 
     def _check_term_keys(self) -> None:
         """Raise if a tracer's ``windows``, ``ell_factors`` or ``transfers`` keys differ from its ``terms``."""
@@ -227,11 +236,27 @@ class Model:
                         f"expected its terms {list(t.terms)}"
                     )
 
-    def _chi_range(self) -> tuple[float, float]:
-        r""":math:`(\chi_{\min}, \chi_{\max})` covering every window, at the fiducial."""
+    def _check_support(self) -> None:
+        r"""Raise if a window has not vanished at ``zmax`` at the fiducial cosmology."""
         state = self.cosmology(self.fiducial)
-        chi_max = max(float(t.chi_max(state)) for t in self._observables)
-        chi_min = float(state.background.comoving_distance(jnp.asarray(Z_MIN)))
+        chi = jnp.geomspace(*self.chi_range, 512)
+        fiducial_tracers = self._treedef.flatten_up_to(self.default_params()["tracers"])
+        for label, t, p in zip(self.labels, self._observables, fiducial_tracers):
+            windows = t.windows(chi, state, p, 1.0)
+            for name in t.terms:
+                w = np.abs(np.asarray(windows[name]))
+                if w[-1] > _EDGE_TOLERANCE * w.max():
+                    raise ValueError(
+                        f"tracer {label!r}, term {name!r}: the window is "
+                        f"{w[-1] / w.max():.1e} of its maximum at "
+                        f"zmax={self.integrator.zmax}; raise the integrator's zmax"
+                    )
+
+    def _chi_range(self) -> tuple[float, float]:
+        r""":math:`(\chi_{\min}, \chi_{\max})` of the integrator's redshift range, at the fiducial."""
+        bg = self.cosmology(self.fiducial).background
+        z = jnp.asarray([self.integrator.zmin, self.integrator.zmax])
+        chi_min, chi_max = (float(x) for x in bg.comoving_distance(z))
         return chi_min, chi_max
 
     def default_params(self) -> dict:
@@ -259,10 +284,11 @@ class Model:
         beams = [t.beam_at(ells) for t in self._observables]
 
         fnl = params["fNL"]
+        edge = state.background.comoving_distance(self.integrator.zmax)
 
         def windows(chi: Array) -> list[Array]:
             return [
-                _supported_windows(t, chi, state, p, fnl)
+                _supported_windows(t, chi, edge, state, p, fnl)
                 for t, p in zip(self._observables, tracer_params)
             ]
 

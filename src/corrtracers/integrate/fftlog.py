@@ -23,6 +23,7 @@ from corrtracers.integrate.base import (
     pair_spectra,
     trapezoid_weights,
     validate_batch_size,
+    validate_redshift_range,
 )
 from corrtracers.terms import TERMS
 from corrtracers.transfers import linear_fields
@@ -31,7 +32,7 @@ from corrtracers.transfers import linear_fields
 _STRIP_MARGIN = 0.3
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class FFTLog:
     r"""Exact projection :math:`\int d\chi\, W(\chi)\, T(k, z(\chi))\, j_\ell(k\chi)` via FFTLog.
 
@@ -47,6 +48,13 @@ class FFTLog:
 
     Parameters
     ----------
+    zmax
+        Upper redshift edge of the :math:`\chi` grid; every window must have
+        vanished by then (checked by :class:`~corrtracers.Model` at the fiducial).
+        For luminosity-distance tracers leave headroom for the window moving
+        outward with :math:`\theta`.
+    zmin
+        Lower redshift edge of the :math:`\chi` grid.
     n_chi
         Number of points of the log-:math:`\chi` grid.
     bias
@@ -67,6 +75,8 @@ class FFTLog:
         of about one extra forward pass.
     """
 
+    zmax: float
+    zmin: float = 1e-3
     n_chi: int = 2048
     bias: float | None = None
     log_kr_offset: float = 0.0
@@ -74,6 +84,7 @@ class FFTLog:
     ell_batch_size: int = 32
 
     def __post_init__(self) -> None:
+        validate_redshift_range(self.zmin, self.zmax)
         validate_batch_size(self.ell_batch_size)
 
     def chi_grid(self, chi_range: tuple[float, float]) -> npt.NDArray:
