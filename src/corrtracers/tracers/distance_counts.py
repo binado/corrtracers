@@ -7,13 +7,13 @@ from typing import Mapping
 
 import jax.numpy as jnp
 import numpy as np
+from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from corrtracers.beam import Beam
 from corrtracers.bias import Bias
-from corrtracers.cosmology.state import CosmoState
 from corrtracers.noise import Noise
 from corrtracers.terms import Term
 from corrtracers.tracers.base import (
@@ -84,18 +84,18 @@ class DistanceCounts(Tracer):
         support = np.nonzero(np.asarray(self.ndl) > 0)[0]
         return float(np.asarray(self.dl)[support[-1]])
 
-    def chi_max(self, state: CosmoState) -> float:
+    def chi_max(self, state: Perturbations) -> Array:
         r""":math:`\chi` at :math:`(1 + \mathrm{margin})\, d_{L,\max}` for ``state``."""
         z = jnp.asarray(np.geomspace(1e-4, 20.0, 4096))
-        chi = np.asarray(state.chi(z))
-        dl = (1.0 + np.asarray(z)) * chi
-        return float(np.interp((1.0 + _CHI_MARGIN) * self.dl_max, dl, chi))
+        chi = state.background.comoving_distance(z)
+        dl = (1.0 + z) * chi
+        return jnp.interp((1.0 + _CHI_MARGIN) * self.dl_max, dl, chi)
 
     def default_params(self) -> dict:
         return {**self.bias.default_params(), **super().default_params()}
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, state: CosmoState) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
         return dl_selection(self.dl, self.ndl, chi, z, state)
 
-    def bias_at(self, z: ArrayLike, state: CosmoState, p: dict) -> Array:
+    def bias_at(self, z: ArrayLike, state: Perturbations, p: dict) -> Array:
         return self.bias(z, state, p)

@@ -4,21 +4,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
+from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass, tree_flatten_with_path
+from jax.typing import ArrayLike
 
-from corrtracers.cosmology.state import PLANCK18, Cosmology
-from corrtracers.grids import Z_MIN, Grids
 from corrtracers.integrate.base import Integrator
 from corrtracers.params import format_path
 from corrtracers.terms import Term
 from corrtracers.tracers.base import Tracer
+
+Z_MIN = 1e-3
 
 
 @partial(
@@ -126,26 +128,29 @@ class Model:
     ells
         Multipoles.
     cosmology
-        Static cosmology configuration (power-spectrum backend, ...).
+        Factory receiving ``params["cosmo"]`` unchanged and returning native
+        cosmograd perturbations. Flat geometry and scale-independent growth
+        are assumed. CosmoPower growth is valid only through z=5;
+        CosmoPower with CMB lensing is unsupported.
     integrator
         :class:`~corrtracers.integrate.Limber` or
         :class:`~corrtracers.integrate.FFTLog`.
         Each owns its :math:`\chi` grid and ``ell_batch_size``.
     fiducial
-        Cosmological parameters fixing the background grid and ``chi_range`` only.
-    n_lna
-        Size of the ``ln a`` grid for the background and growth.
+        Cosmological defaults, also fixing the fiducial ``chi_range``.
+    k_range
+        Explicit trusted power-spectrum range in 1/Mpc.
     """
 
     def __init__(
         self,
         tracers: Any,
         ells: Any,
-        cosmology: Cosmology,
+        cosmology: Callable[[Mapping[str, ArrayLike]], Perturbations],
         integrator: Integrator,
-        fiducial: Mapping[str, float] = PLANCK18,
+        fiducial: Mapping[str, ArrayLike],
         *,
-        n_lna: int = 2048,
+        k_range: tuple[float, float],
     ) -> None:
         if not jax.config.jax_enable_x64:
             raise RuntimeError(
@@ -183,28 +188,21 @@ class Model:
         )
         self._terms = tuple(tuple(t.terms.values()) for t in self._observables)
 
-        self._n_lna = n_lna  # as given, for `_slot_model`
-        self.grids = Grids.background_only(n_lna)
+        self.k_range = k_range
         self.chi_range = self._chi_range()
 
     def _chi_range(self) -> tuple[float, float]:
         r""":math:`(\chi_{\min}, \chi_{\max})` covering every window, at the fiducial."""
-        fid = {k: jnp.asarray(v) for k, v in self.fiducial.items()}
-        state = self.cosmology(fid, self.grids)
-        chi_star = float(state.chi_star)
-        chi_maxes = [t.chi_max(state) for t in self._observables]
-        chi_support = [chi for chi in chi_maxes if chi is not None]
-        if len(chi_support) < len(chi_maxes):  # a tracer without n(z), e.g. CMB lensing
-            chi_max = chi_star
-        else:
-            chi_max = min(max(chi_support), chi_star)
-        chi_min = float(state.chi(jnp.asarray(Z_MIN)))
+        state = self.cosmology(self.fiducial)
+        chi_max = max(float(t.chi_max(state)) for t in self._observables)
+        chi_min = float(state.background.comoving_distance(jnp.asarray(Z_MIN)))
         return chi_min, chi_max
 
     def default_params(self) -> dict:
-        """Fiducial parameters: ``{"cosmo": {...}, "tracers": <tree like tracers>}``."""
+        """Fiducial parameters: ``{"cosmo": {...}, "fNL": 0.0, "tracers": ...}``."""
         return {
-            "cosmo": {**PLANCK18, "fNL": 0.0},
+            "cosmo": dict(self.fiducial),
+            "fNL": 0.0,
             "tracers": jax.tree.map(
                 lambda t: t.default_params(), self.tracers, is_leaf=_is_tracer
             ),
@@ -212,7 +210,7 @@ class Model:
 
     def cl(self, params: Mapping[str, Any]) -> Cl:
         """Angular spectra for ``params`` (pure; jit/grad/vmap-safe)."""
-        state = self.cosmology(params["cosmo"], self.grids)
+        state = self.cosmology(params["cosmo"])
         ells = jnp.asarray(self.ells)
 
         # Raises a structure-mismatch error if `params["tracers"]` is not shaped
@@ -226,12 +224,12 @@ class Model:
 
         def windows(chi: Array, limber: bool) -> list[Array]:
             return [
-                t.windows(chi, state, p, limber=limber)
+                t.windows(chi, state, p, fNL=params["fNL"], limber=limber)
                 for t, p in zip(self._observables, tracer_params)
             ]
 
         signal = self.integrator.spectra(
-            self._terms, windows, self.ells, self.chi_range, state
+            self._terms, windows, self.ells, self.chi_range, state, self.k_range
         )
         beam = jnp.stack(beams, axis=1)
         signal = signal * beam[:, :, None] * beam[:, None, :]
@@ -253,7 +251,7 @@ class Model:
                 self.cosmology,
                 self.integrator,
                 self.fiducial,
-                n_lna=self._n_lna,
+                k_range=self.k_range,
             )
         # Splitting keeps each tracer's chi support, hence the chi range.
         assert slot.chi_range == self.chi_range
@@ -268,7 +266,7 @@ class Model:
             params["tracers"],
             is_leaf=_is_tracer,
         )
-        return {"cosmo": params["cosmo"], "tracers": split}
+        return {**params, "tracers": split}
 
     def cl_slots(self, params: Mapping[str, Any]) -> Cl:
         r"""Slot-level (per-term) spectra for ``params``.

@@ -8,6 +8,9 @@ Because `model.cl(params)` is a pure JAX function, C_ℓ are differentiable with
 
 ## Installation
 
+Requires Python 3.12 or later. Cosmological backgrounds, growth and analytic or
+emulated power spectra use [cosmograd](https://github.com/binado/cosmograd).
+
 ```shell
 uv sync                          # runtime + dev tools
 uv sync --extra emulator         # CosmoPower-JAX power-spectrum backend
@@ -24,6 +27,8 @@ jax.config.update(
 )  # required; checked, never set, by the package
 import numpy as np
 import fimx
+from cosmograd import EisensteinHu, FlatLCDM
+
 import corrtracers as ct
 
 z = np.linspace(0, 3, 300)
@@ -48,9 +53,13 @@ tracers = {
 model = ct.Model(
     tracers,
     ells=np.arange(2, 501),
-    cosmology=ct.Cosmology(pk=ct.pk.EisensteinHu()),  # or ct.pk.CosmoPowerJAX()
+    cosmology=lambda p: EisensteinHu(FlatLCDM(**p)),
     # or ct.Limber(); ell_batch_size = multipoles per lax.map step (bounds memory)
     integrator=ct.FFTLog(n_chi=2048, ell_batch_size=32),
+    fiducial=dict(
+        H0=67.36, omega_m=0.3137721, omega_b=0.0493017, n_s=0.9649, ln10as=3.044
+    ),
+    k_range=(1e-5, 1e3),
 )
 
 # Galaxy parameters include {"b": 1.2, "terms": {"png": {"bphi": ...}}}.
@@ -58,6 +67,18 @@ params = model.default_params()
 cl = jax.jit(model.cl)(params)  # ct.Cl
 cl["g.0", "kappa.0"]  # label lookup
 ```
+
+The factory receives `params["cosmo"]` unchanged. Here `H0` is in km/s/Mpc,
+`omega_m` and `omega_b` are fractional densities, and `ln10as = ln(1e10 A_s)`.
+`default_params()` copies the explicit fiducial and adds top-level `fNL=0` and
+tracer parameters. `k_range` is the caller's trusted range in 1/Mpc.
+
+Projection assumes flat geometry and scale-independent growth. For low-redshift
+windows, a factory may return native `cosmograd.perturbations.cosmopower.CosmoPower`
+instead; its growth is valid only through z=5, and CosmoPower with CMB lensing is
+unsupported. `ct.CMBLensing(z_source=1090.0)` has a configurable static source
+plane. `ct.Tabulated(perturbations, k, pk)` retains fixed P(k,0) tables, including
+host-side construction with `ct.Tabulated.from_ccl(perturbations, ccl_cosmo, k)`.
 
 ### Fisher forecasts
 
@@ -67,21 +88,22 @@ Free parameters are the leaves of `theta`; everything else is closed over by `re
 def reparam(theta):
     p = model.default_params()
     p["cosmo"] = {**p["cosmo"], **theta["cosmo"]}
+    p["fNL"] = theta["fNL"]
     p["tracers"]["g"][0]["b"] = theta["b_g"]  # retain PNG response defaults
     return p
 
 
-theta = {"cosmo": {"omega_cdm": 0.12, "h": 0.6736, "fNL": 0.0}, "b_g": 1.2}
+theta = {"cosmo": {"omega_m": 0.3137721, "H0": 67.36}, "fNL": 0.0, "b_g": 1.2}
 cov = ct.GaussianCovariance(
     f_sky={"g": 0.4, "kappa": 0.4}, ell_ranges={"kappa": (8, 500)}
 )
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
 F = ct.to_fimx(F, ct.path_names(theta))  # optional: labelled fimx matrix
 F = fimx.marginalize(F, ct.matching(F.row.values.tolist(), "b_*"))
-fimx.errors(F).sel(parameter="cosmo.fNL")
+fimx.errors(F).sel(parameter="fNL")
 ```
 
-Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers.g.3.b`), `ct.fisher` returns a plain `jax.Array` in that order. [fimx](https://github.com/binado/fimx) (`pip install corrtracers[fimx]`, Python ≥ 3.12) does the labelled post-processing: `ct.to_fimx` attaches the names, `ct.matching(names, "b_*")` turns `fnmatch` globs into the names `fimx.marginalize`, `fimx.fix` and `fimx.combine` take, and `fimx.io.save_dataset` plus `fimx plot corner a.h5 b.h5` and `fimx plot matrix a.h5` (extras `fimx[cli,plotting]`) save and overlay runs and draw stored-covariance correlation heatmaps.
+Parameter names come from the tree path of `theta` (`fNL`, `b_g`, `tracers.g.3.b`), `ct.fisher` returns a plain `jax.Array` in that order. [fimx](https://github.com/binado/fimx) (`pip install corrtracers[fimx]`, Python ≥ 3.12) does the labelled post-processing: `ct.to_fimx` attaches the names, `ct.matching(names, "b_*")` turns `fnmatch` globs into the names `fimx.marginalize`, `fimx.fix` and `fimx.combine` take, and `fimx.io.save_dataset` plus `fimx plot corner a.h5 b.h5` and `fimx plot matrix a.h5` (extras `fimx[cli,plotting]`) save and overlay runs and draw stored-covariance correlation heatmaps.
 
 ### Likelihood
 
@@ -93,7 +115,7 @@ Parameter names come from the tree path of `theta` (`cosmo.fNL`, `b_g`, `tracers
 - **Static vs traced.** Terms, ℓ, grids and FFTLog plans are fixed at construction; only θ is traced.
 - **Rank-1 transfers.** `T(k, z) = k_part(k) · z_part(z)`, so the FFTLog acts once per slot on `W(χ) z_part(z(χ))`.
 - **Units.** χ in Mpc, k and H in 1/Mpc (c = 1).
-- **Components.** Terms: `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`. Tracers: `NumberCounts`, `DistanceCounts` (binned in luminosity distance), `WeakLensing`, `CMBLensing`, `PeculiarVelocity`. Power spectra: `EisensteinHu`, `CosmoPowerJAX`, `Tabulated`. Integrators: `Limber` (on the χ grid; extended-Limber stencil for `RSD`/`Velocity`), `FFTLog`.
+- **Components.** Terms: `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`. Tracers: `NumberCounts`, `DistanceCounts` (binned in luminosity distance), `WeakLensing`, `CMBLensing`, `PeculiarVelocity`. Native spectra: cosmograd `EisensteinHu` and `CosmoPower`; fixed tables: `ct.Tabulated`. Integrators: `Limber` (on the χ grid; extended-Limber stencil for `RSD`/`Velocity`), `FFTLog`.
 
 ## Development
 

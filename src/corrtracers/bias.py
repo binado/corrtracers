@@ -6,12 +6,12 @@ from dataclasses import dataclass
 from typing import Protocol
 
 import jax.numpy as jnp
+from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from corrtracers.constants import DELTA_C
-from corrtracers.cosmology.state import CosmoState
 
 
 class Bias(Protocol):
@@ -19,7 +19,7 @@ class Bias(Protocol):
 
     def default_params(self) -> dict[str, float]: ...
 
-    def __call__(self, z: ArrayLike, state: CosmoState, p: dict) -> Array: ...
+    def __call__(self, z: ArrayLike, state: Perturbations, p: dict) -> Array: ...
 
 
 @register_dataclass
@@ -32,7 +32,7 @@ class Linear:
     def default_params(self) -> dict[str, float]:
         return {"b": self.b0}
 
-    def __call__(self, z: ArrayLike, state: CosmoState, p: dict) -> Array:
+    def __call__(self, z: ArrayLike, state: Perturbations, p: dict) -> Array:
         return p["b"] * jnp.ones_like(z)
 
 

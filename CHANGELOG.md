@@ -4,6 +4,28 @@
 
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
+### Breaking cosmology migration
+- Require Python >=3.12 and `cosmograd>=0.2,<0.3`. `Model` now takes a factory
+  `Mapping[str, ArrayLike] -> cosmograd.Perturbations`, an explicit `fiducial`,
+  and keyword-only `k_range` in 1/Mpc. The factory receives `params["cosmo"]`
+  unchanged, once per spectrum evaluation; defaults copy the supplied fiducial.
+- Remove the cosmology state/configuration classes, background and growth
+  wrappers, package Planck constant, `pk` namespace, `Grids`, `Model.grids` and
+  `n_lna`, without compatibility aliases. Native cosmograd owns growth and
+  its normalization; no radiation-free workaround or package neutrino handling.
+- `Transfer` and plain rank-1 factors live in `transfers.py`. PNG uses unit
+  primordial-curvature factors and window `(3/5) fNL bphi selection` with
+  top-level shared `params["fNL"]`, preserved by term-slot splitting.
+- `ct.Tabulated` wraps native perturbations and fixed k/P(k,0) arrays, delegates
+  background/primordial/growth, and uses `P(k,z)=P_table(k,0) D(z)^2`.
+- CMB lensing has static `z_source=1090.0`; distance support follows tracers
+  without a universal last-scattering cap. FFTLog padding is zero outside
+  each tracer's support, with backend evaluation restricted to that support.
+- Active forecasts retain their coordinate bases and saved Fisher labels via
+  explicit factories/reparameterizations. High-redshift examples use native
+  EH98: CosmoPower growth is valid only through z=5, and CosmoPower with CMB
+  lensing is unsupported. Historical notebooks are unchanged.
+
 ### Added
 - `DistanceCounts`: number counts binned in luminosity distance (GW sources). The distribution is fixed in `d_L` and mapped to χ with the traced cosmology, `dN/dχ = n(d_L(χ)) [(1+z) + χ H]`, so the redshift footprint (and the cross-correlation with redshift-binned tracers) responds to H0 and Ω_m (Pedrotti et al. 2025, Eq. 8). Terms keep their redshift-space forms; LSD and distance-space lensing are not implemented. New `Tracer.chi_max(state)` hook sets the model's χ range;
 - `Model.cl(params)`: a pure, jit/grad/vmap-safe function returning `Cl`.
@@ -19,6 +41,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - `ct.gaussian_loglike`: Gaussian log-likelihood of the unique-pair spectra with a fixed Knox covariance (`ct.knox_covariance`, per-pair sky fractions with footprint overlap `f_abcd / (f_ab f_cd)`), honouring `GaussianCovariance.ell_ranges` and `observables` globs. Pure and reverse-mode friendly, for gradient-based samplers; `notebooks/nuts_example.py` runs blackjax NUTS on it.
 
 ### Changed (convention differences from v0)
+- Background distances, linear growth, EH98 and CosmoPower spectra now use `cosmograd>=0.2,<0.3`; Python >= 3.12 is required. The parameter basis, fixed interpolation grids, radiation-free growth approximation and fixed-mass neutrino matter-density approximation are retained. `CosmoPowerJAX` accepts only the linear `mpk_lin` probe.
 - `PNG(bphi=...)` now requires an explicit independent response, stored under each named term's runtime parameters (`terms.png.bphi`). `ct.bias.universal_bphi(b, p=1.0)` initializes fiducials; `PNG(p=...)` is removed. Term windows receive a keyword-only `params` dictionary. Active PNG notebooks include response arrays in the full Fisher matrices and fix them before default inversion.
 - **`FisherResult` is removed.** `ct.fisher` and `ct.fisher_from_jacobian` return a plain `jax.Array` (rows in `path_names(theta)` / `jac[-1]` order), so they stay traceable. Labelled post-processing moves to [fimx](https://github.com/binado/fimx) (optional extra `fimx`, Python >= 3.12): `ct.to_fimx(F, names)` builds the `xarray.DataArray`, then `fimx.fix`, `fimx.marginalize`, `fimx.combine` + `fimx.gaussian_prior`, `fimx.inv`, `fimx.errors`; `ct.matching(names, *globs)` resolves `fnmatch` globs. Fisher files are HDF5 with the `.h5` extension (`fimx.io.save_dataset`, with `fiducials`) rather than `.npz`, and `fimx plot corner` overlays runs.
 - **PNG** uses the standard scale-dependent bias `Δb = b_φ f_NL · 3Ω_m H0² / (2k² T(k) D_md(z))` instead of v0's Weyl-potential proxy.

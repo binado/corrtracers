@@ -11,10 +11,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
+from cosmograd import Perturbations
 from jax import Array
 from jax.typing import ArrayLike
 
-from corrtracers.cosmology.state import CosmoState
 from corrtracers.integrate.base import (
     WindowFn,
     ell_prefactors,
@@ -25,6 +25,7 @@ from corrtracers.integrate.base import (
     validate_batch_size,
 )
 from corrtracers.terms import Term
+from corrtracers.transfers import transfer_factors
 
 # Keep the bias this far inside the Mellin strip of the kernel.
 _STRIP_MARGIN = 0.3
@@ -118,7 +119,8 @@ class FFTLog:
         win: Array,
         chi: npt.NDArray,
         ell_min: float,
-        state: CosmoState,
+        state: Perturbations,
+        k_range: tuple[float, float],
     ) -> Callable[[Array], tuple[Array, Array]]:
         r"""Per-:math:`\ell` projected sources of each term, for diagnostics and :meth:`spectra`.
 
@@ -133,7 +135,9 @@ class FFTLog:
         ell_min
             Smallest multipole, which places each kernel's bias (static).
         state
-            Cosmological state for the current parameters.
+            Native cosmograd perturbations for the current parameters.
+        k_range
+            Explicit trusted matter-power range in 1/Mpc.
 
         Returns
         -------
@@ -157,7 +161,7 @@ class FFTLog:
         biases = {key: self.bias_for(ell_min, *key) for key in groups}
 
         kinds = sorted({t.transfer for t in terms}, key=lambda kind: kind.value)
-        k_part_fns = {kind: state.transfer_factors(kind)[0] for kind in kinds}
+        k_part_fns = {kind: transfer_factors(state, kind, k_range)[0] for kind in kinds}
 
         def source_at(ell: Array) -> tuple[Array, Array]:
             log_kr = 0.5 * jnp.log(ell * (ell + 1.0)) + self.log_kr_offset
@@ -188,21 +192,22 @@ class FFTLog:
         windows: WindowFn,
         ells: npt.NDArray,
         chi_range: tuple[float, float],
-        state: CosmoState,
+        state: Perturbations,
+        k_range: tuple[float, float],
     ) -> Array:
         r"""FFTLog spectra on the paired k grids; see :class:`~corrtracers.integrate.Integrator`."""
         flat, obs_index = flatten_terms(terms)
         chi = self.chi_grid(chi_range)
         win = jnp.concatenate(list(windows(jnp.asarray(chi), False)), axis=0)
         ell_min = float(np.min(ells))  # static: ells are never traced
-        source_at = self.sources(flat, win, chi, ell_min, state)
+        source_at = self.sources(flat, win, chi, ell_min, state, k_range)
         weights = trapezoid_weights(
             chi.shape[0], float(np.log(chi[-1] / chi[0]) / (chi.shape[0] - 1))
         )
 
         def one_ell(ell: Array, pref: Array) -> Array:
             src, k = source_at(ell)
-            weight = 4.0 * jnp.pi * state.primordial(k) * weights
+            weight = 4.0 * jnp.pi * state.primordial_power_spectrum(k) * weights
             return pair_spectra(src, pref, obs_index, len(terms), weight)
 
         return map_ells(one_ell, ells, ell_prefactors(flat, ells), self.ell_batch_size)

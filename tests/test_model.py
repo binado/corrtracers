@@ -7,6 +7,7 @@ import jax
 import numpy as np
 import numpy.typing as npt
 import pytest
+from conftest import FIDUCIAL, K_RANGE, make_cosmology
 from jax import Array
 from jax.flatten_util import ravel_pytree
 
@@ -83,8 +84,10 @@ def make_model(ells: npt.NDArray, make_tracers: TracerFactory) -> ModelFactory:
         )
         if tracers is None:
             tracers = make_tracers(integrator)
-        cosmology = ct.Cosmology(pk=ct.pk.EisensteinHu())
-        return ct.Model(tracers, ells, cosmology, integ)
+        cosmology = make_cosmology
+        return ct.Model(
+            tracers, ells, cosmology, integ, fiducial=FIDUCIAL, k_range=K_RANGE
+        )
 
     return factory
 
@@ -331,7 +334,7 @@ def test_model_default_params_tracers_mirror_tree(
     tracers = {"lsst": g, "cmb": ct.CMBLensing()}
     model = make_model("limber", tracers=tracers)
     params = model.default_params()
-    assert set(params) == {"cosmo", "tracers"}
+    assert set(params) == {"cosmo", "fNL", "tracers"}
     assert set(params["tracers"]) == {"cmb", "lsst"}
     assert params["tracers"]["cmb"] == ct.CMBLensing().default_params()
     assert params["tracers"]["lsst"] == [t.default_params() for t in g]

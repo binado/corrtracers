@@ -21,10 +21,9 @@
 # and magnification contributions, computed by corrtracers and by pyccl with the
 # same $n(z)$, bias, magnification slope and linear $P(k)$.
 #
-# corrtracers reads the CCL linear $P(k, z=0)$ through `ct.pk.Tabulated`, so
+# corrtracers reads the CCL linear $P(k, z=0)$ through `ct.Tabulated`, so
 # the residuals measure the projection (windows, growth, Limber/FFTLog), not the
-# Boltzmann solver. A last section swaps in CosmoPower-JAX, the backend of
-# the Euclid × BBH forecast.
+# Boltzmann solver. A last section compares native CosmoPower on low-z windows.
 #
 # Both photo-z conventions of the Euclid × BBH forecast are compared: `"relative"`
 # ($\sigma_z = 0.05\,z$, which reproduces the paper's Fig. 3) and `"euclid"`
@@ -42,6 +41,8 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import pyccl as ccl
+from cosmograd import EisensteinHu, FlatLCDM
+from cosmograd.perturbations.cosmopower import CosmoPower
 from scipy.interpolate import CubicSpline
 
 import corrtracers as ct
@@ -98,9 +99,35 @@ pyccl_cosmology: Any = ccl.Cosmology(
     transfer_function="boltzmann_camb",
     matter_power_spectrum="linear",
 )
-cosmology = ct.Cosmology(
-    pk=ct.pk.Tabulated.from_ccl(pyccl_cosmology, np.geomspace(1e-5, 50.0, 4000))
-)
+
+
+def native_cosmology(p):
+    """Physical densities omega_b, omega_cdm; h; ln10As = ln(1e10 As).
+
+    Native EH98 supports the full redshift range used here.
+    """
+    return EisensteinHu(
+        FlatLCDM(
+            H0=100 * p["h"],
+            omega_m=(p["omega_b"] + p["omega_cdm"]) / p["h"] ** 2,
+            omega_b=p["omega_b"] / p["h"] ** 2,
+            n_s=p["n_s"],
+            ln10as=p["ln10As"],
+            n_eff=3.044,
+        )
+    )
+
+
+TABLE_K = np.geomspace(1e-5, 50.0, 4000)
+TABLE_P = np.asarray(pyccl_cosmology.linear_power(TABLE_K, 1.0))
+
+
+def cosmology(p):
+    return ct.Tabulated(native_cosmology(p), TABLE_K, TABLE_P)
+
+
+def emulator_cosmology(p):
+    return CosmoPower(native_cosmology(p).background)
 
 
 def b_gal(z: float) -> float:
@@ -194,15 +221,22 @@ def pair_label(a: str, b: str) -> str:
 def corrtracers_terms(
     nz: npt.NDArray,
     integrator: ct.Limber | ct.FFTLog,
-    model_cosmology: ct.Cosmology = cosmology,
+    model_cosmology=cosmology,
+    *,
+    k_range=(1e-5, 50.0),
 ) -> dict[str, npt.NDArray]:
     """Term-pair contributions to :math:`C_\\ell^{gg}` from corrtracers."""
     tracer = ct.NumberCounts(Z, nz, TERMS, ct.bias.Linear(B_BIN))
     model = ct.Model(
-        {"g": [tracer]}, ELLS, model_cosmology, integrator, fiducial=FIDUCIAL
+        {"g": [tracer]},
+        ELLS,
+        model_cosmology,
+        integrator,
+        fiducial=FIDUCIAL,
+        k_range=k_range,
     )
     params = model.default_params()
-    params["cosmo"] = {**params["cosmo"], **FIDUCIAL, "fNL": 0.0}
+    params["cosmo"] = dict(FIDUCIAL)
     slots = jax.jit(model.cl_slots)(params)
     signal = np.asarray(slots.signal)
     index = {label.rsplit(".", 1)[1]: i for i, label in enumerate(slots.labels)}
@@ -363,12 +397,12 @@ print(
 # %% [markdown]
 # ## CosmoPower-JAX vs CCL linear $P(k)$
 #
-# The Euclid × BBH forecast uses CosmoPower-JAX. Same projection (Limber, `"relative"`
+# Compare native CosmoPower on these supported low-z windows (Limber, `"relative"`
 # photo-z), only the power-spectrum backend changes.
 
 # %%
 emulated = corrtracers_terms(
-    NZ["relative"], limber, ct.Cosmology(pk=ct.pk.CosmoPowerJAX(), m_nu=0.0)
+    NZ["relative"], limber, emulator_cosmology, k_range=(1e-5, 9.8)
 )
 fig, ax = plt.subplots(figsize=(6, 3.5))
 for label in ("density", "density×rsd", "rsd"):

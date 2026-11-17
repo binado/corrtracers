@@ -653,7 +653,7 @@ def _selection_groups(
         grp_idx = lookup.get(key)
         if grp_idx is None:
             lookup[key] = len(patterns)
-            patterns.append(row)
+            patterns.append(np.asarray(row))
             groups.append([ell_i])
         else:
             groups[grp_idx].append(ell_i)

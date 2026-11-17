@@ -8,9 +8,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
+from cosmograd import Perturbations
 from jax import Array
 
-from corrtracers.cosmology.state import CosmoState
 from corrtracers.terms import Term
 
 #: ``(chi, limber) -> windows``: one ``(n_terms, n_chi)`` array per observable, on
@@ -23,7 +23,8 @@ class Integrator(Protocol):
 
     Each integrator owns its :math:`\chi` grid, how it maps over :math:`\ell` and
     how it reduces sources to spectra; :class:`~corrtracers.Model` owns the
-    tracers, parameters, noise and beams.
+    tracers, parameters, noise and beams. Flat geometry and scale-independent
+    growth are assumed.
     """
 
     def spectra(
@@ -32,7 +33,8 @@ class Integrator(Protocol):
         windows: WindowFn,
         ells: npt.NDArray,
         chi_range: tuple[float, float],
-        state: CosmoState,
+        state: Perturbations,
+        k_range: tuple[float, float],
     ) -> Array:
         r"""Signal spectra of every pair of observables.
 
@@ -50,7 +52,9 @@ class Integrator(Protocol):
             :math:`(\chi_{\min}, \chi_{\max})` in Mpc covering every window, fixed
             at the fiducial cosmology.
         state
-            Cosmological state for the current parameters.
+            Native cosmograd perturbations for the current parameters.
+        k_range
+            Explicit trusted matter-power range in 1/Mpc.
 
         Returns
         -------

@@ -3,8 +3,9 @@ name = "corrtracers"
 version = "1.0.0.dev0"
 description = "Cross-correlating tracers of our cosmological history"
 authors = [{ name = "binado", email = "bernardopveronese@gmail.com" }]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
+    "cosmograd>=0.2,<0.3",
     "fftloggin>=0.6",
     "jax>=0.10",
     "numpy>=2",
@@ -23,6 +24,8 @@ build-backend = "hatchling.build"
 default-groups = ["dev"]
 
 [tool.ruff]
+# Preserve archived v0 sources while checking all active code.
+extend-exclude = ["notebooks/legacy", "scripts/legacy"]
 lint.select = ["E", "F", "I"]
 lint.extend-ignore = ["E501"]
 

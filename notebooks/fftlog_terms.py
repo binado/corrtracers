@@ -41,11 +41,13 @@ import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from cosmograd import EisensteinHu, FlatLCDM
 from scipy.interpolate import CubicSpline
 from scipy.special import spherical_jn
 
 import corrtracers as ct
 from corrtracers.integrate.base import ell_prefactors
+from corrtracers.transfers import transfer_factors
 from corrtracers.utils.windows import lognormal_bin_probability
 
 jax.config.update("jax_enable_x64", True)
@@ -79,7 +81,7 @@ h, Omega_b_h2, Omega_c_h2, A_s, n_s, N_eff = (
     0.965,
     3.044,
 )
-fid_emulator = {
+fid_physical = {
     "omega_b": Omega_b_h2,
     "omega_cdm": Omega_c_h2,
     "h": h,
@@ -161,9 +163,25 @@ logger.info(
 # `build(integrator)` returns the model, the fiducial parameters and the indices of the
 # `g[5]` slots. Slots are ordered by sorted group name, so the dummy `bbh` comes first.
 
+
 # %%
-power_spectrum = ct.pk.CosmoPowerJAX()
-cosmology = ct.Cosmology(pk=power_spectrum, n_eff=N_eff, m_nu=0.0)
+def cosmology(p):
+    """Physical densities omega_b, omega_cdm; h; ln10As = ln(1e10 As).
+
+    Use EH98 for this forecast extending beyond z=5. CosmoPower growth
+    is valid only through z=5 and cannot support these full windows.
+    """
+    return EisensteinHu(
+        FlatLCDM(
+            H0=100 * p["h"],
+            omega_m=(p["omega_b"] + p["omega_cdm"]) / p["h"] ** 2,
+            omega_b=p["omega_b"] / p["h"] ** 2,
+            n_s=p["n_s"],
+            ln10as=p["ln10As"],
+            n_eff=N_eff,
+        )
+    )
+
 
 z_gw = np.linspace(ZMIN, 8.0, N_Z_GW)
 
@@ -188,9 +206,11 @@ def build(integrator, ells=ELLS):
             )
         ],
     }
-    model = ct.Model(tracers, ells, cosmology, integrator, fiducial=fid_emulator)
+    model = ct.Model(
+        tracers, ells, cosmology, integrator, fiducial=fid_physical, k_range=(1e-5, 1e3)
+    )
     params = model.default_params()
-    params["cosmo"] = {**fid_emulator, "fNL": 0.0}
+    params["cosmo"] = dict(fid_physical)
     params["tracers"]["bbh"] = [{"b": 1.0}]
     params["tracers"]["g"] = [{"b": b_bin}]
     g_slots = np.array(
@@ -209,17 +229,19 @@ def sources(model, params, g_slots):
     source; ``win`` and ``chi`` are the windows and the (padded) FFTLog grid.
     """
     integ = model.integrator
-    state = cosmology(params["cosmo"], model.grids)
+    state = cosmology(params["cosmo"])
     chi = integ.chi_grid(model.chi_range)
     wins = [
-        t.windows(jnp.asarray(chi), state, p, limber=False)
+        t.windows(jnp.asarray(chi), state, p, limber=False, fNL=params["fNL"])
         for t, p in zip(
             model._observables, model._treedef.flatten_up_to(params["tracers"])
         )
     ]
     win = jnp.concatenate(wins, axis=0)
     source_at = jax.jit(
-        integ.sources(model.slot_terms, win, chi, float(np.min(model.ells)), state)
+        integ.sources(
+            model.slot_terms, win, chi, float(np.min(model.ells)), state, model.k_range
+        )
     )
     ell_pref = ell_prefactors(model.slot_terms, model.ells)
     dlnk = float(np.log(chi[-1] / chi[0]) / (chi.shape[0] - 1))
@@ -231,7 +253,7 @@ def sources(model, params, g_slots):
         s = raw * pref
         w = np.full(k.shape[-1], dlnk)
         w[[0, -1]] *= 0.5
-        weight = 4.0 * np.pi * np.asarray(state.primordial(k)) * w
+        weight = 4.0 * np.pi * np.asarray(state.primordial_power_spectrum(k)) * w
         total = s.sum(axis=0)
         out[int(ell)] = dict(
             k=np.asarray(k),
@@ -361,9 +383,9 @@ def reference(ell, k_ref, a):
         win_g[a][None, :] * j * chi_grid[None, :], dx=dlnchi, axis=1
     )
     kind = term.transfer
-    amp = np.asarray(state.transfer_factors(kind)[0](jnp.asarray(k_ref))) * np.asarray(
-        term.k_prefactor(jnp.asarray(k_ref), state)
-    )
+    amp = np.asarray(
+        transfer_factors(state, kind, (1e-5, 1e3))[0](jnp.asarray(k_ref))
+    ) * np.asarray(term.k_prefactor(jnp.asarray(k_ref), state))
     return integral * amp
 
 
@@ -383,7 +405,7 @@ def quad_sources(model, state, win_g, g_slots, res):
         dlnk = float(np.log(k[1] / k[0]))
         w = np.full(k.shape[-1], dlnk)
         w[[0, -1]] *= 0.5
-        weight = 4.0 * np.pi * np.asarray(state.primordial(k)) * w
+        weight = 4.0 * np.pi * np.asarray(state.primordial_power_spectrum(k)) * w
         total = s.sum(axis=0)
         out[int(ell)] = dict(
             k=k,
