@@ -13,6 +13,7 @@ import corrtracers as ct
 from corrtracers.integrate.limber import bessel_stencil
 
 Z = np.linspace(1e-3, 2.5, 600)
+ZMAX = 1090.0  # the CMB source plane
 
 
 def gaussian_nz(z0: float, sigma: float) -> npt.NDArray:
@@ -21,19 +22,20 @@ def gaussian_nz(z0: float, sigma: float) -> npt.NDArray:
 
 def tracers(sigma_z: float = 0.1) -> dict[str, ct.Tracer]:
     return {
-        "g": ct.NumberCounts(
-            Z,
-            gaussian_nz(0.8, sigma_z),
-            terms={"density": ct.Density(), "rsd": ct.RSD()},
-            bias=ct.bias.Linear(1.5),
+        "g": ct.galaxy_clustering(
+            Z, gaussian_nz(0.8, sigma_z), ct.bias.Linear(1.5), rsd=True
         ),
-        "v": ct.PeculiarVelocity(Z, gaussian_nz(0.3, 0.1)),
-        "cmb": ct.CMBLensing(),
+        "v": ct.peculiar_velocity(Z, gaussian_nz(0.3, 0.1)),
+        "cmb": ct.cmb_lensing(),
     }
 
 
 def model(integrator: str, ells: npt.ArrayLike, sigma_z: float = 0.1) -> ct.Model:
-    integ = ct.Limber(n_k=1024) if integrator == "limber" else ct.FFTLog(n_chi=2048)
+    integ = (
+        ct.Limber(n_k=1024, zmax=ZMAX)
+        if integrator == "limber"
+        else ct.FFTLog(n_chi=2048, zmax=ZMAX)
+    )
     cosmology = make_cosmology
     return ct.Model(
         tracers(sigma_z), ells, cosmology, integ, fiducial=FIDUCIAL, k_range=K_RANGE
@@ -43,7 +45,7 @@ def model(integrator: str, ells: npt.ArrayLike, sigma_z: float = 0.1) -> ct.Mode
 def slot_spectrum(m: ct.Model, a: str, b: str) -> npt.NDArray:
     """Slot spectrum ``a`` x ``b`` (``"g.rsd"`` style labels)."""
     signal = np.asarray(m.cl_slots(m.default_params()).signal)
-    i, j = (m.slot_labels.index(s.replace(".", ".terms.")) for s in (a, b))
+    i, j = (m.slot_labels.index(s) for s in (a, b))
     return signal[:, i, j]
 
 
@@ -150,7 +152,7 @@ def test_limber_narrow_window_smooth_in_ell() -> None:
         tracers(sigma_z=0.01),
         ells,
         make_cosmology,
-        ct.Limber(n_k=256),
+        ct.Limber(n_k=256, zmax=ZMAX),
         fiducial=FIDUCIAL,
         k_range=K_RANGE,
     )
@@ -166,7 +168,7 @@ def test_limber_own_chi_grid_converges() -> None:
             tracers(),
             ells,
             cosmology,
-            ct.Limber(n_chi=n_chi),
+            ct.Limber(n_chi=n_chi, zmax=ZMAX),
             fiducial=FIDUCIAL,
             k_range=K_RANGE,
         )

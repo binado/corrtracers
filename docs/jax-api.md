@@ -26,18 +26,24 @@ fiducial = dict(
 z = np.linspace(0.001, 3.0, 400)
 tracers = {
     "g": [
-        ct.NumberCounts(
+        ct.galaxy_clustering(
             z,
             np.exp(-0.5 * ((z - 0.8) / 0.2) ** 2),
-            terms={"density": ct.Density(), "rsd": ct.RSD(), "png": ct.PNG(2.0)},
-            bias=ct.bias.Linear(1.5),
+            ct.bias.Linear(1.5),
+            rsd=True,
+            png=2.0,
             noise=ct.noise.Shot(1e7),
         )
     ],
-    "cmb": ct.CMBLensing(z_source=1090.0),
+    "cmb": ct.cmb_lensing(z_source=1090.0),
 }
 model = ct.Model(
-    tracers, np.arange(2, 501), cosmology, ct.Limber(), fiducial, k_range=(1e-5, 1e3)
+    tracers,
+    np.arange(2, 501),
+    cosmology,
+    ct.Limber(zmax=1090.0),
+    fiducial,
+    k_range=(1e-5, 1e3),
 )
 params = model.default_params()
 cl = jax.jit(model.cl)(params)
@@ -45,7 +51,7 @@ cl = jax.jit(model.cl)(params)
 
 The factory contract is `Mapping[str, ArrayLike] -> cosmograd.Perturbations`.
 `Model.cl` calls it once, passing `params["cosmo"]` unchanged. The returned
-native object goes directly to tracers, terms, bias, noise and integrators.
+native object goes directly to tracers, bias, noise and integrators.
 There is no corrtracers cosmology state or configuration wrapper.
 
 In this example `H0` is in km/s/Mpc, `omega_m` and `omega_b` are fractional
@@ -55,7 +61,8 @@ other parameter bases; the forecast notebooks explicitly retain physical
 baryon/CDM densities, h and `ln10As` or their saved forecast coordinates.
 
 Both `fiducial` and keyword-only `k_range=(k_min, k_max)` are required. The
-fiducial sets the fixed distance range and the cosmological defaults.
+fiducial sets the cosmological defaults and converts the integrator's redshift
+range to the fixed distance range.
 `k_range` is a trusted spectrum range in 1/Mpc supplied by the caller; corrtracers
 does not inspect emulator internals or infer which backend is in use.
 
@@ -65,7 +72,7 @@ Defaults have the structure:
 {
     "cosmo": dict(fiducial),
     "fNL": 0.0,
-    "tracers": {"cmb": {}, "g": [{"b": 1.5, "terms": {"png": {"bphi": 2.0}}}]},
+    "tracers": {"cmb": {}, "g": [{"b": 1.5, "bphi": 2.0}]},
 }
 ```
 
@@ -74,25 +81,51 @@ paths, with dict keys sorted: `cmb`, `g.0`. A root tracer must be wrapped in a
 container to give it a label. `Model` is static, closed over by JAX transforms,
 and is not a pytree. There are no `Grids`, `Model.grids` or `n_lna` settings.
 
-## Transfer conventions
+## Terms, transfers and windows
 
 The integrators assume **flat geometry and scale-independent growth**. Each
-transfer is a product of a k factor and a redshift factor. Plain functions in
-`corrtracers.transfers` implement these factors:
+term of a tracer is a rank-1 product of a wavenumber part and a redshift part,
+and the redshift part (growth) is absorbed into the radial window, so an
+integrator only ever projects a 1D window against a 1D transfer:
 
-| Field | k factor | z factor |
-| --- | --- | --- |
-| Density | `T_delta(k)` | `D(z)` |
-| Weyl | `-3/2 Omega_m(0) H0^2 T_delta(k)/k^2` | `(1+z) D(z)` |
-| Velocity | `T_delta(k)/k` | `H(z) f(z) D(z)/(1+z)` |
-| Curvature | `1` | `1` |
+```
+C_ell term = L(ell) * T(k) * integral dchi W(chi) j_ell^(n)(k chi)
+```
+
+A tracer provides three pure functions, each returning a dict keyed by term
+name with the keys of `tracer.terms`:
+
+- `windows(chi, state, p, fnl)`: `W(chi)`, growth included, physical (a lensing
+  window is `g(chi)/chi`);
+- `transfers(fields, state)`: `T(k)`; the default reads the term table;
+- `ell_factors(ell, p)`: `L(ell)` for a scalar multipole, traced, so parameters
+  such as the magnification slope are differentiable.
+
+The radial windows are pure functions in `corrtracers.physics` (`density`,
+`rsd`, `png`, `velocity`, `convergence`, ...); nothing there knows about
+tracers, so redshift-binned and luminosity-distance-binned counts share them.
+The wavenumber parts live in `corrtracers.transfers`, computed from a shared
+`LinearFields(k, matter)` (one power-spectrum evaluation per k grid):
+
+| Term | window `W(chi)` (growth included) | `T(k)` | Bessel derivative | `chi_power` |
+| --- | --- | --- | --- | --- |
+| `density` | `b D dN/dchi` | `T_delta` | 0 | 0 |
+| `rsd` | `-f D dN/dchi` | `T_delta` | 2 | 0 |
+| `png` | `(3/5) fNL bphi dN/dchi` | `1` | 0 | 0 |
+| `velocity` | `H f D/(1+z) dN/dchi` | `T_delta/k` | 1 | 0 |
+| `magnification`, `lensing`, `shear` | `(1+z) D g(chi)/chi` | `-3/2 Omega_m(0) H0^2 T_delta/k^2` | 0 | -1 |
+
+`corrtracers.terms.TERMS` is this table (`TermRow(bessel_derivative,
+chi_power, k_part)`). `chi_power` is the power of `chi` that FFTLog factors out
+of the window: the kernel gets a power-law shift and the transform acts on
+`W / chi**chi_power`, which converges for lensing windows that do not decay at
+small `chi`. Limber reads the physical window directly.
 
 `density_transfer(state, k, k_range)` is
 `sqrt(k^3 P_lin(k,0)/(2 pi^2 P_R(k)))`, where the backend supplies both linear
 matter power and dimensionless primordial curvature power. Below `k_min`,
 `T_delta/k^2` is held constant. Above `k_max`, the transfer continues as a power
 law using the slope measured between `0.9 k_max` and `k_max`.
-`k_factor`, `z_factor` and `transfer_factors` accept native perturbations.
 
 `D(z)` and `f(z)` come from the selected backend's public `growth_function`
 and `growth_rate`; native growth has `D(0)=1`. The background protocol provides
@@ -100,9 +133,9 @@ and `growth_rate`; native growth has `D(0)=1`. The background protocol provides
 `hubble_constant` and `matter_density_parameter`. There is no package-specific
 matter-era normalization or transfer-shape wrapper.
 
-`PNG(bphi=...)` has `Transfer.CURVATURE` and window
-`(3/5) * fNL * bphi * selection`. `fNL` is passed explicitly as a keyword through
-tracer and term window evaluation. The response `bphi` is independent of runtime
+The `png` term has window `(3/5) * fNL * bphi * selection`. `fNL` is passed
+explicitly through tracer window evaluation. The response `bphi` is the runtime
+parameter `p["bphi"]` (default: the `png=` value), independent of runtime
 density bias; `ct.bias.universal_bphi(b, p=1)` initializes it as `2 delta_c (b-p)`.
 Forecasts may retain a saved label such as `cosmo.fNL` in their input theta, but
 their reparameterization must assign its value to runtime `params["fNL"]`.
@@ -115,34 +148,45 @@ High-redshift forecast notebooks use EH98 for their full source distributions.
 
 ## Tracers, selections and source planes
 
-`NumberCounts(z, nz, terms, bias, noise=None, beam=None)` and
-`WeakLensing(z, nz, ...)` normalize n(z) at construction. The selection is
-`n(z(chi)) H(z(chi))`; interpolation is C1 cubic Hermite so moving-window
-derivatives do not alias against coarse distance grids.
+Tracers are built by factory functions that validate and normalise their input
+on the host and return plain frozen dataclasses:
 
-`DistanceCounts(dl, ndl, terms, bias, ...)` fixes its distribution in luminosity
-distance. Its selection is `n(dl(chi)) * [(1+z) + chi H(z)]`, with
-`dl=(1+z)chi`, so its footprint moves with cosmology. RSD and magnification
-retain their redshift-space expressions; luminosity-distance-space distortion
-terms are not implemented. Distance support includes 25% luminosity-distance
-headroom at the fiducial.
+| Factory | Tracer | Terms |
+| --- | --- | --- |
+| `galaxy_clustering(z, nz, bias, ...)` | `NumberCounts` | `density`, `rsd`, `magnification`, `png` |
+| `distance_counts(dl, ndl, bias, ...)` | `DistanceCounts` | same switches |
+| `weak_lensing(z, nz, ...)` | `WeakLensing` | `shear` |
+| `cmb_lensing(z_source=1090.0)` | `CMBLensing` | `lensing` |
+| `peculiar_velocity(z, nz, ...)` | `PeculiarVelocity` | `velocity` |
 
-`PeculiarVelocity(z, nz, ...)` supplies its distribution to `noise.VelocityShot`
+The count factories take the switches `density=True`, `rsd=False`,
+`magnification=None` (the slope `s`) and `png=None` (the default `bphi`); `None`
+drops the term. Switches are static. The slope and the response are also runtime
+parameters, `p["s"]` and `p["bphi"]`. `tracer.terms` lists the enabled terms,
+sorted, and `tracer.only(term)` returns a single-term, noiseless copy.
+
+n(z) is normalised in the factory. The selection is `n(z(chi)) H(z(chi))`;
+interpolation is C1 cubic Hermite so moving-window derivatives do not alias
+against coarse distance grids.
+
+`distance_counts` fixes its distribution in luminosity distance. Its selection
+is `n(dl(chi)) * [(1+z) + chi H(z)]`, with `dl=(1+z)chi`, so its footprint moves
+with cosmology; leave headroom in the integrator's `zmax` for that shift. RSD
+and magnification retain their redshift-space expressions; luminosity-distance-space
+distortion terms are not implemented.
+
+`peculiar_velocity` supplies its distribution to `noise.VelocityShot`
 so the velocity noise responds to the cosmology. Other noise models are `Shot`,
 `Shape` and `Table`. Beams multiply the signal; noise is added unconvolved.
 
-`CMBLensing(z_source=1090.0)` uses this static source redshift for its distance
-support and default `Lensing` term. Custom terms can specify
-`Lensing(source="cmb", z_source=...)` directly. Galaxy shear uses
-`Lensing(source="galaxies")` and the population's lensing efficiency.
-There is no recombination fit or universal last-scattering cap: the model's
-fixed `chi_range` covers the fiducial support of all tracers. FFTLog padding
-outside each tracer's support is zero; inverse distances and growth are
-only evaluated on supported distances, avoiding requests beyond the horizon.
-
-Terms are named mappings, sorted canonically. Available terms are `Density`,
-`RSD`, `PNG`, `Magnification`, `Lensing` and `Velocity`. Terms specify a transfer,
-Bessel derivative order, FFTLog shift, radial window and k/ell prefactors.
+`cmb_lensing(z_source=1090.0)` uses this static source redshift for its single
+source-plane window; galaxy shear uses the population's lensing efficiency.
+There is no recombination fit or universal last-scattering cap. The model's
+fixed `chi_range` is the comoving distance of the integrator's `zmin` and
+`zmax` at the fiducial, and `Model` raises at construction if any window has
+not vanished at `zmax` (above `1e-6` of its maximum). Windows are evaluated
+only up to the traced comoving distance of `zmax` and are zero beyond it, so
+inverse distances and growth are never requested beyond the horizon.
 
 ## Fixed spectrum tables
 
@@ -164,25 +208,27 @@ is the sole retained spectrum adapter; the old `pk` namespace is removed.
 
 ## Integration, spectra and derivatives
 
-`Limber(n_chi=2048, n_k=1024, ell_batch_size=32)` evaluates windows on its own
-fixed log-distance grid. `n_k` controls its ell-independent amplitude table.
+`Limber(zmax, zmin=1e-3, n_chi=2048, n_k=1024, ell_batch_size=32)` (all
+keyword-only; `zmax` is required) evaluates windows on its own
+fixed log-distance grid over `[chi(zmin), chi(zmax)]`. `n_k` controls its ell-independent amplitude table.
 RSD and velocity use the extended-Limber Bessel stencil; FFTLog is the reference
 at low multipoles, particularly for velocity.
 
-`FFTLog(n_chi=2048, bias=None, log_kr_offset=0, pad=0.15,
+`FFTLog(zmax, zmin=1e-3, n_chi=2048, bias=None, log_kr_offset=0, pad=0.15,
 ell_batch_size=32)` projects the windows with fftloggin. Shapes, multipoles,
 term structure, grids and transform plans are static. Both integrators map over
 multipoles in batches and checkpoint the body for bounded reverse-mode memory.
 Their protocol is
-`spectra(terms, windows, ells, chi_range, state, k_range) -> signal`.
-`FFTLog.sources(..., state, k_range)` exposes projected per-term sources.
+`spectra(terms, windows, transfers, pref, ells, chi_range, state, k_range) -> signal`
+with `zmin` and `zmax` attributes.
+`FFTLog.sources(..., state, k_range, transfers)` exposes projected per-term sources.
 
 `Cl.signal` has shape `(n_ell, n_obs, n_obs)`, `Cl.noise` has shape
 `(n_ell, n_obs)` and `Cl.total` adds noise on the diagonal. Select a total
 spectrum with `cl["g.0", "cmb"]`.
 
 `model.cl_slots(params)` returns one noiseless observable per term with labels
-such as `g.0.terms.rsd`. Summing slots belonging to each observable reproduces
+such as `g.0.rsd`. Summing slots belonging to each observable reproduces
 `model.cl(params).signal`; splitting preserves `cosmo` and shared `fNL`.
 
 `jax.jit`, `jax.jacfwd`, `jax.grad` and `jax.vmap` operate on `Model.cl`.

@@ -14,16 +14,17 @@ from jax import Array
 from jax.typing import ArrayLike
 
 from corrtracers.integrate.base import (
+    TransferFn,
     WindowFn,
-    ell_prefactors,
     flatten_terms,
     map_ells,
     pair_spectra,
     trapezoid_weights,
     validate_batch_size,
+    validate_redshift_range,
 )
-from corrtracers.terms import Term
-from corrtracers.transfers import transfer_factors
+from corrtracers.terms import TERMS
+from corrtracers.transfers import linear_fields
 from corrtracers.utils.interpolate import hermite_cubic_shift
 
 
@@ -68,7 +69,7 @@ def bessel_stencil(ell: ArrayLike, order: int) -> dict[int, Array]:
     raise NotImplementedError(f"no Limber stencil for Bessel derivative order {order}")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Limber:
     r"""Limber approximation, :math:`k = (\ell + 1/2)/\chi`, on a log-spaced :math:`\chi` grid.
 
@@ -77,8 +78,7 @@ class Limber:
     .. math::
 
         S = \sqrt{\frac{\pi}{2(\ell+1/2)}}\,\frac{1}{k}\,
-            W(\chi)\, z_{\mathrm{part}}\, k_{\mathrm{part}}\,
-            k_{\mathrm{prefactor}}\, \ell_{\mathrm{prefactor}},
+            W(\chi)\, T(k)\, L(\ell),
 
     which reproduces the usual :math:`2\pi^2 / ((\ell+1/2) k^2)` Limber weight.
 
@@ -112,9 +112,9 @@ class Limber:
     at nodes. (Integrating by parts onto :math:`W^{(n)}` avoids the shifts, but its
     :math:`(\chi/\nu)^n W^{(n)}` diverges at low :math:`\ell` for windows with sharp
     edges, where the stencil stays bounded.)
-    The window rows already carry the transfer z-part (e.g. :math:`f D`), so the
-    whole source is sampled at the shifted distances. The terms' ``ell_prefactor``
-    (the minus sign of ``RSD``) multiplies the sources. FFTLog remains the
+    The window rows already carry the growth part of the transfer (e.g. :math:`f D`), so the
+    whole source is sampled at the shifted distances. The terms' :math:`\ell` factors
+    multiply the sources. FFTLog remains the
     reference: the stencil is a near-cancellation, projected RSD is
     :math:`\mathcal{O}(\ell^{-2})` of density, and Limber needs
     :math:`\ell \gg 1/\sigma_{\ln\chi}` for windows with edges of width
@@ -126,6 +126,13 @@ class Limber:
 
     Parameters
     ----------
+    zmax
+        Upper redshift edge of the :math:`\chi` grid; every window must have
+        vanished by then (checked by :class:`~corrtracers.Model` at the fiducial).
+        For luminosity-distance tracers leave headroom for the window moving
+        outward with :math:`\theta`.
+    zmin
+        Lower redshift edge of the :math:`\chi` grid.
     n_k
         Size of the log-spaced amplitude table.
     n_chi
@@ -136,17 +143,22 @@ class Limber:
         as for :class:`~corrtracers.integrate.FFTLog`.
     """
 
+    zmax: float
+    zmin: float = 1e-3
     n_k: int = 1024
     n_chi: int = 2048
     ell_batch_size: int = 32
 
     def __post_init__(self) -> None:
+        validate_redshift_range(self.zmin, self.zmax)
         validate_batch_size(self.ell_batch_size)
 
     def spectra(
         self,
-        terms: Sequence[Sequence[Term]],
+        terms: Sequence[Sequence[str]],
         windows: WindowFn,
+        transfers: TransferFn,
+        pref: npt.ArrayLike,
         ells: npt.NDArray,
         chi_range: tuple[float, float],
         state: Perturbations,
@@ -155,7 +167,7 @@ class Limber:
         r"""Limber spectra on the :math:`\chi` nodes; see :class:`~corrtracers.integrate.Integrator`."""
         flat, obs_index = flatten_terms(terms)
         chi = np.geomspace(*chi_range, self.n_chi)
-        win = jnp.concatenate(list(windows(jnp.asarray(chi), True)), axis=0)
+        win = jnp.concatenate(list(windows(jnp.asarray(chi))), axis=0)
         dlnchi = float(np.log(chi[1] / chi[0]))
         nu = np.asarray(ells, dtype=float) + 0.5
         k_tab = jnp.asarray(
@@ -163,16 +175,13 @@ class Limber:
         )
 
         # θ-dependent but ℓ-independent k amplitudes, computed once.
-        k_parts = {
-            kind: transfer_factors(state, kind, k_range)[0](k_tab)
-            for kind in {t.transfer for t in flat}
-        }
-        amp_tab = jnp.stack(
-            [k_parts[t.transfer] * t.k_prefactor(k_tab, state) / k_tab for t in flat]
+        amp_tab = (
+            jnp.concatenate(list(transfers(linear_fields(state, k_tab, k_range))))
+            / k_tab
         )  # (n_terms, n_k)
         ln_k_tab = jnp.log(k_tab)
 
-        orders = [t.derivative_order for t in flat]
+        orders = [TERMS[name].bessel_derivative for name in flat]
         # Static: which Bessel orders ℓ + m the terms need (raises for unsupported n).
         offsets = sorted({m for n in set(orders) for m in bessel_stencil(0.0, n)})
         chi_desc = jnp.asarray(chi[::-1])  # so k ascends
@@ -215,4 +224,4 @@ class Limber:
             weight = 4.0 * jnp.pi * state.primordial_power_spectrum(k) * weights
             return pair_spectra(src * amp, pref, obs_index, len(terms), weight)
 
-        return map_ells(one_ell, ells, ell_prefactors(flat, ells), self.ell_batch_size)
+        return map_ells(one_ell, ells, pref, self.ell_batch_size)

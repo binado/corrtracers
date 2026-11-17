@@ -11,11 +11,16 @@ import numpy.typing as npt
 from cosmograd import Perturbations
 from jax import Array
 
-from corrtracers.terms import Term
+from corrtracers.transfers import LinearFields
 
-#: ``(chi, limber) -> windows``: one ``(n_terms, n_chi)`` array per observable, on
-#: ``chi``, with the observables' parameters and the cosmology closed over.
-WindowFn = Callable[[Array, bool], Sequence[Array]]
+#: ``chi -> windows``: one ``(n_terms, n_chi)`` array per observable, on ``chi``,
+#: with the observables' parameters and the cosmology closed over. The windows are
+#: the physical radial windows, growth included.
+WindowFn = Callable[[Array], Sequence[Array]]
+
+#: ``fields -> transfers``: one ``(n_terms, n_k)`` array per observable, the
+#: wavenumber part of each term's transfer on ``fields.k``.
+TransferFn = Callable[[LinearFields], Sequence[Array]]
 
 
 class Integrator(Protocol):
@@ -25,12 +30,28 @@ class Integrator(Protocol):
     how it reduces sources to spectra; :class:`~corrtracers.Model` owns the
     tracers, parameters, noise and beams. Flat geometry and scale-independent
     growth are assumed.
+
+    The redshift range ``[zmin, zmax]`` is part of the integrator: it fixes the
+    extent of the :math:`\chi` grid (at the model's fiducial cosmology) and must
+    cover the support of every window.
     """
+
+    @property
+    def zmin(self) -> float:
+        r"""Lower redshift edge of the :math:`\chi` grid."""
+        ...
+
+    @property
+    def zmax(self) -> float:
+        r"""Upper redshift edge of the :math:`\chi` grid."""
+        ...
 
     def spectra(
         self,
-        terms: Sequence[Sequence[Term]],
+        terms: Sequence[Sequence[str]],
         windows: WindowFn,
+        transfers: TransferFn,
+        pref: npt.ArrayLike,
         ells: npt.NDArray,
         chi_range: tuple[float, float],
         state: Perturbations,
@@ -41,10 +62,16 @@ class Integrator(Protocol):
         Parameters
         ----------
         terms
-            The terms of each observable, in the order of its window rows.
+            The term names of each observable, in the order of its window rows
+            (looked up in :data:`corrtracers.terms.TERMS`).
         windows
-            Windows on a :math:`\chi` grid of the integrator's choosing; the flag
-            selects the terms' Limber windows.
+            Physical windows on a :math:`\chi` grid of the integrator's choosing.
+        transfers
+            Wavenumber parts of the transfers on a k grid of the integrator's
+            choosing, from the shared :class:`~corrtracers.transfers.LinearFields`.
+        pref
+            The terms' :math:`\ell` factors, ``(n_ell, n_terms_total)`` in
+            observable order.
         ells
             Multipoles. Static: host-side setup may need concrete values (FFTLog
             places its bias inside the Mellin strip at the smallest :math:`\ell`).
@@ -60,9 +87,15 @@ class Integrator(Protocol):
         -------
         Array
             ``(n_ell, n_obs, n_obs)`` signal spectra, beams and noise excluded,
-            with the terms' ``ell_prefactor`` applied.
+            with the terms' :math:`\ell` factors applied.
         """
         ...
+
+
+def validate_redshift_range(zmin: float, zmax: float) -> None:
+    """Raise unless ``0 < zmin < zmax``."""
+    if not 0.0 < zmin < zmax:
+        raise ValueError(f"need 0 < zmin < zmax, got zmin={zmin}, zmax={zmax}")
 
 
 def validate_batch_size(ell_batch_size: int) -> None:
@@ -72,18 +105,12 @@ def validate_batch_size(ell_batch_size: int) -> None:
 
 
 def flatten_terms(
-    terms: Sequence[Sequence[Term]],
-) -> tuple[tuple[Term, ...], npt.NDArray]:
-    """All terms in observable order, and the observable index of each (sorted)."""
+    terms: Sequence[Sequence[str]],
+) -> tuple[tuple[str, ...], npt.NDArray]:
+    """All term names in observable order, and the observable index of each (sorted)."""
     flat = tuple(t for obs_terms in terms for t in obs_terms)
     obs_index = np.repeat(np.arange(len(terms)), [len(t) for t in terms])
     return flat, obs_index
-
-
-def ell_prefactors(terms: Sequence[Term], ells: npt.ArrayLike) -> npt.NDArray:
-    """The terms' ``ell_prefactor`` on ``ells``, shape ``(n_ell, n_terms)``."""
-    ells = np.asarray(ells, dtype=float)
-    return np.stack([t.ell_prefactor(ells) for t in terms], axis=1)
 
 
 def pair_spectra(
@@ -100,7 +127,7 @@ def pair_spectra(
     src
         Sources of every term, ``(n_terms, n_k)``.
     pref
-        The terms' ``ell_prefactor`` at this multipole, ``(n_terms,)``.
+        The terms' :math:`\ell` factors at this multipole, ``(n_terms,)``.
     obs_index
         Observable index of each term, sorted (from :func:`flatten_terms`).
     n_obs
