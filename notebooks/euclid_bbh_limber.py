@@ -409,7 +409,7 @@ bbh_bins = bbh_bins.assign(shot_noise=SKY_AREA["bbh"] / bbh_bins["N_bin"])
 # %% [markdown]
 # ## Tracers and models
 #
-# One `NumberCounts` per selected bin. The integrator is fixed at construction
+# One `galaxy_clustering` tracer per selected bin. The integrator is fixed at construction
 # (`Model` is closed over it, not a pytree), so FFTLog and Limber are two
 # models with the same tracers and fiducial $\theta$. Magnification uses its
 # Limber window ($W/\chi$); RSD uses the extended-Limber Bessel stencil.
@@ -421,12 +421,9 @@ def sky_localization_deg2(ell_damp: float) -> float:
     return float(np.pi**1.5 / ell_damp**2 / (np.pi / 180.0) ** 2)
 
 
-def bin_terms(s: float) -> dict[str, ct.Term]:
-    return {
-        "density": ct.Density(),
-        "rsd": ct.RSD(),
-        "magnification": ct.Magnification(s=s),
-    }
+def bin_terms(s: float) -> dict[str, bool | float]:
+    """Term switches of a bin: density (default), RSD and magnification with slope ``s``."""
+    return {"rsd": True, "magnification": s}
 
 
 def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
@@ -437,20 +434,20 @@ def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
     b_bbh = float(b_gw(bbh_row.z_center))
     tracers = {
         "g": [
-            ct.NumberCounts(
+            ct.galaxy_clustering(
                 z_gal,
                 nz_gal[G_BIN],
-                bin_terms(float(s_gal(g_row.z_center))),
                 ct.bias.Linear(b_g),
+                **bin_terms(float(s_gal(g_row.z_center))),
                 noise=ct.noise.Shot(n_bar=g_row.N_bin / SKY_AREA["g"]),
             )
         ],
         "bbh": [
-            ct.NumberCounts(
+            ct.galaxy_clustering(
                 z_gw,
                 nz_bbh[BBH_BIN],
-                bin_terms(float(s_gw(bbh_row.z_center, NETWORK))),
                 ct.bias.Linear(b_bbh),
+                **bin_terms(float(s_gw(bbh_row.z_center, NETWORK))),
                 noise=ct.noise.Shot(n_bar=bbh_row.N_bin / SKY_AREA["bbh"]),
                 beam=ct.beam.SkyLocalization(sky_localization_deg2(bbh_row.ell_damp)),
             )
@@ -461,14 +458,18 @@ def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
     )
     params = model.default_params()
     params["cosmo"] = dict(FID_PHYSICAL)
-    params["tracers"]["g"] = [{"b": b_g}]
-    params["tracers"]["bbh"] = [{"b": b_bbh}]
     return model, params
 
 
 # %%
-model_fft, params = build(ct.FFTLog(n_chi=N_CHI, ell_batch_size=ELL_BATCH_SIZE))
-model_limber, _ = build(ct.Limber(n_chi=N_CHI, ell_batch_size=ELL_BATCH_SIZE))
+# zmax covers both redshift grids; the windows vanish beyond them.
+Z_TOP = 1.05 * max(z_gal[-1], z_gw[-1])
+model_fft, params = build(
+    ct.FFTLog(zmax=Z_TOP, n_chi=N_CHI, ell_batch_size=ELL_BATCH_SIZE)
+)
+model_limber, _ = build(
+    ct.Limber(zmax=Z_TOP, n_chi=N_CHI, ell_batch_size=ELL_BATCH_SIZE)
+)
 logger.info("labels: %s", model_fft.labels)
 
 slots_fft = jax.jit(model_fft.cl_slots)(params)
@@ -495,12 +496,12 @@ def term_contributions(slots: ct.Cl, a: str, b: str) -> list[tuple[str, npt.NDAr
     terms_a = [
         (k, s.rsplit(".", 1)[1])
         for k, s in enumerate(slots.labels)
-        if s.startswith(f"{a}.terms.")
+        if s.startswith(f"{a}.")
     ]
     terms_b = [
         (k, s.rsplit(".", 1)[1])
         for k, s in enumerate(slots.labels)
-        if s.startswith(f"{b}.terms.")
+        if s.startswith(f"{b}.")
     ]
     out = []
     for i, (ka, ta) in enumerate(terms_a):

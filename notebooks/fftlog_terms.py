@@ -46,8 +46,9 @@ from scipy.interpolate import CubicSpline
 from scipy.special import spherical_jn
 
 import corrtracers as ct
-from corrtracers.integrate.base import ell_prefactors
-from corrtracers.transfers import transfer_factors
+from corrtracers.model import _supported_windows
+from corrtracers.terms import TERMS
+from corrtracers.transfers import linear_fields
 from corrtracers.utils.windows import lognormal_bin_probability
 
 jax.config.update("jax_enable_x64", True)
@@ -161,7 +162,7 @@ logger.info(
 # ## Model builder
 #
 # `build(integrator)` returns the model, the fiducial parameters and the indices of the
-# `g[5]` slots. Slots are ordered by sorted group name, so the dummy `bbh` comes first.
+# `g[5]` slots.
 
 
 # %%
@@ -183,26 +184,18 @@ def cosmology(p):
     )
 
 
-z_gw = np.linspace(ZMIN, 8.0, N_Z_GW)
+Z_TOP = 8.0  # the integrators' zmax, as in the script
 
 
 def build(integrator, ells=ELLS):
     tracers = {
-        "bbh": [  # dummy: only fixes chi_max = chi(z = 8) like the script
-            ct.NumberCounts(
-                z_gw, np.ones_like(z_gw), {"density": ct.Density()}, ct.bias.Linear(1.0)
-            )
-        ],
         "g": [
-            ct.NumberCounts(
+            ct.galaxy_clustering(
                 z_gal,
                 nz_gal,
-                {
-                    "density": ct.Density(),
-                    "rsd": ct.RSD(),
-                    "magnification": ct.Magnification(s=s_bin),
-                },
                 ct.bias.Linear(b_bin),
+                rsd=True,
+                magnification=s_bin,
             )
         ],
     }
@@ -211,13 +204,20 @@ def build(integrator, ells=ELLS):
     )
     params = model.default_params()
     params["cosmo"] = dict(fid_physical)
-    params["tracers"]["bbh"] = [{"b": 1.0}]
-    params["tracers"]["g"] = [{"b": b_bin}]
     g_slots = np.array(
         [i for i, s in enumerate(model.slot_labels) if s.startswith("g.0.")]
     )
     names = [model.slot_labels[i].rsplit(".", 1)[1] for i in g_slots]
     return model, params, g_slots, names
+
+
+def ell_factors(model, params):
+    """The slots' ell factors, shape ``(n_ell, n_slots)``."""
+    return np.asarray(
+        model._ell_factors(
+            model._treedef.flatten_up_to(params["tracers"]), jnp.asarray(model.ells)
+        )
+    )
 
 
 def sources(model, params, g_slots):
@@ -231,19 +231,33 @@ def sources(model, params, g_slots):
     integ = model.integrator
     state = cosmology(params["cosmo"])
     chi = integ.chi_grid(model.chi_range)
+    edge = state.background.comoving_distance(integ.zmax)
+    tracer_params = model._treedef.flatten_up_to(params["tracers"])
     wins = [
-        t.windows(jnp.asarray(chi), state, p, limber=False, fNL=params["fNL"])
-        for t, p in zip(
-            model._observables, model._treedef.flatten_up_to(params["tracers"])
-        )
+        _supported_windows(t, jnp.asarray(chi), edge, state, p, params["fNL"])
+        for t, p in zip(model._observables, tracer_params)
     ]
-    win = jnp.concatenate(wins, axis=0)
+    win = jnp.concatenate(wins, axis=0)  # physical windows, (n_slots, n_chi)
+
+    def transfers(fields):
+        return [
+            jnp.stack([out[name] for name in t.terms])
+            for t in model._observables
+            for out in [t.transfers(fields, state)]
+        ]
+
     source_at = jax.jit(
         integ.sources(
-            model.slot_terms, win, chi, float(np.min(model.ells)), state, model.k_range
+            model.slot_terms,
+            win,
+            chi,
+            float(np.min(model.ells)),
+            state,
+            model.k_range,
+            transfers,
         )
     )
-    ell_pref = ell_prefactors(model.slot_terms, model.ells)
+    ell_pref = ell_factors(model, params)
     dlnk = float(np.log(chi[-1] / chi[0]) / (chi.shape[0] - 1))
     out = {}
     for i, ell in enumerate(model.ells):
@@ -267,7 +281,7 @@ def sources(model, params, g_slots):
 
 
 # %%
-integrator = ct.FFTLog(n_chi=N_CHI)
+integrator = ct.FFTLog(zmax=Z_TOP, n_chi=N_CHI)
 model, params, g_slots, names = build(integrator)
 res, win, state, chi_grid = sources(model, params, g_slots)
 logger.info("terms: %s, chi grid: %d points", names, chi_grid.shape[0])
@@ -376,22 +390,20 @@ def jn_derivative(ell, x, order):
 
 
 def reference(ell, k_ref, a):
-    term = model.slot_terms[g_slots[a]]
+    row = TERMS[model.slot_terms[g_slots[a]]]
     x = k_ref[:, None] * chi_grid[None, :]
-    j = jn_derivative(ell, x, term.derivative_order)
+    j = jn_derivative(ell, x, row.bessel_derivative)
+    # int dchi W(chi) j(k chi) = int dlnchi chi W(chi) j(k chi), with the physical window
     integral = np.trapezoid(
         win_g[a][None, :] * j * chi_grid[None, :], dx=dlnchi, axis=1
     )
-    kind = term.transfer
-    amp = np.asarray(
-        transfer_factors(state, kind, (1e-5, 1e3))[0](jnp.asarray(k_ref))
-    ) * np.asarray(term.k_prefactor(jnp.asarray(k_ref), state))
-    return integral * amp
+    fields = linear_fields(state, jnp.asarray(k_ref), (1e-5, 1e3))
+    return integral * np.asarray(row.k_part(fields, state))
 
 
 def quad_sources(model, state, win_g, g_slots, res):
     """Compute brute-force quadrature sources on the exact same k grids as FFTLog."""
-    ell_pref = ell_prefactors(model.slot_terms, model.ells)
+    ell_pref = ell_factors(model, params)
     out = {}
     for i, ell in enumerate(model.ells):
         r = res[int(ell)]
@@ -530,7 +542,7 @@ variants = {
 }
 variant_res = {}
 for label, kw in variants.items():
-    m, p, gs, _ = build(ct.FFTLog(**{"n_chi": N_CHI, **kw}))
+    m, p, gs, _ = build(ct.FFTLog(**{"zmax": Z_TOP, "n_chi": N_CHI, **kw}))
     variant_res[label], _, _, _ = sources(m, p, gs)
     logger.info(
         "%s: C_l = %s",

@@ -36,33 +36,31 @@ nz = np.exp(-0.5 * ((z - 0.8) / 0.2) ** 2)
 
 tracers = {
     "g": [
-        ct.NumberCounts(
+        ct.galaxy_clustering(
             z,
             nz,
-            terms={
-                "density": ct.Density(),
-                "rsd": ct.RSD(),
-                "png": ct.PNG(bphi=float(ct.bias.universal_bphi(1.2))),
-            },
-            bias=ct.bias.Linear(1.2),
+            ct.bias.Linear(1.2),
+            rsd=True,  # term switches: density (default), rsd, magnification, png
+            png=float(ct.bias.universal_bphi(1.2)),
             noise=ct.noise.Shot(n_bar=1e7),
         )
     ],
-    "kappa": [ct.CMBLensing()],
+    "kappa": [ct.cmb_lensing()],
 }
 model = ct.Model(
     tracers,
     ells=np.arange(2, 501),
     cosmology=lambda p: EisensteinHu(FlatLCDM(**p)),
-    # or ct.Limber(); ell_batch_size = multipoles per lax.map step (bounds memory)
-    integrator=ct.FFTLog(n_chi=2048, ell_batch_size=32),
+    # or ct.Limber(zmax=...); zmin, zmax = redshift range of the chi grid, which must
+    # cover every window; ell_batch_size = multipoles per lax.map step (bounds memory)
+    integrator=ct.FFTLog(zmax=1090.0, n_chi=2048, ell_batch_size=32),
     fiducial=dict(
         H0=67.36, omega_m=0.3137721, omega_b=0.0493017, n_s=0.9649, ln10as=3.044
     ),
     k_range=(1e-5, 1e3),
 )
 
-# Galaxy parameters include {"b": 1.2, "terms": {"png": {"bphi": ...}}}.
+# Galaxy parameters include {"b": 1.2, "bphi": ...}.
 params = model.default_params()
 cl = jax.jit(model.cl)(params)  # ct.Cl
 cl["g.0", "kappa.0"]  # label lookup

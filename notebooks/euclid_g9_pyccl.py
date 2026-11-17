@@ -199,11 +199,6 @@ fig.savefig(OUTPUT_DIR / "redshift_distribution.pdf", dpi=300)
 # non-Limber spectra use FKEM up to the largest multipole.
 
 # %%
-TERMS: dict[str, ct.Term] = {
-    "density": ct.Density(),
-    "rsd": ct.RSD(),
-    "magnification": ct.Magnification(s=S_BIN),
-}
 PAIRS = [
     ("density", "density"),
     ("density", "rsd"),
@@ -226,7 +221,9 @@ def corrtracers_terms(
     k_range=(1e-5, 50.0),
 ) -> dict[str, npt.NDArray]:
     """Term-pair contributions to :math:`C_\\ell^{gg}` from corrtracers."""
-    tracer = ct.NumberCounts(Z, nz, TERMS, ct.bias.Linear(B_BIN))
+    tracer = ct.galaxy_clustering(
+        Z, nz, ct.bias.Linear(B_BIN), rsd=True, magnification=S_BIN
+    )
     model = ct.Model(
         {"g": [tracer]},
         ELLS,
@@ -286,8 +283,8 @@ def pyccl_terms(nz: npt.NDArray, *, non_limber: bool) -> dict[str, npt.NDArray]:
     }
 
 
-limber = ct.Limber(n_chi=N_CHI)
-fftlog = ct.FFTLog(n_chi=N_CHI)
+limber = ct.Limber(zmax=Z[-1], n_chi=N_CHI)
+fftlog = ct.FFTLog(zmax=Z[-1], n_chi=N_CHI)
 results: dict[tuple[str, str], dict[str, npt.NDArray]] = {}
 for name, nz in NZ.items():
     results[name, "ct limber"] = corrtracers_terms(nz, limber)

@@ -11,10 +11,11 @@ See [README](README.md), [CHANGELOG](CHANGELOG.md) and [docs/jax-api.md](docs/ja
 ### Conventions
 
 - `jax_enable_x64` is checked by `Model`, never set by the package.
-- Anything that decides shapes (terms, ℓ, grids, FFTLog plans) is static and fixed at construction; only θ is traced. `Model` is closed over, not a pytree.
-- Value objects (tracers, terms, bias, noise, beam, `Cl`) are frozen dataclasses registered with `jax.tree_util.register_dataclass`.
+- Anything that decides shapes (term switches, ℓ, grids, `zmin`/`zmax`, FFTLog plans) is static and fixed at construction; only θ is traced. `Model` is closed over, not a pytree.
+- Value objects (tracers, bias, noise, beam, `Cl`) are frozen dataclasses registered with `jax.tree_util.register_dataclass`. Tracers are built by factory functions (`ct.galaxy_clustering`, ...), which validate and normalise on the host; the dataclasses hold no setup logic.
 - Units: χ in Mpc, k and H in 1/Mpc (c = 1 internally).
-- Transfers are rank-1, `T(k, z) = k_part(k) · z_part(z)`; the z-part goes into the window before the FFTLog.
+- Transfers are rank-1, `T(k, z) = k_part(k) · z_part(z)`; the z-part (growth) goes into the window before the FFTLog.
+- Terms are named by string (`"density"`, `"rsd"`, ...) and enabled by switches on the tracer. A tracer exposes pure `windows()`, `transfers()` and `ell_factors()` returning dicts keyed by term name; the physics is in `corrtracers.physics`, and `corrtracers.terms.TERMS` holds each term's Bessel derivative order, FFTLog `chi_power` and k-part.
 - Docstrings are NumPy-style (`Parameters`, `Returns`, …). Write mathematics with RST `:math:` / `.. math::` (not unicode symbols); use raw docstrings (`r"""..."""`) when LaTeX backslashes appear.
 
 ### Package Management
