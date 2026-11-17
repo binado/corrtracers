@@ -34,7 +34,7 @@ def galaxy_bin() -> TracerFactory:
     nz = np.exp(-0.5 * ((z - 1.0) / 0.5) ** 2) * lognormal_bin_probability(
         z, 0.9, 1.0, 0.05
     )
-    return lambda state: ct.galaxy_clustering(z, nz, ct.bias.Linear(1.5))
+    return lambda cosmology: ct.galaxy_clustering(z, nz, ct.bias.Linear(1.5))
 
 
 @pytest.fixture
@@ -42,9 +42,9 @@ def distance_bin() -> TracerFactory:
     """Log-normal luminosity-distance bin on a geometric d_L table."""
     dl = np.geomspace(100.0, 3.0e4, 4000)
 
-    def factory(state: Perturbations) -> ct.Tracer:
+    def factory(cosmology: Perturbations) -> ct.Tracer:
         dl_edges = (1.0 + np.array([0.9, 1.0])) * np.asarray(
-            state.background.comoving_distance(jnp.array([0.9, 1.0]))
+            cosmo.background.comoving_distance(jnp.array([0.9, 1.0]))
         )
         ndl = lognormal_bin_probability(dl, *dl_edges, 0.03)
         return ct.distance_counts(dl, ndl, ct.bias.Linear(1.5))
@@ -70,9 +70,9 @@ def test_selection_quadrature_derivative_on_coarse_grid_vanishes(
     chi = jnp.asarray(coarse_chi)
 
     def normalisation(h: jax.Array) -> jax.Array:
-        state = cosmology({**fiducial, "h": h})
+        cosmo = cosmology({**fiducial, "h": h})
         sel = tracer.selection(
-            chi, state.background.redshift_at_comoving_distance(chi), state
+            chi, cosmo.background.redshift_at_comoving_distance(chi), cosmology
         )
         return jnp.trapezoid(sel, chi)
 

@@ -54,7 +54,7 @@ class Integrator(Protocol):
         pref: npt.ArrayLike,
         ells: npt.NDArray,
         chi_range: tuple[float, float],
-        state: Perturbations,
+        cosmology: Perturbations,
         k_range: tuple[float, float],
     ) -> Array:
         r"""Signal spectra of every pair of observables.
@@ -78,7 +78,7 @@ class Integrator(Protocol):
         chi_range
             :math:`(\chi_{\min}, \chi_{\max})` in Mpc covering every window, fixed
             at the fiducial cosmology.
-        state
+        cosmology
             Native cosmograd perturbations for the current parameters.
         k_range
             Explicit trusted matter-power range in 1/Mpc.

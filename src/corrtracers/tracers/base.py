@@ -60,7 +60,7 @@ class Tracer:
         return {}
 
     def windows(
-        self, chi: ArrayLike, state: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
         r"""Radial window of each term on the :math:`\chi` grid, growth included.
 
@@ -70,7 +70,7 @@ class Tracer:
             Comoving distances in Mpc, shape ``(n_chi,)``. The model only passes
             distances at which the background is invertible, and zeroes the
             windows beyond the integrator's ``zmax``.
-        state
+        cosmology
             Native cosmograd perturbations for the current parameters.
         p
             Runtime parameters of this tracer.
@@ -89,20 +89,20 @@ class Tracer:
         one = jnp.ones_like(jnp.asarray(ell, dtype=float))
         return {name: one for name in self.terms}
 
-    def transfers(self, fields: LinearFields, state: Perturbations) -> dict[str, Array]:
+    def transfers(self, fields: LinearFields, cosmology: Perturbations) -> dict[str, Array]:
         r"""Wavenumber part :math:`T(k)` of each term on ``fields.k``.
 
         The default reads the pure function of each term from
         :data:`corrtracers.terms.TERMS`; override for transfers that depend on the
         tracer itself.
         """
-        return {name: TERMS[name].k_part(fields, state) for name in self.terms}
+        return {name: TERMS[name].k_part(fields, cosmology) for name in self.terms}
 
-    def noise_spectrum(self, ells: ArrayLike, state: Perturbations, p: dict) -> Array:
+    def noise_spectrum(self, ells: ArrayLike, cosmology: Perturbations, p: dict) -> Array:
         r"""Noise power :math:`N_\ell` of shape ``(n_ell,)``; zeros when ``noise`` is None."""
         if self.noise is None:
             return jnp.zeros_like(ells)
-        return self.noise(ells, state, p)
+        return self.noise(ells, cosmology, p)
 
     def beam_at(self, ells: ArrayLike) -> Array:
         r"""Beam :math:`B_\ell` multiplying the signal; ones when ``beam`` is None."""
@@ -153,7 +153,7 @@ def counts_windows(
     chi: ArrayLike,
     z: ArrayLike,
     sel: ArrayLike,
-    state: Perturbations,
+    cosmology: Perturbations,
     p: dict,
     fnl: ArrayLike,
 ) -> dict[str, Array]:
@@ -162,12 +162,12 @@ def counts_windows(
     Shared by redshift-binned and luminosity-distance-binned counts; ``z`` is
     :math:`z(\chi)` at the current parameters.
     """
-    growth = state.growth_function(z)
+    growth = cosmology.growth_function(z)
     out: dict[str, Array] = {}
     if tracer.density:
-        out["density"] = physics.density(sel, tracer.bias(z, state, p), growth)
+        out["density"] = physics.density(sel, tracer.bias(z, cosmology, p), growth)
     if tracer.rsd:
-        out["rsd"] = physics.rsd(sel, state.growth_rate(z), growth)
+        out["rsd"] = physics.rsd(sel, cosmology.growth_rate(z), growth)
     if tracer.magnification is not None:
         efficiency = physics.lensing_efficiency(chi, sel)
         out["magnification"] = physics.convergence(chi, efficiency, z, growth)
@@ -201,7 +201,7 @@ def normalise_nz(
 
 
 def nz_selection(
-    z_grid: ArrayLike, nz_grid: ArrayLike, z: ArrayLike, state: Perturbations
+    z_grid: ArrayLike, nz_grid: ArrayLike, z: ArrayLike, cosmology: Perturbations
 ) -> Array:
     r""":math:`dN/d\chi = n(z(\chi)) H(z(\chi))` with ``n`` interpolated at the current :math:`z(\chi)`.
 
@@ -211,7 +211,7 @@ def nz_selection(
     ``z_grid`` nodes (and Fisher matrices depend on the :math:`\chi` grid).
     """
     nz = cubic_interp(z, z_grid, nz_grid)
-    return nz * state.background.hubble_parameter(z)
+    return nz * cosmology.background.hubble_parameter(z)
 
 
 def dl_selection(
@@ -219,7 +219,7 @@ def dl_selection(
     ndl_grid: ArrayLike,
     chi: ArrayLike,
     z: ArrayLike,
-    state: Perturbations,
+    cosmology: Perturbations,
 ) -> Array:
     r""":math:`dN/d\chi` of a distribution fixed in luminosity distance.
 
@@ -236,4 +236,4 @@ def dl_selection(
     z = jnp.asarray(z)
     dl = (1.0 + z) * chi
     ndl = cubic_interp(dl, dl_grid, ndl_grid)
-    return ndl * ((1.0 + z) + chi * state.background.hubble_parameter(z))
+    return ndl * ((1.0 + z) + chi * cosmology.background.hubble_parameter(z))

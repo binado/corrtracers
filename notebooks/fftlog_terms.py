@@ -223,18 +223,18 @@ def ell_factors(model, params):
 def sources(model, params, g_slots):
     """Per-term sources ``S_a(k)`` (with the ell prefactor) and integrands for every ell.
 
-    Returns ``(out, win, state, chi)``: ``out`` maps ``ell -> dict(k, raw, src,
+    Returns ``(out, win, cosmology, chi)``: ``out`` maps ``ell -> dict(k, raw, src,
     integrand, cl)``, where ``raw`` excludes the ell prefactor, ``src`` includes it,
     and ``integrand[a]`` is :math:`dC_\\ell/d\\ln k` of term ``a`` against the total
     source; ``win`` and ``chi`` are the windows and the (padded) FFTLog grid.
     """
     integ = model.integrator
-    state = cosmology(params["cosmo"])
+    cosmo = cosmology(params["cosmo"])
     chi = integ.chi_grid(model.chi_range)
-    edge = state.background.comoving_distance(integ.zmax)
+    edge = cosmo.background.comoving_distance(integ.zmax)
     tracer_params = model._treedef.flatten_up_to(params["tracers"])
     wins = [
-        _supported_windows(t, jnp.asarray(chi), edge, state, p, params["fNL"])
+        _supported_windows(t, jnp.asarray(chi), edge, cosmo, p, params["fNL"])
         for t, p in zip(model._observables, tracer_params)
     ]
     win = jnp.concatenate(wins, axis=0)  # physical windows, (n_slots, n_chi)
@@ -243,7 +243,7 @@ def sources(model, params, g_slots):
         return [
             jnp.stack([out[name] for name in t.terms])
             for t in model._observables
-            for out in [t.transfers(fields, state)]
+            for out in [t.transfers(fields, cosmo)]
         ]
 
     source_at = jax.jit(
@@ -252,7 +252,7 @@ def sources(model, params, g_slots):
             win,
             chi,
             float(np.min(model.ells)),
-            state,
+            cosmo,
             model.k_range,
             transfers,
         )
@@ -267,7 +267,7 @@ def sources(model, params, g_slots):
         s = raw * pref
         w = np.full(k.shape[-1], dlnk)
         w[[0, -1]] *= 0.5
-        weight = 4.0 * np.pi * np.asarray(state.primordial_power_spectrum(k)) * w
+        weight = 4.0 * np.pi * np.asarray(cosmo.primordial_power_spectrum(k)) * w
         total = s.sum(axis=0)
         out[int(ell)] = dict(
             k=np.asarray(k),
@@ -277,13 +277,13 @@ def sources(model, params, g_slots):
             cl=float(np.sum(total * total * weight)),
             weight=weight,
         )
-    return out, win, state, chi
+    return out, win, cosmo, chi
 
 
 # %%
 integrator = ct.FFTLog(zmax=Z_TOP, n_chi=N_CHI)
 model, params, g_slots, names = build(integrator)
-res, win, state, chi_grid = sources(model, params, g_slots)
+res, win, cosmo, chi_grid = sources(model, params, g_slots)
 logger.info("terms: %s, chi grid: %d points", names, chi_grid.shape[0])
 
 # %% [markdown]
@@ -397,11 +397,11 @@ def reference(ell, k_ref, a):
     integral = np.trapezoid(
         win_g[a][None, :] * j * chi_grid[None, :], dx=dlnchi, axis=1
     )
-    fields = linear_fields(state, jnp.asarray(k_ref), (1e-5, 1e3))
-    return integral * np.asarray(row.k_part(fields, state))
+    fields = linear_fields(cosmo, jnp.asarray(k_ref), (1e-5, 1e3))
+    return integral * np.asarray(row.k_part(fields, cosmo))
 
 
-def quad_sources(model, state, win_g, g_slots, res):
+def quad_sources(model, cosmo, win_g, g_slots, res):
     """Compute brute-force quadrature sources on the exact same k grids as FFTLog."""
     ell_pref = ell_factors(model, params)
     out = {}
@@ -417,7 +417,7 @@ def quad_sources(model, state, win_g, g_slots, res):
         dlnk = float(np.log(k[1] / k[0]))
         w = np.full(k.shape[-1], dlnk)
         w[[0, -1]] *= 0.5
-        weight = 4.0 * np.pi * np.asarray(state.primordial_power_spectrum(k)) * w
+        weight = 4.0 * np.pi * np.asarray(cosmo.primordial_power_spectrum(k)) * w
         total = s.sum(axis=0)
         out[int(ell)] = dict(
             k=k,
@@ -430,7 +430,7 @@ def quad_sources(model, state, win_g, g_slots, res):
     return out
 
 
-res_quad = quad_sources(model, state, win_g, g_slots, res)
+res_quad = quad_sources(model, cosmo, win_g, g_slots, res)
 plot_terms(res_quad, title=f"g[{BIN}] Quadrature terms").savefig(
     OUTPUT_DIR / "terms_quad.png", dpi=150
 )

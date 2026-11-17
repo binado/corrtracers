@@ -52,7 +52,7 @@ cl = jax.jit(model.cl)(params)
 The factory contract is `Mapping[str, ArrayLike] -> cosmograd.Perturbations`.
 `Model.cl` calls it once, passing `params["cosmo"]` unchanged. The returned
 native object goes directly to tracers, bias, noise and integrators.
-There is no corrtracers cosmology state or configuration wrapper.
+There is no corrtracers cosmology object or configuration wrapper.
 
 In this example `H0` is in km/s/Mpc, `omega_m` and `omega_b` are fractional
 matter and baryon densities, and `ln10as = ln(1e10 A_s)`. Native background
@@ -95,9 +95,9 @@ C_ell term = L(ell) * T(k) * integral dchi W(chi) j_ell^(n)(k chi)
 A tracer provides three pure functions, each returning a dict keyed by term
 name with the keys of `tracer.terms`:
 
-- `windows(chi, state, p, fnl)`: `W(chi)`, growth included, physical (a lensing
+- `windows(chi, cosmology, p, fnl)`: `W(chi)`, growth included, physical (a lensing
   window is `g(chi)/chi`);
-- `transfers(fields, state)`: `T(k)`; the default reads the term table;
+- `transfers(fields, cosmology)`: `T(k)`; the default reads the term table;
 - `ell_factors(ell, p)`: `L(ell)` for a scalar multipole, traced, so parameters
   such as the magnification slope are differentiable.
 
@@ -121,7 +121,7 @@ of the window: the kernel gets a power-law shift and the transform acts on
 `W / chi**chi_power`, which converges for lensing windows that do not decay at
 small `chi`. Limber reads the physical window directly.
 
-`density_transfer(state, k, k_range)` is
+`density_transfer(cosmology, k, k_range)` is
 `sqrt(k^3 P_lin(k,0)/(2 pi^2 P_R(k)))`, where the backend supplies both linear
 matter power and dimensionless primordial curvature power. Below `k_min`,
 `T_delta/k^2` is held constant. Above `k_max`, the transfer continues as a power
@@ -219,9 +219,9 @@ ell_batch_size=32)` projects the windows with fftloggin. Shapes, multipoles,
 term structure, grids and transform plans are static. Both integrators map over
 multipoles in batches and checkpoint the body for bounded reverse-mode memory.
 Their protocol is
-`spectra(terms, windows, transfers, pref, ells, chi_range, state, k_range) -> signal`
+`spectra(terms, windows, transfers, pref, ells, chi_range, cosmology, k_range) -> signal`
 with `zmin` and `zmax` attributes.
-`FFTLog.sources(..., state, k_range, transfers)` exposes projected per-term sources.
+`FFTLog.sources(..., cosmology, k_range, transfers)` exposes projected per-term sources.
 
 `Cl.signal` has shape `(n_ell, n_obs, n_obs)`, `Cl.noise` has shape
 `(n_ell, n_obs)` and `Cl.total` adds noise on the diagonal. Select a total

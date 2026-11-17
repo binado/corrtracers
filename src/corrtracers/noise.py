@@ -13,9 +13,9 @@ from jax.typing import ArrayLike
 
 
 class Noise(Protocol):
-    r"""Noise spectrum :math:`N_\ell` as a function of :math:`\ell`, state and tracer params."""
+    r"""Noise spectrum :math:`N_\ell` as a function of :math:`\ell`, cosmology and tracer params."""
 
-    def __call__(self, ells: ArrayLike, state: Perturbations, p: dict) -> Array: ...
+    def __call__(self, ells: ArrayLike, cosmology: Perturbations, p: dict) -> Array: ...
 
 
 @register_dataclass
@@ -31,7 +31,7 @@ class Shot:
 
     n_bar: float
 
-    def __call__(self, ells: ArrayLike, state: Perturbations, p: dict) -> Array:
+    def __call__(self, ells: ArrayLike, cosmology: Perturbations, p: dict) -> Array:
         return jnp.full(jnp.shape(ells), 1.0 / self.n_bar)
 
 
@@ -46,7 +46,7 @@ class Table:
     ell: Array
     nl: Array
 
-    def __call__(self, ells: ArrayLike, state: Perturbations, p: dict) -> Array:
+    def __call__(self, ells: ArrayLike, cosmology: Perturbations, p: dict) -> Array:
         return jnp.interp(ells, self.ell, self.nl)
 
 
@@ -66,7 +66,7 @@ class Shape:
     sigma_e: float
     n_bar: float
 
-    def __call__(self, ells: ArrayLike, state: Perturbations, p: dict) -> Array:
+    def __call__(self, ells: ArrayLike, cosmology: Perturbations, p: dict) -> Array:
         return jnp.full(jnp.shape(ells), self.sigma_e**2 / self.n_bar)
 
 
@@ -94,15 +94,15 @@ class VelocityShot:
     def __call__(
         self,
         ells: ArrayLike,
-        state: Perturbations,
+        cosmology: Perturbations,
         p: dict,
         *,
         z: ArrayLike,
         nz: ArrayLike,
     ) -> Array:
         z, nz = jnp.asarray(z), jnp.asarray(nz)
-        chi_mean = jnp.trapezoid(nz * state.background.comoving_distance(z), z)
+        chi_mean = jnp.trapezoid(nz * cosmology.background.comoving_distance(z), z)
         noise = (
-            self.alpha * state.background.hubble_constant * chi_mean
+            self.alpha * cosmology.background.hubble_constant * chi_mean
         ) ** 2 / self.n_bar
         return jnp.full(jnp.shape(ells), noise)

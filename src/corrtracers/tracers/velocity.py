@@ -48,25 +48,25 @@ class PeculiarVelocity(Tracer):
             raise KeyError(f"tracer has no term {term!r}; terms are {self.terms}")
         return replace(self, noise=None)
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations) -> Array:
         r""":math:`dN/d\chi` on the :math:`\chi` grid."""
-        return nz_selection(self.z, self.nz, z, state)
+        return nz_selection(self.z, self.nz, z, cosmology)
 
     def windows(
-        self, chi: ArrayLike, state: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        z = state.background.redshift_at_comoving_distance(chi)
+        z = cosmology.background.redshift_at_comoving_distance(chi)
         return {
             "velocity": physics.velocity(
-                self.selection(chi, z, state),
-                state.background.hubble_parameter(z),
-                state.growth_rate(z),
-                state.growth_function(z),
+                self.selection(chi, z, cosmology),
+                cosmology.background.hubble_parameter(z),
+                cosmology.growth_rate(z),
+                cosmology.growth_function(z),
                 z,
             )
         }
 
-    def noise_spectrum(self, ells: ArrayLike, state: Perturbations, p: dict) -> Array:
+    def noise_spectrum(self, ells: ArrayLike, cosmology: Perturbations, p: dict) -> Array:
         if self.noise is None:
-            return super().noise_spectrum(ells, state, p)
-        return self.noise(ells, state, p, z=self.z, nz=self.nz)
+            return super().noise_spectrum(ells, cosmology, p)
+        return self.noise(ells, cosmology, p, z=self.z, nz=self.nz)

@@ -161,7 +161,7 @@ class Limber:
         pref: npt.ArrayLike,
         ells: npt.NDArray,
         chi_range: tuple[float, float],
-        state: Perturbations,
+        cosmology: Perturbations,
         k_range: tuple[float, float],
     ) -> Array:
         r"""Limber spectra on the :math:`\chi` nodes; see :class:`~corrtracers.integrate.Integrator`."""
@@ -176,7 +176,7 @@ class Limber:
 
         # θ-dependent but ℓ-independent k amplitudes, computed once.
         amp_tab = (
-            jnp.concatenate(list(transfers(linear_fields(state, k_tab, k_range))))
+            jnp.concatenate(list(transfers(linear_fields(cosmology, k_tab, k_range))))
             / k_tab
         )  # (n_terms, n_k)
         ln_k_tab = jnp.log(k_tab)
@@ -221,7 +221,7 @@ class Limber:
                     w = w[:, ::-1]
                 c = jnp.stack([coeffs[n].get(m, jnp.zeros(())) for n in orders])
                 src = src + (c * proj)[:, None] * w
-            weight = 4.0 * jnp.pi * state.primordial_power_spectrum(k) * weights
+            weight = 4.0 * jnp.pi * cosmology.primordial_power_spectrum(k) * weights
             return pair_spectra(src * amp, pref, obs_index, len(terms), weight)
 
         return map_ells(one_ell, ells, pref, self.ell_batch_size)

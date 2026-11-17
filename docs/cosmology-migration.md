@@ -1,6 +1,6 @@
 # Native cosmograd migration validation
 
-This breaking change replaces the corrtracers background, growth, state and
+This breaking change replaces the corrtracers background, growth and
 power wrappers with native cosmograd perturbations. See [jax-api.md](jax-api.md)
 for the factory contract and new parameter structure.
 

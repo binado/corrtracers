@@ -28,7 +28,7 @@ def nz(z: npt.NDArray) -> npt.NDArray:
 
 
 @pytest.fixture
-def state() -> Perturbations:
+def cosmology() -> Perturbations:
     return make_cosmology(FIDUCIAL)
 
 
@@ -80,11 +80,11 @@ def test_galaxy_clustering_without_any_term_raises(
 
 @pytest.mark.parametrize("name", TRACER_NAMES)
 def test_tracer_windows_keys_match_terms(
-    tracer_zoo: dict[str, ct.Tracer], state: Perturbations, name: str
+    tracer_zoo: dict[str, ct.Tracer], cosmology: Perturbations, name: str
 ) -> None:
     tracer = tracer_zoo[name]
     chi = jnp.linspace(100.0, 3000.0, 50)
-    windows = tracer.windows(chi, state, tracer.default_params(), 1.0)
+    windows = tracer.windows(chi, cosmology, tracer.default_params(), 1.0)
     assert set(windows) == set(tracer.terms)
     assert all(w.shape == (50,) for w in windows.values())
 
@@ -99,11 +99,11 @@ def test_tracer_ell_factors_keys_match_terms(
 
 @pytest.mark.parametrize("name", TRACER_NAMES)
 def test_tracer_transfers_keys_match_terms(
-    tracer_zoo: dict[str, ct.Tracer], state: Perturbations, name: str
+    tracer_zoo: dict[str, ct.Tracer], cosmology: Perturbations, name: str
 ) -> None:
     tracer = tracer_zoo[name]
-    fields = linear_fields(state, jnp.geomspace(1e-3, 1.0, 16), K_RANGE)
-    assert set(tracer.transfers(fields, state)) == set(tracer.terms)
+    fields = linear_fields(cosmology, jnp.geomspace(1e-3, 1.0, 16), K_RANGE)
+    assert set(tracer.transfers(fields, cosmology)) == set(tracer.terms)
 
 
 @pytest.mark.parametrize("name", TRACER_NAMES)
@@ -160,13 +160,13 @@ def test_galaxy_clustering_ell_factor_follows_runtime_slope(
 
 
 def test_galaxy_clustering_rsd_window_is_negative_where_selection_is_positive(
-    tracer_zoo: dict[str, ct.Tracer], state: Perturbations
+    tracer_zoo: dict[str, ct.Tracer], cosmology: Perturbations
 ) -> None:
     tracer = tracer_zoo["galaxies"]
     chi = jnp.linspace(1000.0, 3000.0, 50)
-    z = state.background.redshift_at_comoving_distance(chi)
-    sel = tracer.selection(chi, z, state)
-    rsd = tracer.windows(chi, state, tracer.default_params())["rsd"]
+    z = cosmology.background.redshift_at_comoving_distance(chi)
+    sel = tracer.selection(chi, z, cosmology)
+    rsd = tracer.windows(chi, cosmology, tracer.default_params())["rsd"]
     assert np.all(np.asarray(rsd)[np.asarray(sel) > 0] < 0)
 
 
@@ -174,8 +174,8 @@ def test_galaxy_clustering_rsd_window_is_negative_where_selection_is_positive(
 class MissingWindow(ct.NumberCounts):
     """Drops the window of ``rsd`` although it still lists the term."""
 
-    def windows(self, chi, state, p, fnl=0.0):
-        out = super().windows(chi, state, p, fnl)
+    def windows(self, chi, cosmology, p, fnl=0.0):
+        out = super().windows(chi, cosmology, p, fnl)
         out.pop("rsd")
         return out
 
