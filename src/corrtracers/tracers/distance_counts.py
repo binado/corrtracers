@@ -91,16 +91,16 @@ class DistanceCounts(Tracer):
     def default_params(self) -> dict:
         return counts_default_params(self)
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations) -> Array:
         r""":math:`dN/d\chi` on the :math:`\chi` grid."""
-        return dl_selection(self.dl, self.ndl, chi, z, state)
+        return dl_selection(self.dl, self.ndl, chi, z, cosmology)
 
     def windows(
-        self, chi: ArrayLike, state: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        z = state.background.redshift_at_comoving_distance(chi)
-        sel = self.selection(chi, z, state)
-        return counts_windows(self, chi, z, sel, state, p, fnl)
+        z = cosmology.background.redshift_at_comoving_distance(chi)
+        sel = self.selection(chi, z, cosmology)
+        return counts_windows(self, chi, z, sel, cosmology, p, fnl)
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
         return counts_ell_factors(self, ell, p)

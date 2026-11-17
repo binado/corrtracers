@@ -129,7 +129,7 @@ class FFTLog:
         win: Array,
         chi: npt.NDArray,
         ell_min: float,
-        state: Perturbations,
+        cosmology: Perturbations,
         k_range: tuple[float, float],
         transfers: TransferFn,
     ) -> Callable[[Array], tuple[Array, Array]]:
@@ -147,7 +147,7 @@ class FFTLog:
             The log-:math:`\chi` grid of the windows (:meth:`chi_grid`).
         ell_min
             Smallest multipole, which places each kernel's bias (static).
-        state
+        cosmology
             Native cosmograd perturbations for the current parameters.
         k_range
             Explicit trusted matter-power range in 1/Mpc.
@@ -195,7 +195,7 @@ class FFTLog:
                 res = jax.vmap(lambda a, p=p: fl.forward(a, p))(win[np.asarray(idx)])
                 blocks.append(res * k ** (-1.0 - shift))
             raw = jnp.concatenate(blocks, axis=0)[inverse]  # (n_terms, n)
-            amp = jnp.concatenate(list(transfers(linear_fields(state, k, k_range))))
+            amp = jnp.concatenate(list(transfers(linear_fields(cosmology, k, k_range))))
             return raw * amp, k
 
         return source_at
@@ -208,7 +208,7 @@ class FFTLog:
         pref: npt.ArrayLike,
         ells: npt.NDArray,
         chi_range: tuple[float, float],
-        state: Perturbations,
+        cosmology: Perturbations,
         k_range: tuple[float, float],
     ) -> Array:
         r"""FFTLog spectra on the paired k grids; see :class:`~corrtracers.integrate.Integrator`."""
@@ -216,14 +216,14 @@ class FFTLog:
         chi = self.chi_grid(chi_range)
         win = jnp.concatenate(list(windows(jnp.asarray(chi))), axis=0)
         ell_min = float(np.min(ells))
-        source_at = self.sources(flat, win, chi, ell_min, state, k_range, transfers)
+        source_at = self.sources(flat, win, chi, ell_min, cosmology, k_range, transfers)
         weights = trapezoid_weights(
             chi.shape[0], float(np.log(chi[-1] / chi[0]) / (chi.shape[0] - 1))
         )
 
         def one_ell(ell: Array, pref: Array) -> Array:
             src, k = source_at(ell)
-            weight = 4.0 * jnp.pi * state.primordial_power_spectrum(k) * weights
+            weight = 4.0 * jnp.pi * cosmology.primordial_power_spectrum(k) * weights
             return pair_spectra(src, pref, obs_index, len(terms), weight)
 
         return map_ells(one_ell, ells, pref, self.ell_batch_size)

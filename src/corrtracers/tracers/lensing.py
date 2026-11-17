@@ -51,13 +51,13 @@ class CMBLensing(Tracer):
         return replace(self, noise=None)
 
     def windows(
-        self, chi: ArrayLike, state: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        bg = state.background
+        bg = cosmology.background
         z = bg.redshift_at_comoving_distance(chi)
         efficiency = physics.cmb_efficiency(chi, bg.comoving_distance(self.z_source))
         return {
-            "lensing": physics.convergence(chi, efficiency, z, state.growth_function(z))
+            "lensing": physics.convergence(chi, efficiency, z, cosmology.growth_function(z))
         }
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
@@ -97,17 +97,17 @@ class WeakLensing(Tracer):
             raise KeyError(f"tracer has no term {term!r}; terms are {self.terms}")
         return replace(self, noise=None)
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, state: Perturbations) -> Array:
+    def selection(self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations) -> Array:
         r""":math:`dN/d\chi` on the :math:`\chi` grid."""
-        return nz_selection(self.z, self.nz, z, state)
+        return nz_selection(self.z, self.nz, z, cosmology)
 
     def windows(
-        self, chi: ArrayLike, state: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        z = state.background.redshift_at_comoving_distance(chi)
-        efficiency = physics.lensing_efficiency(chi, self.selection(chi, z, state))
+        z = cosmology.background.redshift_at_comoving_distance(chi)
+        efficiency = physics.lensing_efficiency(chi, self.selection(chi, z, cosmology))
         return {
-            "shear": physics.convergence(chi, efficiency, z, state.growth_function(z))
+            "shear": physics.convergence(chi, efficiency, z, cosmology.growth_function(z))
         }
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:

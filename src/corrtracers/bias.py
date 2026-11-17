@@ -19,7 +19,7 @@ class Bias(Protocol):
 
     def default_params(self) -> dict[str, float]: ...
 
-    def __call__(self, z: ArrayLike, state: Perturbations, p: dict) -> Array: ...
+    def __call__(self, z: ArrayLike, cosmology: Perturbations, p: dict) -> Array: ...
 
 
 @register_dataclass
@@ -32,7 +32,7 @@ class Linear:
     def default_params(self) -> dict[str, float]:
         return {"b": self.b0}
 
-    def __call__(self, z: ArrayLike, state: Perturbations, p: dict) -> Array:
+    def __call__(self, z: ArrayLike, cosmology: Perturbations, p: dict) -> Array:
         return p["b"] * jnp.ones_like(z)
 
 

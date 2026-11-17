@@ -110,7 +110,7 @@ def _supported_windows(
     tracer: Tracer,
     chi: Array,
     edge: Array,
-    state: Perturbations,
+    cosmology: Perturbations,
     p: Any,
     fnl: ArrayLike,
 ) -> Array:
@@ -121,7 +121,7 @@ def _supported_windows(
     ``zmax``, where the background is invertible) and zero padding.
     """
     inside = chi <= edge
-    out = tracer.windows(jnp.minimum(chi, edge), state, p, fnl)
+    out = tracer.windows(jnp.minimum(chi, edge), cosmology, p, fnl)
     return jnp.stack([jnp.where(inside, out[name], 0.0) for name in tracer.terms])
 
 
@@ -217,16 +217,16 @@ class Model:
 
     def _check_term_keys(self) -> None:
         """Raise if a tracer's ``windows``, ``ell_factors`` or ``transfers`` keys differ from its ``terms``."""
-        state = self.cosmology(self.fiducial)
+        cosmology = self.cosmology(self.fiducial)
         fiducial_tracers = self._treedef.flatten_up_to(self.default_params()["tracers"])
         chi = jnp.linspace(*self.chi_range, 8)
         k = jnp.geomspace(*self.k_range, 8)
         for label, t, p in zip(self.labels, self._observables, fiducial_tracers):
             outputs = {
-                "windows": jax.eval_shape(lambda: t.windows(chi, state, p, 0.0)),
+                "windows": jax.eval_shape(lambda: t.windows(chi, cosmology, p, 0.0)),
                 "ell_factors": jax.eval_shape(lambda: t.ell_factors(2.0, p)),
                 "transfers": jax.eval_shape(
-                    lambda: t.transfers(linear_fields(state, k, self.k_range), state)
+                    lambda: t.transfers(linear_fields(cosmology, k, self.k_range), cosmology)
                 ),
             }
             for method, out in outputs.items():
@@ -238,11 +238,11 @@ class Model:
 
     def _check_support(self) -> None:
         r"""Raise if a window has not vanished at ``zmax`` at the fiducial cosmology."""
-        state = self.cosmology(self.fiducial)
+        cosmology = self.cosmology(self.fiducial)
         chi = jnp.geomspace(*self.chi_range, 512)
         fiducial_tracers = self._treedef.flatten_up_to(self.default_params()["tracers"])
         for label, t, p in zip(self.labels, self._observables, fiducial_tracers):
-            windows = t.windows(chi, state, p, 1.0)
+            windows = t.windows(chi, cosmology, p, 1.0)
             for name in t.terms:
                 w = np.abs(np.asarray(windows[name]))
                 if w[-1] > _EDGE_TOLERANCE * w.max():
@@ -271,22 +271,22 @@ class Model:
 
     def cl(self, params: Mapping[str, Any]) -> Cl:
         """Angular spectra for ``params`` (pure; jit/grad/vmap-safe)."""
-        state = self.cosmology(params["cosmo"])
+        cosmology = self.cosmology(params["cosmo"])
         ells = jnp.asarray(self.ells)
 
         tracer_params = self._treedef.flatten_up_to(params["tracers"])
         noise = [
-            t.noise_spectrum(ells, state, p)
+            t.noise_spectrum(ells, cosmology, p)
             for t, p in zip(self._observables, tracer_params)
         ]
         beams = [t.beam_at(ells) for t in self._observables]
 
         fnl = params["fNL"]
-        edge = state.background.comoving_distance(self.integrator.zmax)
+        edge = cosmology.background.comoving_distance(self.integrator.zmax)
 
         def windows(chi: Array) -> list[Array]:
             return [
-                _supported_windows(t, chi, edge, state, p, fnl)
+                _supported_windows(t, chi, edge, cosmology, p, fnl)
                 for t, p in zip(self._observables, tracer_params)
             ]
 
@@ -294,7 +294,7 @@ class Model:
             return [
                 jnp.stack([out[name] for name in t.terms])
                 for t in self._observables
-                for out in [t.transfers(fields, state)]
+                for out in [t.transfers(fields, cosmology)]
             ]
 
         pref = self._ell_factors(tracer_params, ells)
@@ -305,7 +305,7 @@ class Model:
             pref,
             self.ells,
             self.chi_range,
-            state,
+            cosmology,
             self.k_range,
         )
         beam = jnp.stack(beams, axis=1)

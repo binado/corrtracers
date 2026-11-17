@@ -318,7 +318,7 @@ def cosmology(p):
     )
 
 
-fiducial_state = cosmology(
+fiducial_cosmology = cosmology(
     {k: jnp.asarray(v) for k, v in FID_PHYSICAL.items()},
 )
 
@@ -327,7 +327,7 @@ def luminosity_distance(z: npt.NDArray | float) -> npt.NDArray:
     """Fiducial :math:`d_L(z)` in Mpc."""
     z = np.asarray(z, dtype=float)
     return (1.0 + z) * np.asarray(
-        fiducial_state.background.comoving_distance(jnp.asarray(z))
+        fiducial_cosmology.background.comoving_distance(jnp.asarray(z))
     )
 
 

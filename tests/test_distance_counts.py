@@ -149,9 +149,9 @@ def test_distance_counts_selection_any_h_integrates_to_one(
     state_at: StateFactory,
     make_distance_tracer: DistanceFactory,
 ) -> None:
-    state = state_at(h=h)
+    cosmology = state_at(h=h)
     sel = make_distance_tracer().selection(
-        chi, state.background.redshift_at_comoving_distance(chi), state
+        chi, cosmology.background.redshift_at_comoving_distance(chi), cosmology
     )
     assert float(jnp.trapezoid(sel, chi)) == pytest.approx(1.0, rel=1e-3)
 
@@ -163,9 +163,9 @@ def test_distance_counts_selection_lower_h_moves_window_outward(
     tracer = make_distance_tracer()
 
     def mean_chi(h: float) -> float:
-        state = state_at(h=h)
+        cosmology = state_at(h=h)
         sel = tracer.selection(
-            chi, state.background.redshift_at_comoving_distance(chi), state
+            chi, cosmology.background.redshift_at_comoving_distance(chi), cosmology
         )
         return float(jnp.trapezoid(chi * sel, chi) / jnp.trapezoid(sel, chi))
 

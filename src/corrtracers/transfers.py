@@ -16,7 +16,7 @@ from jax.typing import ArrayLike
 
 
 def density_transfer(
-    state: Perturbations, k: ArrayLike, k_range: tuple[float, float]
+    cosmology: Perturbations, k: ArrayLike, k_range: tuple[float, float]
 ) -> Array:
     r"""Return :math:`[k^3 P(k,0)/(2\pi^2\mathcal{P}_R(k))]^{1/2}`.
 
@@ -28,8 +28,8 @@ def density_transfer(
         k = jnp.asarray(k)
         return jnp.sqrt(
             k**3
-            * state.linear_matter_power_spectrum(k, 0.0)
-            / (2.0 * jnp.pi**2 * state.primordial_power_spectrum(k))
+            * cosmology.linear_matter_power_spectrum(k, 0.0)
+            / (2.0 * jnp.pi**2 * cosmology.primordial_power_spectrum(k))
         )
 
     lo, hi = k_range
@@ -64,26 +64,26 @@ class LinearFields:
 
 
 def linear_fields(
-    state: Perturbations, k: ArrayLike, k_range: tuple[float, float]
+    cosmology: Perturbations, k: ArrayLike, k_range: tuple[float, float]
 ) -> LinearFields:
-    """Base linear transfers of ``state`` on ``k`` (see :func:`density_transfer`)."""
+    """Base linear transfers of ``cosmology`` on ``k`` (see :func:`density_transfer`)."""
     k = jnp.asarray(k)
-    return LinearFields(k=k, matter=density_transfer(state, k, k_range))
+    return LinearFields(k=k, matter=density_transfer(cosmology, k, k_range))
 
 
-def matter(fields: LinearFields, state: Perturbations) -> Array:
+def matter(fields: LinearFields, cosmology: Perturbations) -> Array:
     r"""Matter density transfer :math:`T_\delta(k)`."""
     return fields.matter
 
 
-def velocity(fields: LinearFields, state: Perturbations) -> Array:
+def velocity(fields: LinearFields, cosmology: Perturbations) -> Array:
     r"""Velocity transfer :math:`T_\delta(k) / k` (:math:`c = 1`)."""
     return fields.matter / fields.k
 
 
-def weyl(fields: LinearFields, state: Perturbations) -> Array:
+def weyl(fields: LinearFields, cosmology: Perturbations) -> Array:
     r"""Weyl-potential transfer :math:`-\tfrac{3}{2}\Omega_m H_0^2\, T_\delta(k) / k^2`."""
-    bg = state.background
+    bg = cosmology.background
     return (
         -1.5
         * bg.matter_density_parameter(0.0)
@@ -93,6 +93,6 @@ def weyl(fields: LinearFields, state: Perturbations) -> Array:
     )
 
 
-def unity(fields: LinearFields, state: Perturbations) -> Array:
+def unity(fields: LinearFields, cosmology: Perturbations) -> Array:
     """Primordial-curvature transfer, identically one."""
     return jnp.ones_like(fields.k)
