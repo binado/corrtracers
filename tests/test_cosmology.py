@@ -106,7 +106,6 @@ def test_cmb_source_plane_and_support(z_source):
     )
     window = tracer.windows(chi[:2], state, {})["lensing"]
     assert window[0] > 0 and window[1] == 0
-    # Static source metadata survive tracer tree transformations.
     assert jax.tree.map(lambda x: x, tracer).z_source == z_source
 
 
@@ -128,7 +127,6 @@ def test_table_interpolation_and_derivatives():
         rtol=1e-14,
     )
     assert t.background is t.perturbations.background
-    # Native growth is unity at z=0 to floating-point accuracy.
     np.testing.assert_allclose(
         jax.jacfwd(lambda h: jnp.log(table(h).linear_matter_power_spectrum(query, 0)))(
             FIDUCIAL["h"]

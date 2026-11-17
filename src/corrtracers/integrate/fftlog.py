@@ -28,7 +28,6 @@ from corrtracers.integrate.base import (
 from corrtracers.terms import TERMS
 from corrtracers.transfers import linear_fields
 
-# Keep the bias this far inside the Mellin strip of the kernel.
 _STRIP_MARGIN = 0.3
 
 
@@ -216,7 +215,7 @@ class FFTLog:
         flat, obs_index = flatten_terms(terms)
         chi = self.chi_grid(chi_range)
         win = jnp.concatenate(list(windows(jnp.asarray(chi))), axis=0)
-        ell_min = float(np.min(ells))  # static: ells are never traced
+        ell_min = float(np.min(ells))
         source_at = self.sources(flat, win, chi, ell_min, state, k_range, transfers)
         weights = trapezoid_weights(
             chi.shape[0], float(np.log(chi[-1] / chi[0]) / (chi.shape[0] - 1))

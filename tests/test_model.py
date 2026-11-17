@@ -336,7 +336,6 @@ def test_cl_mixed_tree_matches_dict_of_lists_on_shared_block(
     base = make_tracers("limber")
     renamed = make_model("limber", tracers={"lsst": base["g"], "bbh": base["bbh"]})
     original = make_model("limber")
-    # Same tracers, same sorted order (bbh, g/lsst): identical signal.
     np.testing.assert_array_equal(signal(renamed), signal(original))
 
 

@@ -339,11 +339,9 @@ def test_pair_ell_ranges_issue_example_and_symmetry(ells: npt.NDArray) -> None:
         },
     )
     mask = np.asarray(cov.pair_mask(ells, LABELS))
-    # Symmetric across observable axes
     np.testing.assert_array_equal(mask, np.swapaxes(mask, 1, 2))
     gg_expected = (ells >= 10) & (ells <= 25)
     gb_expected = (ells >= 4) & (ells <= 25)
-    # (g, g) applies to both auto-bins and cross-bins (g[0], g[1])
     for i in (0, 1):
         for j in (0, 1):
             np.testing.assert_array_equal(mask[:, i, j], gg_expected)
@@ -364,16 +362,11 @@ def test_pair_precedence_partial_order_and_field_fallback() -> None:
         },
     )
     ranges = cov.resolve_pair_ell_ranges(NESTED)
-    # ("lsst.g.0", "lsst.g.0") -> matches ("lsst", "lsst") and ("lsst", "lsst.g"); latter wins
     assert tuple(ranges[0, 0]) == (20.0, 80.0)
-    # ("lsst.g.0", "lsst.g.1") -> ("lsst.g", "lsst.g.1") beats ("lsst", "lsst.g")
     assert tuple(ranges[0, 1]) == (30.0, 70.0)
     assert tuple(ranges[1, 0]) == (30.0, 70.0)
-    # ("lsst.g.1", "lsst.g.1") -> exact ("lsst.g.1", "lsst.g.1") wins
     assert tuple(ranges[1, 1]) == (40.0, 60.0)
-    # ("lsst.n.0", "lsst.n.0") -> ("lsst", "lsst") wins
     assert tuple(ranges[2, 2]) == (10.0, 90.0)
-    # ("lsst.g.0", "cmb") -> no pair rule matches; falls back to intersection of (2, 100) and (8, 200)
     assert tuple(ranges[0, 3]) == (8.0, 100.0)
 
 
@@ -410,12 +403,10 @@ def test_pair_mapping_duplicate_reversed_keys_raise() -> None:
 
 
 def test_pair_mapping_unknown_and_absent_keys() -> None:
-    # Unknown bin in a present prefix raises
     cov_bad = ct.GaussianCovariance(0.4, pair_ell_ranges={("g.5", "bbh"): (5, 20)})
     with pytest.raises(ValueError, match=r"g\.5"):
         cov_bad.resolve_pair_ell_ranges(LABELS)
 
-    # Absent prefix is ignored
     cov_absent = ct.GaussianCovariance(
         0.4,
         pair_ell_ranges={("kappa.0", "g"): (5, 20)},
@@ -519,7 +510,6 @@ def test_fisher_from_spectra_retains_excluded_spectra_in_active_covariance(
     ref = reference_spectra_fisher(cl_fn, theta, cov, ells)
     np.testing.assert_allclose(F, ref, rtol=1e-12)
 
-    # Perturbing fiducial C_gg at ell < 15 (while keeping dC unchanged) must change F!
     total, derivatives, jac_ells, labels, names = jac
     low_ell = jac_ells < 15
     total_modified = total.at[:, 0, 0].set(
@@ -568,7 +558,6 @@ def test_fisher_from_spectra_batch_sizes_and_empty_selections(
     F = ct.fisher_from_spectra(jac, cov, ell_batch_size=batch_size)
     np.testing.assert_allclose(F, ref, rtol=1e-12)
 
-    # Completely empty selection returns a zero matrix of the right shape
     cov_empty = ct.GaussianCovariance(
         f_sky=0.4,
         pair_ell_ranges={
