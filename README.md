@@ -77,8 +77,7 @@ Projection assumes flat geometry and scale-independent growth. For low-redshift
 windows, a factory may return native `cosmograd.perturbations.cosmopower.CosmoPower`
 instead; its growth is valid only through z=5, and CosmoPower with CMB lensing is
 unsupported. `ct.CMBLensing(z_source=1090.0)` has a configurable static source
-plane. `ct.Tabulated(perturbations, k, pk)` retains fixed P(k,0) tables, including
-host-side construction with `ct.Tabulated.from_ccl(perturbations, ccl_cosmo, k)`.
+plane. `ct.Tabulated(perturbations, k, pk)` retains fixed P(k,0) tables.
 
 ### Fisher forecasts
 
