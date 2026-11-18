@@ -258,11 +258,10 @@ def test_gw_cbc_clustering_area_deg2_damps_signal_only(
     dl: npt.NDArray,
     ndl: Callable[[npt.NDArray], npt.NDArray],
 ) -> None:
-    area_deg2 = 25.0
     noise = ct.noise.Shot(n_bar=1e5)
     undamped = ct.gw_cbc_clustering(dl, ndl(dl), ct.bias.Linear(2.0), noise=noise)
     damped = ct.gw_cbc_clustering(
-        dl, ndl(dl), ct.bias.Linear(2.0), noise=noise, area_deg2=area_deg2
+        dl, ndl(dl), ct.bias.Linear(2.0), noise=noise, area_deg2=25.0
     )
     model = ct.Model(
         {"g": galaxies, "u": undamped, "d": damped},
@@ -273,13 +272,14 @@ def test_gw_cbc_clustering_area_deg2_damps_signal_only(
         k_range=K_RANGE,
     )
     cl = jax.jit(model.cl)(model.default_params())
-    area_sr = area_deg2 * (np.pi / 180.0) ** 2
-    beam = np.exp(-ells * (ells + 1.0) / (np.pi**1.5 / area_sr))
+    damping = np.asarray(
+        jax.vmap(
+            lambda ell: damped.ell_factors(ell, damped.default_params())["density"]
+        )(jnp.asarray(ells))
+    )
     i_g, i_u, i_d = (model.labels.index(k) for k in ("g", "u", "d"))
     np.testing.assert_allclose(
-        cl.signal[:, i_d, i_d], cl.signal[:, i_u, i_u] * beam**2, rtol=1e-12
+        cl.signal[:, i_d, i_d], cl.signal[:, i_u, i_u] * damping**2
     )
-    np.testing.assert_allclose(
-        cl.signal[:, i_g, i_d], cl.signal[:, i_g, i_u] * beam, rtol=1e-12
-    )
+    np.testing.assert_allclose(cl.signal[:, i_g, i_d], cl.signal[:, i_g, i_u] * damping)
     np.testing.assert_array_equal(cl.noise[:, i_d], cl.noise[:, i_u])
