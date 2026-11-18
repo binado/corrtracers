@@ -12,7 +12,7 @@ from jax.flatten_util import ravel_pytree
 
 import corrtracers as ct
 
-RANGES = [{}, {"g": (5, 20), "g.1": (8, 12), "bbh.0": (3, 15)}]
+RANGES = [{}, {"g_0": (5, 20), "g_1": (8, 12), "bbh_0": (3, 15)}]
 RANGE_IDS = ["all", "per-label"]
 PAIRS = np.triu_indices(len(LABELS))
 
@@ -131,7 +131,7 @@ def perturb(data: ct.Cl, ell_sel: npt.NDArray, obs: int) -> ct.Cl:
 def test_gaussian_loglike_perturbed_data_matters_only_inside_ell_range(
     cl_fn: ClFn, theta: dict, shifted: dict, ells: npt.NDArray, inside: bool
 ) -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g.1": (8, 12)})
+    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g_1": (8, 12)})
     data = cl_fn(theta)
     in_range = (ells >= 8) & (ells <= 12)
     base = ct.gaussian_loglike(cl_fn, data, cov)
@@ -155,7 +155,7 @@ def test_gaussian_loglike_excluded_observable_data_ignored(
 
 
 def test_gaussian_loglike_cl_fn_label_mismatch_raises(cl_fn: ClFn, theta: dict) -> None:
-    relabelled = lambda t: replace(cl_fn(t), labels=("g.0", "g.1", "bbh.1"))  # noqa: E731
+    relabelled = lambda t: replace(cl_fn(t), labels=("g_0", "g_1", "bbh_1"))  # noqa: E731
     bad = ct.gaussian_loglike(relabelled, cl_fn(theta), ct.GaussianCovariance(F_SKY))
     with pytest.raises(ValueError, match="cl_fn labels"):
         jax.jit(bad)(theta)
@@ -165,7 +165,7 @@ def test_gaussian_loglike_fiducial_label_mismatch_raises(
     cl_fn: ClFn, theta: dict
 ) -> None:
     data = cl_fn(theta)
-    fiducial = replace(data, labels=("g.0", "g.1", "bbh.1"))
+    fiducial = replace(data, labels=("g_0", "g_1", "bbh_1"))
     with pytest.raises(ValueError, match="fiducial labels"):
         ct.gaussian_loglike(
             cl_fn, data, ct.GaussianCovariance(F_SKY), fiducial=fiducial
@@ -173,7 +173,7 @@ def test_gaussian_loglike_fiducial_label_mismatch_raises(
 
 
 def test_gaussian_loglike_observables_no_match_raises(cl_fn: ClFn, theta: dict) -> None:
-    with pytest.raises(ValueError, match="match none of the labels"):
+    with pytest.raises(ValueError, match="match none of the observables"):
         ct.gaussian_loglike(
             cl_fn, cl_fn(theta), ct.GaussianCovariance(F_SKY), observables="kappa*"
         )
@@ -203,16 +203,17 @@ def test_gaussian_loglike_hessian_equals_fisher_from_spectra_with_pair_cuts_and_
     cov = ct.GaussianCovariance(
         f_sky=0.4,
         pair_ell_ranges={
-            ("g", "g"): (12, 26),
-            ("g", "bbh"): (4, 26),
-            ("bbh", "bbh"): (4, 26),
-            ("g.0", "g.1"): (8, 22),
+            ("g_0", "g_0"): (12, 26),
+            ("g_1", "g_1"): (12, 26),
+            ("g_*", "bbh_*"): (4, 26),
+            ("bbh_*", "bbh_*"): (4, 26),
+            ("g_0", "g_1"): (8, 22),
         },
         pair_f_sky={
-            ("g", "g"): 0.4,
-            ("g", "bbh"): 0.2,
-            ("bbh", "bbh"): 0.6,
-            ("g.1", "bbh.0"): 0.15,
+            ("g_*", "g_*"): 0.4,
+            ("g_0", "bbh_*"): 0.2,
+            ("g_1", "bbh_*"): 0.15,
+            ("bbh_*", "bbh_*"): 0.6,
         },
         footprint_model="nested",
     )
@@ -241,8 +242,8 @@ def test_gaussian_loglike_hessian_equals_fisher_from_spectra_with_parameter_depe
 
     cov = ct.GaussianCovariance(
         f_sky=0.4,
-        pair_ell_ranges={("g", "g"): (10, 25), ("g", "bbh"): (3, 25)},
-        pair_f_sky={("g", "bbh"): 0.2},
+        pair_ell_ranges={("g_*", "g_*"): (10, 25), ("g_*", "bbh_*"): (3, 25)},
+        pair_f_sky={("g_*", "bbh_*"): 0.2},
         footprint_model="nested",
     )
     loglike = ct.gaussian_loglike(noisy_cl_fn, noisy_cl_fn(theta), cov)
@@ -255,15 +256,15 @@ def test_gaussian_loglike_hessian_equals_fisher_from_spectra_with_parameter_depe
 def test_knox_covariance_pair_geometry_matches_per_field_when_inferred(
     cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
-    cov_field = ct.GaussianCovariance(f_sky={"g.0": 0.4, "g.1": 0.3, "bbh": 0.8})
+    cov_field = ct.GaussianCovariance(f_sky={"g_0": 0.4, "g_1": 0.3, "bbh_*": 0.8})
     cov_pair = ct.GaussianCovariance(
         pair_f_sky={
-            ("g.0", "g.0"): 0.4,
-            ("g.0", "g.1"): 0.3,
-            ("g.1", "g.1"): 0.3,
-            ("g.0", "bbh"): 0.4,
-            ("g.1", "bbh"): 0.3,
-            ("bbh", "bbh"): 0.8,
+            ("g_0", "g_0"): 0.4,
+            ("g_0", "g_1"): 0.3,
+            ("g_1", "g_1"): 0.3,
+            ("g_0", "bbh_*"): 0.4,
+            ("g_1", "bbh_*"): 0.3,
+            ("bbh_*", "bbh_*"): 0.8,
         },
         footprint_model="nested",
     )

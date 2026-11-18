@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from typing import (
     Any,
     Callable,
@@ -11,7 +12,6 @@ from typing import (
     Mapping,
     NamedTuple,
     Sequence,
-    TypeVar,
 )
 
 import jax
@@ -25,147 +25,92 @@ from jax.typing import ArrayLike
 from corrtracers.model import Cl
 from corrtracers.params import path_names, select
 
-_V = TypeVar("_V")
-
 
 def _pairs(n_obs: int) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
     """Indices ``(a, b)`` of the unique pairs ``a <= b``, row by row."""
     return np.triu_indices(n_obs)
 
 
-def _is_prefix(key: str, label: str) -> bool:
-    """``key`` is ``label`` or a path prefix of it (``"lsst"`` of ``"lsst.g.0"``)."""
-    return label == key or label.startswith(key + ".")
+def _field_rule(label: str, keys: Iterable[str], setting: str) -> str | None:
+    """The one key of ``keys`` matching ``label`` as a glob, ``None`` if there is none.
 
-
-def _best_key(label: str, keys: Iterable[str]) -> str | None:
-    """The longest of ``keys`` that is a path prefix of ``label``, if any."""
-    matches = [key for key in keys if _is_prefix(key, label)]
-    return max(matches, key=lambda key: len(key)) if matches else None
-
-
-def _parent(key: str) -> str | None:
-    """``key`` without its last path segment (``"lsst.g.5"`` -> ``"lsst.g"``)."""
-    cut = key.rfind(".")
-    return key[:cut] if cut > 0 else None
-
-
-def _check_unknown_keys(
-    keys: Iterable[str], labels: tuple[str, ...], setting_name: str
-) -> None:
-    """Raise ``ValueError`` if any key names an absent label under a present prefix."""
-
-    def present(prefix: str | None) -> bool:
-        return prefix is not None and any(_is_prefix(prefix, lbl) for lbl in labels)
-
-    unknown = sorted(
-        {
-            key
-            for key in keys
-            if key not in labels
-            and present(_parent(key))
-            and not any(_is_prefix(key, lbl) for lbl in labels)
-        }
-    )
-    if unknown:
+    Raises
+    ------
+    ValueError
+        If two or more keys match.
+    """
+    hits = [key for key in keys if fnmatchcase(label, key)]
+    if len(hits) > 1:
         raise ValueError(
-            f"{setting_name} has no observable(s) {unknown}; labels are {labels}"
+            f"{setting} rules {hits} all match observable {label!r}; "
+            "each observable must match at most one rule"
+        )
+    return hits[0] if hits else None
+
+
+def _pair_rule(
+    a: str, b: str, rules: Iterable[tuple[str, str]], setting: str
+) -> tuple[str, str] | None:
+    """The one rule ``(g1, g2)`` matching the unordered pair ``(a, b)``, else ``None``.
+
+    A rule matches if ``a ~ g1`` and ``b ~ g2``, or ``a ~ g2`` and ``b ~ g1``.
+
+    Raises
+    ------
+    ValueError
+        If two or more rules match.
+    """
+    hits = [
+        rule
+        for rule in rules
+        if (fnmatchcase(a, rule[0]) and fnmatchcase(b, rule[1]))
+        or (fnmatchcase(a, rule[1]) and fnmatchcase(b, rule[0]))
+    ]
+    if len(hits) > 1:
+        raise ValueError(
+            f"{setting} rules {hits} all match pair {(a, b)!r}; "
+            "each pair must match at most one rule"
+        )
+    return hits[0] if hits else None
+
+
+def _check_rules_used(keys: Iterable[str], labels: Sequence[str], setting: str) -> None:
+    """Raise if a key of ``keys`` matches none of ``labels``."""
+    unused = [k for k in keys if not any(fnmatchcase(lbl, k) for lbl in labels)]
+    if unused:
+        raise ValueError(
+            f"{setting} rules {unused} match none of the observables {list(labels)}"
         )
 
 
-def _validate_pair_mapping(
-    rules: Mapping[tuple[str, str], _V],
-    labels: tuple[str, ...],
-    setting_name: str,
+def _check_pair_rules_used(
+    rules: Iterable[tuple[str, str]], labels: Sequence[str], setting: str
 ) -> None:
-    """Check key shape, reversed duplicate keys, and unknown keys under present prefixes."""
-    seen_canonical: dict[tuple[str, str], tuple[str, str]] = {}
-    endpoints: list[str] = []
+    """Raise if a pair rule matches none of the unique pairs ``a <= b`` of ``labels``."""
+    unique = [(a, b) for i, a in enumerate(labels) for b in labels[i:]]
+    unused = [
+        rule
+        for rule in rules
+        if not any(_pair_rule(a, b, [rule], setting) for a, b in unique)
+    ]
+    if unused:
+        raise ValueError(f"{setting} rules {unused} match none of the observable pairs")
+
+
+def _validate_pair_mapping(
+    rules: Mapping[tuple[str, str], Any],
+    labels: tuple[str, ...],
+    setting: str,
+) -> None:
+    """Check the ``(str, str)`` key shape, then that every rule matches a pair."""
     for key in rules:
         if (
             not isinstance(key, tuple)
             or len(key) != 2
             or not all(isinstance(k, str) for k in key)
         ):
-            raise ValueError(
-                f"{setting_name} keys must be (str, str) pairs, got {key!r}"
-            )
-        k1, k2 = key
-        endpoints.extend((k1, k2))
-        canon = (k1, k2) if k1 <= k2 else (k2, k1)
-        if canon in seen_canonical:
-            prev = seen_canonical[canon]
-            raise ValueError(
-                f"{setting_name} has duplicate reversed pair keys {prev!r} and {key!r}"
-            )
-        seen_canonical[canon] = key
-    _check_unknown_keys(endpoints, labels, setting_name)
-
-
-def _pair_orientations(
-    rule: tuple[str, str], label_a: str, label_b: str
-) -> list[tuple[int, int]]:
-    """Endpoint specificity tuples ``(len_a, len_b)`` for valid orientations of ``rule``."""
-    k1, k2 = rule
-    orientations: list[tuple[int, int]] = []
-    if _is_prefix(k1, label_a) and _is_prefix(k2, label_b):
-        orientations.append((len(k1), len(k2)))
-    if _is_prefix(k2, label_a) and _is_prefix(k1, label_b):
-        rev = (len(k2), len(k1))
-        if rev not in orientations:
-            orientations.append(rev)
-    return orientations
-
-
-def _dominates(
-    orient_r: list[tuple[int, int]], orient_other: list[tuple[int, int]]
-) -> bool:
-    """True iff every orientation of ``other`` is dominated by some orientation of ``r``."""
-    return all(
-        any(sa >= sa_o and sb >= sb_o for sa, sb in orient_r)
-        for sa_o, sb_o in orient_other
-    )
-
-
-def _best_pair_key(
-    label_a: str,
-    label_b: str,
-    rules: Mapping[tuple[str, str], _V],
-    setting_name: str,
-) -> tuple[str, str] | None:
-    """Winning pair rule for ``(label_a, label_b)`` under product prefix specificity."""
-    matches: list[tuple[tuple[str, str], list[tuple[int, int]]]] = []
-    for key in rules:
-        orient = _pair_orientations(key, label_a, label_b)
-        if orient:
-            matches.append((key, orient))
-    if not matches:
-        return None
-    if len(matches) == 1:
-        return matches[0][0]
-
-    for key, orient in matches:
-        if all(
-            _dominates(orient, other_orient) and not _dominates(other_orient, orient)
-            for other_key, other_orient in matches
-            if other_key != key
-        ):
-            return key
-
-    # Collect maximal (undominated) rules for a clear error message.
-    maximal = [
-        key
-        for key, orient in matches
-        if not any(
-            _dominates(other_orient, orient) and not _dominates(orient, other_orient)
-            for other_key, other_orient in matches
-            if other_key != key
-        )
-    ]
-    raise ValueError(
-        f"{setting_name} has conflicting incomparable rules {maximal} "
-        f"for pair {(label_a, label_b)!r}"
-    )
+            raise ValueError(f"{setting} keys must be (str, str) pairs, got {key!r}")
+    _check_pair_rules_used(rules, labels, setting)
 
 
 def _validate_range_bounds(lo: float, hi: float, context: str) -> tuple[float, float]:
@@ -180,34 +125,36 @@ def _validate_range_bounds(lo: float, hi: float, context: str) -> tuple[float, f
 class GaussianCovariance:
     r"""Sky fractions and multipole ranges for Gaussian-covariance forecasts.
 
-    Both field-level and pair-level rules are resolved against ``Cl.labels``,
-    which are pytree paths of the tracers (``"g.2"``, ``"lsst.g.0"``, ``"cmb"``).
-    A key applies to a label if it is the label or a path prefix of it
-    (``"lsst"`` and ``"lsst.g"`` both cover ``"lsst.g.0"``).
+    Field-level and pair-level rules are resolved against ``Cl.labels`` (the
+    tracer labels, such as ``"g_2"`` or ``"cmb"``) as :func:`fnmatch.fnmatchcase`
+    globs (``"g_*"``, ``"lsst_[01]"``). The rule is strict:
 
-    For pair mappings (``pair_ell_ranges`` and ``pair_f_sky``), keys are symmetric
-    2-tuples ``(prefix_a, prefix_b)``. After accounting for pair symmetry, a
-    matching rule takes precedence over another when it is at least as specific
-    on both endpoints and strictly more specific on at least one. Incomparable
-    matches or reversed duplicate keys raise ``ValueError``.
+    * every observable (or pair) must match **at most one** rule, so an exact
+      label overlapping a glob such as ``"g_*"`` is an error, not an override;
+    * every rule must match **at least one** observable (or pair), so a stale
+      or misspelled rule is an error rather than silently ignored.
+
+    Pair keys are unordered 2-tuples ``(glob_a, glob_b)``: the rule matches the
+    pair ``(a, b)`` if ``a`` matches ``glob_a`` and ``b`` matches ``glob_b``, or
+    the other way round. A reversed duplicate such as ``("g_*", "bbh_*")`` and
+    ``("bbh_*", "g_*")`` therefore matches the same pairs twice and raises.
 
     Parameters
     ----------
     f_sky
-        One value for all observables, a ``{path prefix: f_sky}`` mapping, or
+        One value for all observables, a ``{glob: f_sky}`` mapping, or
         ``None`` when ``pair_f_sky`` covers every observable pair. When a pair
         is not overridden by ``pair_f_sky``, it falls back to the smaller of its
         two observables' ``f_sky`` values.
     ell_ranges
-        ``{key: (ell_min, ell_max)}``, inclusive, keyed by observable label
-        (``"g.2"``) or path prefix (``"g"``). An observable uses the range of
-        its longest matching key, else every multipole. Keys under a prefix
-        absent from ``Cl.labels`` are ignored.
+        ``{glob: (ell_min, ell_max)}``, inclusive, keyed by observable label
+        glob. An observable uses the range of its matching key, else every
+        multipole.
     pair_ell_ranges
-        ``{(key_a, key_b): (ell_min, ell_max)}``, inclusive, overriding the
+        ``{(glob_a, glob_b): (ell_min, ell_max)}``, inclusive, overriding the
         field-level ``ell_ranges`` intersection for matching observable pairs.
     pair_f_sky
-        ``{(key_a, key_b): f_sky}``, overriding the field-level ``min(f_a, f_b)``
+        ``{(glob_a, glob_b): f_sky}``, overriding the field-level ``min(f_a, f_b)``
         sky fraction for matching observable pairs. Requires
         ``footprint_model="nested"`` to be specified explicitly.
     footprint_model
@@ -253,10 +200,10 @@ class GaussianCovariance:
                     f"f_sky must be finite and in (0, 1], got {self.f_sky}"
                 )
             return [val] * len(labels)
-        _check_unknown_keys(self.f_sky, labels, "f_sky")
+        _check_rules_used(self.f_sky, labels, "f_sky")
         out: list[float | None] = []
         for lbl in labels:
-            key = _best_key(lbl, self.f_sky)
+            key = _field_rule(lbl, self.f_sky, "f_sky")
             out.append(None if key is None else float(self.f_sky[key]))
         return out
 
@@ -285,9 +232,7 @@ class GaussianCovariance:
         missing_pairs: list[tuple[str, str]] = []
         for i in range(n_obs):
             for j in range(i, n_obs):
-                key = _best_pair_key(
-                    labels[i], labels[j], self.pair_f_sky, "pair_f_sky"
-                )
+                key = _pair_rule(labels[i], labels[j], self.pair_f_sky, "pair_f_sky")
                 if key is not None:
                     val = float(self.pair_f_sky[key])
                 else:
@@ -322,12 +267,12 @@ class GaussianCovariance:
         return overlap / np.outer(f_pair, f_pair)
 
     def resolve_ell_ranges(self, labels: tuple[str, ...]) -> list[tuple[float, float]]:
-        """``(ell_min, ell_max)`` of each observable: longest matching key, else all."""
-        _check_unknown_keys(self.ell_ranges, labels, "ell_ranges")
+        """``(ell_min, ell_max)`` of each observable: its one matching key, else all."""
+        _check_rules_used(self.ell_ranges, labels, "ell_ranges")
         everything = (-np.inf, np.inf)
         ranges: list[tuple[float, float]] = []
         for lbl in labels:
-            key = _best_key(lbl, self.ell_ranges)
+            key = _field_rule(lbl, self.ell_ranges, "ell_ranges")
             if key is None:
                 ranges.append(everything)
             else:
@@ -347,7 +292,7 @@ class GaussianCovariance:
             lo_i, hi_i = field_ranges[i]
             for j in range(i, n_obs):
                 lo_j, hi_j = field_ranges[j]
-                key = _best_pair_key(
+                key = _pair_rule(
                     labels[i], labels[j], self.pair_ell_ranges, "pair_ell_ranges"
                 )
                 if key is not None:
@@ -456,16 +401,14 @@ def observable_mask(
 ) -> npt.NDArray[np.bool_]:
     """Boolean ``(n_obs,)``: the labels matching the ``observables`` globs.
 
-    ``None`` keeps every label; a glob set matching none of them raises
+    ``None`` keeps every label; a glob that matches no label raises
     ``ValueError``.
     """
     if observables is None:
         return np.ones(len(labels), dtype=bool)
     globs = (observables,) if isinstance(observables, str) else tuple(observables)
-    keep = select(labels, *globs)
-    if not keep.any():
-        raise ValueError(f"observables {globs} match none of the labels {labels}")
-    return keep
+    _check_rules_used(globs, labels, "observables")
+    return select(labels, *globs)
 
 
 class Jacobian(NamedTuple):
