@@ -40,12 +40,14 @@ def tracer_zoo(z: npt.NDArray, nz: npt.NDArray) -> dict[str, ct.Tracer]:
     bias = ct.bias.Linear(1.5)
     return {
         "galaxies": ct.galaxy_clustering(
-            z, nz, bias, rsd=True, magnification=0.3, png=2.0
+            "galaxies", z, nz, bias, rsd=True, magnification=0.3, png=2.0
         ),
-        "distance": ct.gw_cbc_clustering(dl, ndl, bias, rsd=True, magnification=0.2),
-        "shear": ct.weak_lensing(z, nz),
-        "cmb": ct.cmb_lensing(),
-        "velocity": ct.peculiar_velocity(z, nz),
+        "distance": ct.gw_cbc_clustering(
+            "distance", dl, ndl, bias, rsd=True, magnification=0.2
+        ),
+        "shear": ct.weak_lensing("shear", z, nz),
+        "cmb": ct.cmb_lensing("cmb"),
+        "velocity": ct.peculiar_velocity("velocity", z, nz),
     }
 
 
@@ -67,7 +69,7 @@ def test_galaxy_clustering_switches_give_sorted_enabled_terms(
     switches: dict[str, bool | float],
     expected: tuple[str, ...],
 ) -> None:
-    tracer = ct.galaxy_clustering(z, nz, ct.bias.Linear(1.5), **switches)
+    tracer = ct.galaxy_clustering("g", z, nz, ct.bias.Linear(1.5), **switches)
     assert tracer.terms == expected
 
 
@@ -75,7 +77,7 @@ def test_galaxy_clustering_without_any_term_raises(
     z: npt.NDArray, nz: npt.NDArray
 ) -> None:
     with pytest.raises(ValueError, match="at least one term"):
-        ct.galaxy_clustering(z, nz, ct.bias.Linear(1.5), density=False)
+        ct.galaxy_clustering("g", z, nz, ct.bias.Linear(1.5), density=False)
 
 
 @pytest.mark.parametrize("name", TRACER_NAMES)
@@ -163,10 +165,10 @@ def test_gw_cbc_clustering_area_deg2_damps_all_term_ell_factors() -> None:
     dl = np.geomspace(100.0, 3.0e4, 500)
     ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
     undamped = ct.gw_cbc_clustering(
-        dl, ndl, ct.bias.Linear(2.0), rsd=True, magnification=0.2
+        "u", dl, ndl, ct.bias.Linear(2.0), rsd=True, magnification=0.2
     )
     damped = ct.gw_cbc_clustering(
-        dl, ndl, ct.bias.Linear(2.0), rsd=True, magnification=0.2, area_deg2=20.0
+        "d", dl, ndl, ct.bias.Linear(2.0), rsd=True, magnification=0.2, area_deg2=20.0
     )
     ell = 10.0
     # Reference B_10 for ΔΩ = 20 deg^2 (0.006092348395734171 sr, ell_d^2 = 913.9882480851958).
@@ -183,7 +185,7 @@ def test_gw_cbc_clustering_non_positive_area_deg2_raises(area_deg2: float) -> No
     dl = np.geomspace(100.0, 3.0e4, 500)
     ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
     with pytest.raises(ValueError, match="area_deg2"):
-        ct.gw_cbc_clustering(dl, ndl, ct.bias.Linear(2.0), area_deg2=area_deg2)
+        ct.gw_cbc_clustering("gw", dl, ndl, ct.bias.Linear(2.0), area_deg2=area_deg2)
 
 
 def test_galaxy_clustering_rsd_window_is_negative_where_selection_is_positive(
@@ -220,7 +222,7 @@ class UnknownTerm(ct.NumberCounts):
 def model_of() -> Callable[[ct.Tracer], ct.Model]:
     def factory(tracer: ct.Tracer) -> ct.Model:
         return ct.Model(
-            {"g": tracer},
+            [tracer],
             [10, 20],
             make_cosmology,
             ct.Limber(n_chi=64, n_k=64, zmax=3.0),
@@ -236,7 +238,7 @@ def test_model_tracer_window_keys_differing_from_terms_raises(
     nz: npt.NDArray,
     model_of: Callable[[ct.Tracer], ct.Model],
 ) -> None:
-    tracer = MissingWindow(z, nz, ct.bias.Linear(1.5), rsd=True)
+    tracer = MissingWindow("g", z, nz, ct.bias.Linear(1.5), rsd=True)
     with pytest.raises(ValueError, match=r"windows\(\) returned keys"):
         model_of(tracer)
 
@@ -246,7 +248,7 @@ def test_model_tracer_term_missing_from_table_raises(
     nz: npt.NDArray,
     model_of: Callable[[ct.Tracer], ct.Model],
 ) -> None:
-    tracer = UnknownTerm(z, nz, ct.bias.Linear(1.5))
+    tracer = UnknownTerm("g", z, nz, ct.bias.Linear(1.5))
     with pytest.raises(ValueError, match="mystery"):
         model_of(tracer)
 
@@ -257,7 +259,7 @@ def test_cl_derivative_wrt_slope_and_bphi_is_finite_and_nonzero(
     model_of: Callable[[ct.Tracer], ct.Model],
 ) -> None:
     tracer = ct.galaxy_clustering(
-        z, nz, ct.bias.Linear(1.5), magnification=0.3, png=2.0
+        "g", z, nz, ct.bias.Linear(1.5), magnification=0.3, png=2.0
     )
     model = model_of(tracer)
     params = {**model.default_params(), "fNL": 1.0}

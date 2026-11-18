@@ -12,11 +12,11 @@ import numpy as np
 import numpy.typing as npt
 from cosmograd import Perturbations
 from jax import Array
-from jax.tree_util import register_dataclass, tree_flatten_with_path
+from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from corrtracers.integrate.base import Integrator
-from corrtracers.params import format_path
+from corrtracers.params import check_label
 from corrtracers.terms import TERMS
 from corrtracers.tracers.base import Tracer
 from corrtracers.transfers import LinearFields, linear_fields
@@ -40,7 +40,7 @@ class Cl:
     ells
         ``(n_ell,)`` multipoles.
     labels
-        Observable labels such as ``"g.0"`` (static).
+        Observable labels such as ``"lsst_0"`` (static).
     """
 
     signal: Array
@@ -59,12 +59,8 @@ class Cl:
         return self.total[:, self.labels.index(a), self.labels.index(b)]
 
 
-def _is_tracer(node: Any) -> bool:
-    return isinstance(node, Tracer)
-
-
 def _flatten_slots(
-    labels: Sequence[str], observables: Sequence[Tracer]
+    observables: Sequence[Tracer],
 ) -> tuple[tuple[str, ...], npt.NDArray, tuple[str, ...]]:
     """Slots (one per tracer term) of the observables, in observable order.
 
@@ -75,31 +71,35 @@ def _flatten_slots(
     obs
         Observable index of each slot (sorted).
     slot_labels
-        Slot labels such as ``"g.3.rsd"``.
+        Slot labels such as ``"lsst_3.rsd"``.
     """
     terms: list[str] = []
     obs: list[int] = []
     slot_labels: list[str] = []
-    for i, (label, tracer) in enumerate(zip(labels, observables)):
+    for i, tracer in enumerate(observables):
         for name in tracer.terms:
             terms.append(name)
             obs.append(i)
-            slot_labels.append(f"{label}.{name}")
+            slot_labels.append(f"{tracer.label}.{name}")
     return tuple(terms), np.asarray(obs, dtype=int), tuple(slot_labels)
 
 
-def _split_terms(tracers: Any) -> Any:
+def _slot_label(label: str, term: str) -> str:
+    """Internal label of a slot tracer; dots are not valid in labels."""
+    return f"{label}__{term}"
+
+
+def _split_terms(tracers: Sequence[Tracer]) -> list[Tracer]:
     """One noiseless, single-term tracer per slot, in slot order.
 
-    Each tracer becomes ``{name: tracer}`` with its terms in (sorted) key order,
-    which is the order ``tree_flatten`` visits them, so slot ``k`` of a model
-    over the result is slot ``k`` of a model over ``tracers``.
+    Slot ``k`` of a model over the result is slot ``k`` of a model over
+    ``tracers``. Each is labelled ``"{label}__{term}"``.
     """
-    return jax.tree.map(
-        lambda t: {name: t.only(name) for name in t.terms},
-        tracers,
-        is_leaf=_is_tracer,
-    )
+    return [
+        replace(t.only(name), label=_slot_label(t.label, name))
+        for t in tracers
+        for name in t.terms
+    ]
 
 
 #: A window may reach this fraction of its maximum at ``zmax`` before the model objects.
@@ -135,11 +135,10 @@ class Model:
     Parameters
     ----------
     tracers
-        Any pytree whose leaves are :class:`~corrtracers.Tracer` (for example
-        ``{"lsst": [g0, g1], "cmb": kappa}``). Observables are labelled by the
-        leaf's path (``"lsst.0"``, ``"cmb"``) and ordered as ``tree_flatten``
-        visits them (dict keys sorted), so the layout does not depend on
-        insertion order. A bare ``Tracer`` has no path and is rejected.
+        Sequence of :class:`~corrtracers.Tracer`, for example ``[g0, g1, kappa]``.
+        Each carries a unique ``label`` (``"lsst_0"``, ``"cmb"``) that names the
+        observable and keys its entry in ``params["tracers"]``. Observables are
+        ordered as in the sequence. Slot labels are ``"lsst_0.density"``.
     ells
         Multipoles.
     cosmology
@@ -161,7 +160,7 @@ class Model:
 
     def __init__(
         self,
-        tracers: Any,
+        tracers: Sequence[Tracer],
         ells: Any,
         cosmology: Callable[[Mapping[str, ArrayLike]], Perturbations],
         integrator: Integrator,
@@ -175,27 +174,25 @@ class Model:
                 "corrtracers requires 64-bit precision; call "
                 "`jax.config.update('jax_enable_x64', True)` before building a Model."
             )
-        self.tracers = tracers
+        self.tracers = tuple(tracers)
         self.ells = np.asarray(ells, dtype=float)
         self.cosmology = cosmology
         self.integrator = integrator
         self.fiducial = dict(fiducial)
 
-        leaves, self._treedef = tree_flatten_with_path(tracers, is_leaf=_is_tracer)
-        if not leaves:
+        if not self.tracers:
             raise ValueError("tracers must contain at least one Tracer")
-        self.labels = tuple(format_path(path).lstrip(".") for path, _ in leaves)
-        for label, (_, leaf) in zip(self.labels, leaves):
-            if not isinstance(leaf, Tracer):
+        for t in self.tracers:
+            if not isinstance(t, Tracer):
                 raise TypeError(
-                    f"tracers leaf {label!r} must be a Tracer, got {type(leaf).__name__}"
+                    f"tracers must be Tracer instances, got {type(t).__name__}"
                 )
-        if not all(self.labels):
-            raise ValueError(
-                "a Tracer needs a path to label it; wrap it, e.g. {'cmb': tracer}"
-            )
-        self._observables = [leaf for _, leaf in leaves]
-        for label, tracer in zip(self.labels, self._observables):
+            check_label(t.label)
+        self.labels = tuple(t.label for t in self.tracers)
+        duplicates = sorted({x for x in self.labels if self.labels.count(x) > 1})
+        if duplicates:
+            raise ValueError(f"duplicate tracer labels: {duplicates}")
+        for label, tracer in zip(self.labels, self.tracers):
             if not tracer.terms:
                 raise ValueError(f"tracer {label!r} has no terms")
             unknown = sorted(set(tracer.terms) - set(TERMS))
@@ -204,10 +201,8 @@ class Model:
                     f"tracer {label!r} has terms {unknown} missing from corrtracers.terms.TERMS"
                 )
 
-        self.slot_terms, self.slot_obs, self.slot_labels = _flatten_slots(
-            self.labels, self._observables
-        )
-        self._terms = tuple(t.terms for t in self._observables)
+        self.slot_terms, self.slot_obs, self.slot_labels = _flatten_slots(self.tracers)
+        self._terms = tuple(t.terms for t in self.tracers)
 
         self.k_range = k_range
         self.chi_range = self._chi_range()
@@ -218,10 +213,10 @@ class Model:
     def _check_term_keys(self) -> None:
         """Raise if a tracer's ``windows``, ``ell_factors`` or ``transfers`` keys differ from its ``terms``."""
         cosmology = self.cosmology(self.fiducial)
-        fiducial_tracers = self._treedef.flatten_up_to(self.default_params()["tracers"])
+        fiducial_tracers = self._tracer_params(self.default_params())
         chi = jnp.linspace(*self.chi_range, 8)
         k = jnp.geomspace(*self.k_range, 8)
-        for label, t, p in zip(self.labels, self._observables, fiducial_tracers):
+        for label, t, p in zip(self.labels, self.tracers, fiducial_tracers):
             outputs = {
                 "windows": jax.eval_shape(lambda: t.windows(chi, cosmology, p, 0.0)),
                 "ell_factors": jax.eval_shape(lambda: t.ell_factors(2.0, p)),
@@ -242,8 +237,8 @@ class Model:
         r"""Raise if a window has not vanished at ``zmax`` at the fiducial cosmology."""
         cosmology = self.cosmology(self.fiducial)
         chi = jnp.geomspace(*self.chi_range, 512)
-        fiducial_tracers = self._treedef.flatten_up_to(self.default_params()["tracers"])
-        for label, t, p in zip(self.labels, self._observables, fiducial_tracers):
+        fiducial_tracers = self._tracer_params(self.default_params())
+        for label, t, p in zip(self.labels, self.tracers, fiducial_tracers):
             windows = t.windows(chi, cosmology, p, 1.0)
             for name in t.terms:
                 w = np.abs(np.asarray(windows[name]))
@@ -266,20 +261,30 @@ class Model:
         return {
             "cosmo": dict(self.fiducial),
             "fNL": 0.0,
-            "tracers": jax.tree.map(
-                lambda t: t.default_params(), self.tracers, is_leaf=_is_tracer
-            ),
+            "tracers": {t.label: t.default_params() for t in self.tracers},
         }
+
+    def _tracer_params(self, params: Mapping[str, Any]) -> list[Any]:
+        """Per-tracer entries of ``params["tracers"]``, in tracer order."""
+        entries = params["tracers"]
+        missing = [x for x in self.labels if x not in entries]
+        extra = sorted(set(entries) - set(self.labels))
+        if missing or extra:
+            raise KeyError(
+                f"params['tracers'] must be keyed by the tracer labels "
+                f"{list(self.labels)}; missing {missing}, unexpected {extra}"
+            )
+        return [entries[x] for x in self.labels]
 
     def cl(self, params: Mapping[str, Any]) -> Cl:
         """Angular spectra for ``params`` (pure; jit/grad/vmap-safe)."""
         cosmology = self.cosmology(params["cosmo"])
         ells = jnp.asarray(self.ells)
 
-        tracer_params = self._treedef.flatten_up_to(params["tracers"])
+        tracer_params = self._tracer_params(params)
         noise = [
             t.noise_spectrum(ells, cosmology, p)
-            for t, p in zip(self._observables, tracer_params)
+            for t, p in zip(self.tracers, tracer_params)
         ]
 
         fnl = params["fNL"]
@@ -288,13 +293,13 @@ class Model:
         def windows(chi: Array) -> list[Array]:
             return [
                 _supported_windows(t, chi, edge, cosmology, p, fnl)
-                for t, p in zip(self._observables, tracer_params)
+                for t, p in zip(self.tracers, tracer_params)
             ]
 
         def transfers(fields: LinearFields) -> list[Array]:
             return [
                 jnp.stack([out[name] for name in t.terms])
-                for t in self._observables
+                for t in self.tracers
                 for out in [t.transfers(fields, cosmology)]
             ]
 
@@ -319,7 +324,7 @@ class Model:
     def _ell_factors(self, tracer_params: Sequence[Any], ells: Array) -> Array:
         r"""The terms' :math:`\ell` factors, ``(n_ell, n_slots)`` in slot order."""
         columns = []
-        for t, p in zip(self._observables, tracer_params):
+        for t, p in zip(self.tracers, tracer_params):
             factors = jax.vmap(lambda ell, t=t, p=p: t.ell_factors(ell, p))(ells)
             columns += [factors[name] for name in t.terms]
         return jnp.stack(columns, axis=1)
@@ -345,12 +350,11 @@ class Model:
 
     def _slot_params(self, params: Mapping[str, Any]) -> dict:
         """``params`` with each tracer's entry repeated once per term."""
-        split = jax.tree.map(
-            lambda t, p: {name: p for name in t.terms},
-            self.tracers,
-            params["tracers"],
-            is_leaf=_is_tracer,
-        )
+        split = {
+            _slot_label(t.label, name): p
+            for t, p in zip(self.tracers, self._tracer_params(params))
+            for name in t.terms
+        }
         return {**params, "tracers": split}
 
     def cl_slots(self, params: Mapping[str, Any]) -> Cl:
@@ -381,7 +385,7 @@ class Model:
         Cl
             ``signal`` of shape ``(n_ell, n_slots, n_slots)``, zero ``noise`` of
             shape ``(n_ell, n_slots)`` and ``labels`` equal to
-            :attr:`slot_labels` (``"g.3.terms.rsd"``). Select slots by glob
+            :attr:`slot_labels` (``"lsst_3.rsd"``). Select slots by glob
             with :func:`corrtracers.select`.
         """
         cl = self._slot_model.cl(self._slot_params(params))

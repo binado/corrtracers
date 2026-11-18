@@ -20,14 +20,14 @@ def gaussian_nz(z0: float, sigma: float) -> npt.NDArray:
     return np.exp(-0.5 * ((Z - z0) / sigma) ** 2)
 
 
-def tracers(sigma_z: float = 0.1) -> dict[str, ct.Tracer]:
-    return {
-        "g": ct.galaxy_clustering(
-            Z, gaussian_nz(0.8, sigma_z), ct.bias.Linear(1.5), rsd=True
+def tracers(sigma_z: float = 0.1) -> list[ct.Tracer]:
+    return [
+        ct.galaxy_clustering(
+            "g", Z, gaussian_nz(0.8, sigma_z), ct.bias.Linear(1.5), rsd=True
         ),
-        "v": ct.peculiar_velocity(Z, gaussian_nz(0.3, 0.1)),
-        "cmb": ct.cmb_lensing(),
-    }
+        ct.peculiar_velocity("v", Z, gaussian_nz(0.3, 0.1)),
+        ct.cmb_lensing("cmb"),
+    ]
 
 
 def model(integrator: str, ells: npt.ArrayLike, sigma_z: float = 0.1) -> ct.Model:

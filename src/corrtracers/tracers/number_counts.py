@@ -26,7 +26,7 @@ from corrtracers.tracers.base import (
 @partial(
     register_dataclass,
     data_fields=["z", "nz", "bias", "noise"],
-    meta_fields=["density", "rsd", "magnification", "png"],
+    meta_fields=["label", "density", "rsd", "magnification", "png"],
 )
 @dataclass(frozen=True)
 class NumberCounts(Tracer):
@@ -40,6 +40,8 @@ class NumberCounts(Tracer):
 
     Parameters
     ----------
+    label
+        Unique observable label (letters, digits, underscores), e.g. ``"lsst_0"``.
     z, nz
         Redshift grid and normalised distribution.
     bias
@@ -57,6 +59,7 @@ class NumberCounts(Tracer):
         included (``None`` drops it); the runtime parameter is ``p["bphi"]``.
     """
 
+    label: str
     z: ArrayLike
     nz: ArrayLike
     bias: Bias

@@ -16,7 +16,7 @@ from corrtracers.noise import Noise
 from corrtracers.tracers.base import Tracer, nz_selection
 
 
-@partial(register_dataclass, data_fields=["noise"], meta_fields=["z_source"])
+@partial(register_dataclass, data_fields=["noise"], meta_fields=["label", "z_source"])
 @dataclass(frozen=True)
 class CMBLensing(Tracer):
     r"""CMB lensing convergence :math:`\kappa` with a static source redshift ``z_source``.
@@ -30,12 +30,15 @@ class CMBLensing(Tracer):
 
     Parameters
     ----------
+    label
+        Unique observable label (letters, digits, underscores), e.g. ``"lsst_0"``.
     z_source
         Source-plane redshift (static).
     noise
         Optional convergence reconstruction noise.
     """
 
+    label: str
     z_source: float = 1090.0
     noise: Noise | None = None
 
@@ -65,7 +68,7 @@ class CMBLensing(Tracer):
         return {"lensing": -ell * (ell + 1.0)}
 
 
-@partial(register_dataclass, data_fields=["z", "nz", "noise"], meta_fields=[])
+@partial(register_dataclass, data_fields=["z", "nz", "noise"], meta_fields=["label"])
 @dataclass(frozen=True)
 class WeakLensing(Tracer):
     r"""Galaxy weak-lensing shear (E mode) for sources with ``n(z)``.
@@ -77,12 +80,15 @@ class WeakLensing(Tracer):
 
     Parameters
     ----------
+    label
+        Unique observable label (letters, digits, underscores), e.g. ``"lsst_0"``.
     z, nz
         Redshift grid and normalised distribution.
     noise
         Typically :class:`~corrtracers.noise.Shape`.
     """
 
+    label: str
     z: ArrayLike
     nz: ArrayLike
     noise: Noise | None = None

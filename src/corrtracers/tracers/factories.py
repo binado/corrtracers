@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from corrtracers.bias import Bias
 from corrtracers.noise import Noise, VelocityShot
+from corrtracers.params import check_label
 from corrtracers.tracers.base import normalise_nz
 from corrtracers.tracers.distance_counts import DistanceCounts
 from corrtracers.tracers.lensing import CMBLensing, WeakLensing
@@ -25,6 +26,7 @@ def _require_term(
 
 
 def galaxy_clustering(
+    label: str,
     z,
     nz,
     bias: Bias,
@@ -39,6 +41,8 @@ def galaxy_clustering(
 
     Parameters
     ----------
+    label
+        Unique observable label (see :func:`~corrtracers.params.check_label`).
     z, nz
         Redshift grid and (unnormalised) distribution; normalised to
         :math:`\int n\, dz = 1` here.
@@ -55,9 +59,11 @@ def galaxy_clustering(
     noise
         Optional noise spectrum.
     """
+    check_label(label)
     _require_term(density, rsd, magnification, png)
     z, nz = normalise_nz(z, nz)
     return NumberCounts(
+        label,
         z,
         nz,
         bias,
@@ -70,6 +76,7 @@ def galaxy_clustering(
 
 
 def gw_cbc_clustering(
+    label: str,
     dl,
     ndl,
     bias: Bias,
@@ -85,6 +92,8 @@ def gw_cbc_clustering(
 
     Parameters
     ----------
+    label
+        Unique observable label.
     dl, ndl
         Luminosity-distance grid in Mpc (increasing) and (unnormalised)
         distribution; normalised to :math:`\int n\, dd_L = 1` here.
@@ -96,11 +105,13 @@ def gw_cbc_clustering(
         :math:`\exp(-\ell(\ell+1)/\ell_d^2)` with
         :math:`\ell_d = \pi^{3/4}/\sqrt{\Delta\Omega}`.
     """
+    check_label(label)
     _require_term(density, rsd, magnification, png)
     if area_deg2 is not None and area_deg2 <= 0:
         raise ValueError("area_deg2 must be positive")
     dl, ndl = normalise_nz(dl, ndl)
     return DistanceCounts(
+        label,
         dl,
         ndl,
         bias,
@@ -113,18 +124,25 @@ def gw_cbc_clustering(
     )
 
 
-def weak_lensing(z, nz, *, noise: Noise | None = None) -> WeakLensing:
+def weak_lensing(label: str, z, nz, *, noise: Noise | None = None) -> WeakLensing:
     r"""Galaxy weak-lensing shear (E mode) for sources with ``n(z)``."""
+    check_label(label)
     z, nz = normalise_nz(z, nz)
-    return WeakLensing(z, nz, noise=noise)
+    return WeakLensing(label, z, nz, noise=noise)
 
 
-def cmb_lensing(z_source: float = 1090.0, *, noise: Noise | None = None) -> CMBLensing:
+def cmb_lensing(
+    label: str, z_source: float = 1090.0, *, noise: Noise | None = None
+) -> CMBLensing:
     r"""CMB lensing convergence for a single source plane at ``z_source``."""
-    return CMBLensing(z_source=z_source, noise=noise)
+    check_label(label)
+    return CMBLensing(label, z_source=z_source, noise=noise)
 
 
-def peculiar_velocity(z, nz, *, noise: VelocityShot | None = None) -> PeculiarVelocity:
+def peculiar_velocity(
+    label: str, z, nz, *, noise: VelocityShot | None = None
+) -> PeculiarVelocity:
     r"""Radial peculiar velocities of sources with redshift distribution ``n(z)``."""
+    check_label(label)
     z, nz = normalise_nz(z, nz)
-    return PeculiarVelocity(z, nz, noise=noise)
+    return PeculiarVelocity(label, z, nz, noise=noise)

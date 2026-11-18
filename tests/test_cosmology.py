@@ -92,9 +92,9 @@ def test_png_curvature_normalization_and_previous_expression():
 @pytest.mark.parametrize("z_source", [2.0, 1090.0, 1500.0])
 def test_cmb_source_plane_and_support(z_source):
     cosmology = make_cosmology(FIDUCIAL)
-    tracer = ct.cmb_lensing(z_source=z_source)
+    tracer = ct.cmb_lensing("cmb", z_source=z_source)
     model = ct.Model(
-        {"cmb": tracer},
+        [tracer],
         [10],
         make_cosmology,
         ct.Limber(n_chi=64, zmax=z_source),
@@ -161,10 +161,10 @@ def test_native_factory_passthrough_defaults_slots_and_vmap():
 
     z = np.linspace(0.01, 2, 200)
     tracer = ct.galaxy_clustering(
-        z, np.exp(-(((z - 0.8) / 0.2) ** 2)), ct.bias.Linear(1.5), png=2.0
+        "g", z, np.exp(-(((z - 0.8) / 0.2) ** 2)), ct.bias.Linear(1.5), png=2.0
     )
     model = ct.Model(
-        {"g": tracer},
+        [tracer],
         [10, 30],
         factory,
         ct.Limber(n_chi=128, n_k=128, zmax=2.5),

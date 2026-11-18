@@ -41,6 +41,7 @@ class Tracer:
     The spectrum of a term is :math:`L(\ell)\, T(k) \int d\chi\, W(\chi)\, j_\ell^{(n)}(k\chi)`.
     """
 
+    label: str
     noise: Any
     # Declares the dataclass contract to type checkers (e.g. for `dataclasses.replace`).
     __dataclass_fields__: ClassVar[dict[str, Field[Any]]]

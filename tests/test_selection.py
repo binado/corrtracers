@@ -34,7 +34,7 @@ def galaxy_bin() -> TracerFactory:
     nz = np.exp(-0.5 * ((z - 1.0) / 0.5) ** 2) * lognormal_bin_probability(
         z, 0.9, 1.0, 0.05
     )
-    return lambda cosmology: ct.galaxy_clustering(z, nz, ct.bias.Linear(1.5))
+    return lambda cosmology: ct.galaxy_clustering("g", z, nz, ct.bias.Linear(1.5))
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def distance_bin() -> TracerFactory:
             cosmology.background.comoving_distance(jnp.array([0.9, 1.0]))
         )
         ndl = lognormal_bin_probability(dl, *dl_edges, 0.03)
-        return ct.gw_cbc_clustering(dl, ndl, ct.bias.Linear(1.5))
+        return ct.gw_cbc_clustering("gw", dl, ndl, ct.bias.Linear(1.5))
 
     return factory
 
