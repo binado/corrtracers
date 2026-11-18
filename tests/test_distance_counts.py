@@ -79,8 +79,8 @@ def ndl(
 def make_distance_tracer(
     dl: npt.NDArray, ndl: Callable[[npt.NDArray], npt.NDArray]
 ) -> DistanceFactory:
-    def factory(**terms: bool | float) -> ct.DistanceCounts:
-        return ct.gw_cbc_clustering(dl, ndl(dl), ct.bias.Linear(2.0), **terms)
+    def factory(label: str = "gw_0", **terms: bool | float) -> ct.DistanceCounts:
+        return ct.gw_cbc_clustering(label, dl, ndl(dl), ct.bias.Linear(2.0), **terms)
 
     return factory
 
@@ -93,13 +93,13 @@ def redshift_twin(
 ) -> ct.NumberCounts:
     r"""``NumberCounts`` with :math:`n(z) = n(d_L(z))\, dd_L/dz` frozen at the fiducial."""
     nz = ndl(fiducial_dl_of_z) * np.gradient(fiducial_dl_of_z, z)
-    return ct.galaxy_clustering(z, nz, ct.bias.Linear(2.0))
+    return ct.galaxy_clustering("nc_0", z, nz, ct.bias.Linear(2.0))
 
 
 @pytest.fixture
 def galaxies(z: npt.NDArray) -> ct.NumberCounts:
     return ct.galaxy_clustering(
-        z, np.exp(-0.5 * ((z - 0.8) / 0.05) ** 2), ct.bias.Linear(1.5)
+        "g_0", z, np.exp(-0.5 * ((z - 0.8) / 0.05) ** 2), ct.bias.Linear(1.5)
     )
 
 
@@ -112,13 +112,8 @@ def model(
     redshift_twin: ct.NumberCounts,
 ) -> ct.Model:
     """Galaxies, the distance tracer and its fiducial redshift-space twin."""
-    tracers = {
-        "g": [galaxies],
-        "gw": [make_distance_tracer()],
-        "nc": [redshift_twin],
-    }
     return ct.Model(
-        tracers,
+        [galaxies, make_distance_tracer(), redshift_twin],
         ells,
         cosmology,
         ct.Limber(n_chi=2048, zmax=3.0),
@@ -130,8 +125,8 @@ def model(
 @pytest.mark.parametrize(
     ("distance_pair", "twin_pair"),
     [
-        (("gw.0", "gw.0"), ("nc.0", "nc.0")),
-        (("g.0", "gw.0"), ("g.0", "nc.0")),
+        (("gw_0", "gw_0"), ("nc_0", "nc_0")),
+        (("g_0", "gw_0"), ("g_0", "nc_0")),
     ],
     ids=["auto", "cross"],
 )
@@ -179,7 +174,7 @@ def test_distance_counts_h_derivative_differs_from_redshift_twin(
 
     def cross(p: dict) -> jax.Array:
         cl = model.cl(p)
-        return jnp.stack([cl["g.0", "gw.0"], cl["g.0", "nc.0"]])
+        return jnp.stack([cl["g_0", "gw_0"], cl["g_0", "nc_0"]])
 
     jac = jax.jit(jax.jacfwd(cross))(model.default_params())
     d_gw, d_twin = np.asarray(jac["cosmo"]["h"])
@@ -187,7 +182,7 @@ def test_distance_counts_h_derivative_differs_from_redshift_twin(
 
 
 def test_distance_counts_h_derivative_is_finite(model: ct.Model) -> None:
-    jac = jax.jit(jax.jacfwd(lambda p: model.cl(p)["g.0", "gw.0"]))(
+    jac = jax.jit(jax.jacfwd(lambda p: model.cl(p)["g_0", "gw_0"]))(
         model.default_params()
     )
     assert np.all(np.isfinite(np.asarray(jac["cosmo"]["h"])))
@@ -200,7 +195,7 @@ def test_model_chi_range_equals_comoving_distances_of_integrator_redshifts(
     galaxies: ct.NumberCounts,
 ) -> None:
     model = ct.Model(
-        {"g": [galaxies]},
+        [galaxies],
         ells,
         cosmology,
         ct.Limber(zmin=1e-2, zmax=3.0),
@@ -224,7 +219,7 @@ def test_model_window_unfinished_at_zmax_raises(
     tracers = {"galaxies": galaxies, "distance": make_distance_tracer()}
     with pytest.raises(ValueError, match="raise the integrator's zmax"):
         ct.Model(
-            {"x": tracers[tracer_name]},
+            [tracers[tracer_name]],
             ells,
             cosmology,
             ct.Limber(zmax=0.9),
@@ -240,7 +235,7 @@ def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
 ) -> None:
     tracer = make_distance_tracer(rsd=True, magnification=0.3)
     model = ct.Model(
-        {"gw": [tracer]},
+        [tracer],
         ells,
         cosmology,
         ct.Limber(n_chi=1024, zmax=3.0),
@@ -248,7 +243,7 @@ def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
         k_range=K_RANGE,
     )
     cl = jax.jit(model.cl)(model.default_params())
-    assert np.all(np.asarray(cl["gw.0", "gw.0"]) > 0)
+    assert np.all(np.asarray(cl["gw_0", "gw_0"]) > 0)
 
 
 def test_gw_cbc_clustering_area_deg2_damps_signal_only(
@@ -259,12 +254,12 @@ def test_gw_cbc_clustering_area_deg2_damps_signal_only(
     ndl: Callable[[npt.NDArray], npt.NDArray],
 ) -> None:
     noise = ct.noise.Shot(n_bar=1e5)
-    undamped = ct.gw_cbc_clustering(dl, ndl(dl), ct.bias.Linear(2.0), noise=noise)
+    undamped = ct.gw_cbc_clustering("u", dl, ndl(dl), ct.bias.Linear(2.0), noise=noise)
     damped = ct.gw_cbc_clustering(
-        dl, ndl(dl), ct.bias.Linear(2.0), noise=noise, area_deg2=25.0
+        "d", dl, ndl(dl), ct.bias.Linear(2.0), noise=noise, area_deg2=25.0
     )
     model = ct.Model(
-        {"g": galaxies, "u": undamped, "d": damped},
+        [galaxies, undamped, damped],
         ells,
         cosmology,
         ct.Limber(n_chi=1024, zmax=3.0),
@@ -277,7 +272,7 @@ def test_gw_cbc_clustering_area_deg2_damps_signal_only(
             lambda ell: damped.ell_factors(ell, damped.default_params())["density"]
         )(jnp.asarray(ells))
     )
-    i_g, i_u, i_d = (model.labels.index(k) for k in ("g", "u", "d"))
+    i_g, i_u, i_d = (model.labels.index(k) for k in ("g_0", "u", "d"))
     np.testing.assert_allclose(
         cl.signal[:, i_d, i_d], cl.signal[:, i_u, i_u] * damping**2
     )

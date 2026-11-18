@@ -665,7 +665,7 @@ def test_format_path_and_path_names_dot_notation() -> None:
 
 @pytest.mark.parametrize("bad_key", ["", "a.b", "g[0]", "g]", "g*", "a b", "a-b"])
 def test_path_names_invalid_dict_key_raises(bad_key: str) -> None:
-    with pytest.raises(ValueError, match="pytree dict key"):
+    with pytest.raises(ValueError, match="letters, digits and underscores"):
         ct.path_names({bad_key: 1.0})
 
 

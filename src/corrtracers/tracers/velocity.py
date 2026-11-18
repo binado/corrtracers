@@ -15,7 +15,7 @@ from corrtracers.noise import VelocityShot
 from corrtracers.tracers.base import Tracer, nz_selection
 
 
-@partial(register_dataclass, data_fields=["z", "nz", "noise"], meta_fields=[])
+@partial(register_dataclass, data_fields=["z", "nz", "noise"], meta_fields=["label"])
 @dataclass(frozen=True)
 class PeculiarVelocity(Tracer):
     r"""Radial peculiar velocities of sources with redshift distribution ``n(z)``.
@@ -26,6 +26,8 @@ class PeculiarVelocity(Tracer):
 
     Parameters
     ----------
+    label
+        Unique observable label (letters, digits, underscores), e.g. ``"lsst_0"``.
     z, nz
         Redshift grid and normalised distribution.
     noise
@@ -33,6 +35,7 @@ class PeculiarVelocity(Tracer):
         ``n(z)`` and the current cosmology. ``None`` means no noise.
     """
 
+    label: str
     z: ArrayLike
     nz: ArrayLike
     noise: VelocityShot | None = None

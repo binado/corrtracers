@@ -28,7 +28,7 @@ from corrtracers.tracers.base import (
 @partial(
     register_dataclass,
     data_fields=["dl", "ndl", "bias", "noise", "area_deg2"],
-    meta_fields=["density", "rsd", "magnification", "png"],
+    meta_fields=["label", "density", "rsd", "magnification", "png"],
 )
 @dataclass(frozen=True)
 class DistanceCounts(Tracer):
@@ -56,6 +56,8 @@ class DistanceCounts(Tracer):
 
     Parameters
     ----------
+    label
+        Unique observable label (letters, digits, underscores), e.g. ``"lsst_0"``.
     dl, ndl
         Luminosity-distance grid (Mpc, increasing) and normalised
         distribution :math:`dN/dd_L`.
@@ -72,6 +74,7 @@ class DistanceCounts(Tracer):
         Term switches, as for :class:`~corrtracers.tracers.NumberCounts`.
     """
 
+    label: str
     dl: ArrayLike
     ndl: ArrayLike
     bias: Bias

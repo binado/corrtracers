@@ -8,14 +8,13 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 from conftest import FIDUCIAL, K_RANGE, make_cosmology
-from jax import Array
 from jax.flatten_util import ravel_pytree
 
 import corrtracers as ct
 
 N_ELL = 23  # not a multiple of the batch sizes below, so lax.map has a remainder
 
-Tracers = dict[str, list[ct.Tracer]]
+Tracers = list[ct.Tracer]
 TracerFactory = Callable[..., Tracers]
 ModelFactory = Callable[..., ct.Model]
 
@@ -27,7 +26,7 @@ def ells() -> npt.NDArray:
 
 @pytest.fixture
 def make_tracers() -> TracerFactory:
-    """Two galaxy bins and one BBH bin, inserted unsorted (``"g"`` before ``"bbh"``)."""
+    """Two galaxy bins (``g_0``, ``g_1``) and one BBH bin (``bbh_0``), in that order."""
     z = np.linspace(1e-3, 2.5, 400)
     dl = np.geomspace(100.0, 3.0e4, 500)
     ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
@@ -41,20 +40,15 @@ def make_tracers() -> TracerFactory:
             switches = {"magnification": 0.3, "rsd": True}
         else:
             switches = {"rsd": True, "png": float(ct.bias.universal_bphi(1.5))}
-        return {
-            "g": [
-                ct.galaxy_clustering(z, nz(z0, 0.1), ct.bias.Linear(1.5), **switches)
-                for z0 in (0.5, 1.0)
-            ],
-            "bbh": [
-                ct.gw_cbc_clustering(
-                    dl,
-                    ndl,
-                    ct.bias.Linear(2.0),
-                    area_deg2=20.0,
+        return [
+            *(
+                ct.galaxy_clustering(
+                    f"g_{i}", z, nz(z0, 0.1), ct.bias.Linear(1.5), **switches
                 )
-            ],
-        }
+                for i, z0 in enumerate((0.5, 1.0))
+            ),
+            ct.gw_cbc_clustering("bbh_0", dl, ndl, ct.bias.Linear(2.0), area_deg2=20.0),
+        ]
 
     return factory
 
@@ -88,10 +82,6 @@ def signal(model: ct.Model) -> npt.NDArray:
     return np.asarray(jax.jit(model.cl)(model.default_params()).signal)
 
 
-def reversed_groups(tracers: Tracers) -> Tracers:
-    return dict(reversed(tracers.items()))
-
-
 @pytest.mark.parametrize("integrator", ["limber", "fftlog"])
 @pytest.mark.parametrize("ell_batch_size", [1, 7, 100])
 def test_cl_any_ell_batch_size_matches_single_batch(
@@ -103,76 +93,43 @@ def test_cl_any_ell_batch_size_matches_single_batch(
     )
 
 
-def test_model_dict_tracers_labels_follow_tree_order(
-    make_model: ModelFactory,
-) -> None:
-    assert make_model().labels == ("bbh.0", "g.0", "g.1")
+def test_model_labels_follow_sequence_order(make_model: ModelFactory) -> None:
+    assert make_model().labels == ("g_0", "g_1", "bbh_0")
 
 
-def test_model_dict_tracers_slot_obs_follow_tree_order(
-    make_model: ModelFactory,
+def test_model_labels_reversed_sequence_reverses_labels(
+    make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
-    np.testing.assert_array_equal(make_model().slot_obs, [0, 1, 1, 1, 2, 2, 2])
+    model = make_model(tracers=make_tracers()[::-1])
+    assert model.labels == ("bbh_0", "g_1", "g_0")
+
+
+def test_model_slot_obs_follow_sequence_order(make_model: ModelFactory) -> None:
+    np.testing.assert_array_equal(make_model().slot_obs, [0, 0, 0, 1, 1, 1, 2])
 
 
 def test_model_slot_labels_name_tracer_and_term(make_model: ModelFactory) -> None:
     assert make_model().slot_labels == (
-        "bbh.0.density",
-        "g.0.density",
-        "g.0.png",
-        "g.0.rsd",
-        "g.1.density",
-        "g.1.png",
-        "g.1.rsd",
+        "g_0.density",
+        "g_0.png",
+        "g_0.rsd",
+        "g_1.density",
+        "g_1.png",
+        "g_1.rsd",
+        "bbh_0.density",
     )
 
 
 def test_model_slot_terms_follow_tracer_terms(make_model: ModelFactory) -> None:
-    assert make_model().slot_terms == ("density",) + ("density", "png", "rsd") * 2
+    assert make_model().slot_terms == ("density", "png", "rsd") * 2 + ("density",)
 
 
-def test_model_reversed_group_insertion_same_slot_labels(
+def test_cl_reordered_tracers_permute_signal(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
-    flipped = make_model(tracers=reversed_groups(make_tracers()))
-    assert flipped.slot_labels == make_model().slot_labels
-
-
-@pytest.mark.parametrize("integrator", ["limber", "fftlog"])
-def test_cl_reversed_group_insertion_same_signal(
-    make_model: ModelFactory, make_tracers: TracerFactory, integrator: str
-) -> None:
-    flipped = make_model(integrator, tracers=reversed_groups(make_tracers(integrator)))
-    np.testing.assert_array_equal(signal(flipped), signal(make_model(integrator)))
-
-
-def test_cl_tracers_rebuilt_by_tree_map_same_signal(
-    make_model: ModelFactory, make_tracers: TracerFactory
-) -> None:
-    # tree.map returns dicts with sorted keys, whatever the insertion order.
-    rebuilt = jax.tree.map(
-        lambda t: t, make_tracers(), is_leaf=lambda x: isinstance(x, ct.Tracer)
-    )
-    np.testing.assert_array_equal(
-        signal(make_model(tracers=rebuilt)), signal(make_model())
-    )
-
-
-def test_fisher_reversed_group_insertion_same_matrix(
-    make_model: ModelFactory, make_tracers: TracerFactory
-) -> None:
-    cov = ct.GaussianCovariance(
-        f_sky={"g": 0.4, "bbh": 1.0}, ell_ranges={"bbh": (2, 15), "g.1": (5, 20)}
-    )
-
-    def fisher(model: ct.Model) -> Array:
-        return ct.fisher(model.cl, model.default_params(), cov)
-
-    reference = fisher(make_model("limber"))
-    flipped = fisher(
-        make_model("limber", tracers=reversed_groups(make_tracers("limber")))
-    )
-    np.testing.assert_allclose(flipped, reference, rtol=1e-12)
+    flipped = signal(make_model("limber", tracers=make_tracers("limber")[::-1]))
+    reference = signal(make_model("limber"))
+    np.testing.assert_allclose(flipped, reference[:, ::-1, ::-1], rtol=1e-12)
 
 
 def test_cl_jacfwd_bias_derivative_is_finite_and_nonzero(
@@ -180,7 +137,7 @@ def test_cl_jacfwd_bias_derivative_is_finite_and_nonzero(
 ) -> None:
     model = make_model()
     jac = jax.jit(jax.jacfwd(lambda p: model.cl(p).signal))(model.default_params())
-    db = np.asarray(jac["tracers"]["g"][0]["b"])
+    db = np.asarray(jac["tracers"]["g_0"]["b"])
     assert db.shape == (N_ELL, 3, 3)
     assert np.all(np.isfinite(db)) and np.any(db != 0.0)
 
@@ -236,9 +193,8 @@ def test_integrator_without_zmax_raises(
 def distinct_bias_params(model: ct.Model) -> dict:
     """Different bias per bin, so a misaligned params mapping changes the result."""
     params = model.default_params()
-    for entry, b in zip(params["tracers"]["g"], (1.3, 1.7)):
-        entry["b"] = b
-    params["tracers"]["bbh"][0]["b"] = 2.0
+    for label, b in zip(("g_0", "g_1", "bbh_0"), (1.3, 1.7, 2.0)):
+        params["tracers"][label]["b"] = b
     return params
 
 
@@ -265,17 +221,15 @@ def test_cl_slots_summed_per_observable_matches_cl(
 
 def test_cl_slots_labels_are_slot_labels(make_model: ModelFactory) -> None:
     model = make_model()
-    assert model.cl_slots(model.default_params()).labels == model.slot_labels
+    labels = model.cl_slots(model.default_params()).labels
+    assert labels == model.slot_labels
+    assert labels[0] == "g_0.density"
 
 
 def test_cl_slots_noise_is_zero_when_tracers_have_noise(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
-    noisy = jax.tree.map(
-        lambda t: replace(t, noise=ct.noise.Shot(n_bar=1e6)),
-        make_tracers(),
-        is_leaf=lambda x: isinstance(x, ct.Tracer),
-    )
+    noisy = [replace(t, noise=ct.noise.Shot(n_bar=1e6)) for t in make_tracers()]
     model = make_model(tracers=noisy)
     params = model.default_params()
     assert np.all(np.asarray(model.cl(params).noise) > 0)
@@ -284,97 +238,92 @@ def test_cl_slots_noise_is_zero_when_tracers_have_noise(
     assert not np.any(noise)
 
 
-def is_tracer(x: object) -> bool:
-    return isinstance(x, ct.Tracer)
-
-
-def test_model_mixed_tree_labels_from_paths(
+def test_model_default_params_tracers_keyed_by_label(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
-    g = make_tracers("limber")["g"]
-    tracers = {"lsst": g, "cmb": ct.cmb_lensing()}
-    assert make_model("limber", tracers=tracers, zmax=1090.0).labels == (
-        "cmb",
-        "lsst.0",
-        "lsst.1",
-    )
-
-
-def test_model_nested_tuple_tree_labels_from_paths(
-    make_model: ModelFactory, make_tracers: TracerFactory
-) -> None:
-    g = make_tracers("limber")["g"]
-    tracers = {"a": {"x": g[0], "y": (g[1], ct.cmb_lensing())}}
-    model = make_model("limber", tracers=tracers, zmax=1090.0)
-    assert model.labels == ("a.x", "a.y.0", "a.y.1")
-    assert model.slot_labels[0] == "a.x.density"
-
-
-def test_model_default_params_tracers_mirror_tree(
-    make_model: ModelFactory, make_tracers: TracerFactory
-) -> None:
-    g = make_tracers("limber")["g"]
-    tracers = {"lsst": g, "cmb": ct.cmb_lensing()}
-    model = make_model("limber", tracers=tracers, zmax=1090.0)
+    g = make_tracers("limber")[:2]
+    cmb = ct.cmb_lensing("cmb")
+    model = make_model("limber", tracers=[*g, cmb], zmax=1090.0)
     params = model.default_params()
     assert set(params) == {"cosmo", "fNL", "tracers"}
-    assert set(params["tracers"]) == {"cmb", "lsst"}
-    assert params["tracers"]["cmb"] == ct.cmb_lensing().default_params()
-    assert params["tracers"]["lsst"] == [t.default_params() for t in g]
+    assert list(params["tracers"]) == ["g_0", "g_1", "cmb"]
+    assert params["tracers"]["cmb"] == cmb.default_params()
+    assert params["tracers"]["g_0"] == g[0].default_params()
 
 
-def test_model_cosmo_is_a_valid_tracer_group_name(
+def test_model_label_cosmo_is_valid(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
-    tracers = {"cosmo": make_tracers("limber")["g"]}
-    model = make_model("limber", tracers=tracers, zmax=1090.0)
-    assert model.labels == ("cosmo.0", "cosmo.1")
-    assert signal(model).shape == (N_ELL, 2, 2)
+    g = replace(make_tracers("limber")[0], label="cosmo")
+    model = make_model("limber", tracers=[g], zmax=1090.0)
+    assert model.labels == ("cosmo",)
+    assert signal(model).shape == (N_ELL, 1, 1)
 
 
-def test_cl_mixed_tree_matches_dict_of_lists_on_shared_block(
-    make_model: ModelFactory, make_tracers: TracerFactory
+def test_model_default_params_round_trip_to_fisher_names(
+    make_model: ModelFactory,
 ) -> None:
-    base = make_tracers("limber")
-    renamed = make_model("limber", tracers={"lsst": base["g"], "bbh": base["bbh"]})
-    original = make_model("limber")
-    np.testing.assert_array_equal(signal(renamed), signal(original))
-
-
-def test_model_params_structure_mismatch_raises(make_model: ModelFactory) -> None:
     model = make_model("limber")
     params = model.default_params()
-    params["tracers"]["g"] = params["tracers"]["g"][:1]
-    with pytest.raises(ValueError):
+    cl = jax.jit(model.cl)(params)
+    assert cl.labels == ("g_0", "g_1", "bbh_0")
+    names = ct.path_names(params)
+    assert "tracers.g_0.b" in names
+    assert "tracers.bbh_0.b" in names
+    pytest.importorskip("fimx")
+    matrix = ct.to_fimx(np.eye(len(names)), names)
+    assert "tracers.g_0.b" in list(matrix.coords["row"].values)
+
+
+def test_model_params_missing_label_raises(make_model: ModelFactory) -> None:
+    model = make_model("limber")
+    params = model.default_params()
+    del params["tracers"]["g_1"]
+    with pytest.raises(KeyError, match="g_1"):
         model.cl(params)
 
 
-def test_model_bare_root_tracer_raises(make_model: ModelFactory) -> None:
-    with pytest.raises(ValueError, match="label"):
-        make_model("limber", tracers=ct.cmb_lensing())  # type: ignore[arg-type]
+def test_model_params_extra_label_raises(make_model: ModelFactory) -> None:
+    model = make_model("limber")
+    params = model.default_params()
+    params["tracers"]["stray"] = {}
+    with pytest.raises(KeyError, match="stray"):
+        model.cl(params)
 
 
-def test_model_non_tracer_leaf_raises(
+def test_model_duplicate_labels_raise(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
-    tracers = {**make_tracers("limber"), "oops": 1.0}
-    with pytest.raises(TypeError, match="oops"):
-        make_model("limber", tracers=tracers, zmax=1090.0)  # type: ignore[arg-type]
+    first, second, _ = make_tracers("limber")
+    with pytest.raises(ValueError, match="duplicate.*g_0"):
+        make_model("limber", tracers=[first, replace(second, label="g_0")])
+
+
+def test_model_non_tracer_element_raises(
+    make_model: ModelFactory, make_tracers: TracerFactory
+) -> None:
+    with pytest.raises(TypeError, match="float"):
+        make_model("limber", tracers=[*make_tracers("limber"), 1.0])  # type: ignore[list-item]
 
 
 def test_model_no_tracers_raises(make_model: ModelFactory) -> None:
     with pytest.raises(ValueError, match="at least one"):
-        make_model("limber", tracers={})
+        make_model("limber", tracers=[])
 
 
-@pytest.mark.parametrize("bad_key", ["", "lsst.g", "g[0]", "g]", "g*", "lsst g", "g-0"])
-def test_model_invalid_dict_key_in_tracers_raises(
-    make_model: ModelFactory, bad_key: str
+BAD_LABELS = ["", "lsst.g", "g[0]", "g]", "g*", "lsst g", "g-0"]
+
+
+@pytest.mark.parametrize("bad_label", BAD_LABELS)
+def test_model_invalid_label_raises(
+    make_model: ModelFactory, make_tracers: TracerFactory, bad_label: str
 ) -> None:
-    with pytest.raises(ValueError, match="pytree dict key"):
-        make_model("limber", tracers={bad_key: ct.cmb_lensing()})
+    tracer = replace(make_tracers("limber")[0], label=bad_label)
+    with pytest.raises(ValueError, match="label"):
+        make_model("limber", tracers=[tracer])
 
 
-def test_model_non_string_dict_key_in_tracers_raises(make_model: ModelFactory) -> None:
-    with pytest.raises(TypeError, match="pytree dict keys must be strings"):
-        make_model("limber", tracers={0: ct.cmb_lensing()})  # type: ignore[arg-type]
+@pytest.mark.parametrize("bad_label", BAD_LABELS)
+def test_factory_invalid_label_raises(bad_label: str) -> None:
+    with pytest.raises(ValueError, match="label"):
+        ct.cmb_lensing(bad_label)

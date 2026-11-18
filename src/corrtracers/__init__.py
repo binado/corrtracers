@@ -13,7 +13,7 @@ from corrtracers.fisher import (
 from corrtracers.integrate import FFTLog, Limber
 from corrtracers.likelihood import gaussian_loglike, knox_covariance
 from corrtracers.model import Cl, Model
-from corrtracers.params import matching, path_names, select
+from corrtracers.params import check_label, matching, path_names, select
 from corrtracers.tabulated import Tabulated
 from corrtracers.tracers import (
     CMBLensing,
@@ -46,6 +46,7 @@ __all__ = [
     "Tracer",
     "WeakLensing",
     "bias",
+    "check_label",
     "cmb_lensing",
     "fisher",
     "fisher_from_jacobian",
