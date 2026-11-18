@@ -29,9 +29,10 @@ jobs:
         with:
           enable-cache: true
 
-      # The notebooks group supports the remaining NUTS example.
+      # ty resolves imports from .venv, so the dev group is needed; the heavy
+      # notebooks group is not, since ty only checks src/.
       - name: Install the project
-        run: uv sync --locked --group dev --group notebooks
+        run: uv sync --locked --group dev
 
       - name: Check the lockfile
         run: uv lock --check

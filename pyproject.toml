@@ -33,7 +33,7 @@ lint.extend-ignore = ["E501"]
 python = ".venv"
 
 [tool.ty.src]
-include = ["src", "notebooks/nuts_example.py"]
+include = ["src"]
 
 [dependency-groups]
 dev = [
