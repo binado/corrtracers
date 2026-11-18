@@ -240,10 +240,14 @@ forward-mode derivatives; `ct.jacobian` and `ct.fisher_from_jacobian` reuse them
 across observable subsets. `GaussianCovariance` takes `{glob: value}` mappings
 for `f_sky` and optional `ell_ranges`, and `(glob, glob)` pair keys for the pair
 settings. Globs are `fnmatch` patterns on the labels (`"g_*"`) under one strict
-rule: every observable (or unordered pair) matches exactly one rule, and every
-rule matches at least one. An exact label overlapping a glob raises rather than
-overriding it, and so does a rule that matches nothing. `observables=` globs of
-the Fisher functions follow the no-dead-glob half of the rule. `ct.to_fimx` attaches parameter labels for
+rule: every observable (or unordered pair) matches **at most one** rule, and
+every rule matches at least one. An exact label overlapping a glob raises rather
+than overriding it, and so does a rule that matches nothing. Unmatched
+observables are fine for the optional settings: `ell_ranges` defaults to every
+multipole and the pair settings fall back to the field-level values. `f_sky`
+alone must cover every observable (or every pair, through `pair_f_sky`).
+`observables=` globs of the Fisher functions must be non-empty and each must
+match a label. `ct.to_fimx` attaches parameter labels for
 optional fimx postprocessing and I/O. `gaussian_loglike` supplies a fixed
 fiducial Gaussian likelihood; `knox_covariance` exposes its covariance.
 
