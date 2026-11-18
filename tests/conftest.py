@@ -13,8 +13,8 @@ jax.config.update("jax_enable_x64", True)
 
 import corrtracers as ct  # noqa: E402
 
-LABELS = ("g.0", "g.1", "bbh.0")
-F_SKY = {"g": 0.4, "bbh": 1.0}
+LABELS = ("g_0", "g_1", "bbh_0")
+F_SKY = {"g_*": 0.4, "bbh_*": 1.0}
 
 ClFn = Callable[[dict], ct.Cl]
 
