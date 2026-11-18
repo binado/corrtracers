@@ -21,8 +21,8 @@ from corrtracers.utils.interpolate import cubic_interp
 class Tracer:
     r"""Base class for tracers.
 
-    Subclasses are frozen, registered dataclasses with (at least) the attributes
-    ``noise`` and ``beam``, built by the factory functions in
+    Subclasses are frozen, registered dataclasses with (at least) the attribute
+    ``noise``, built by the factory functions in
     :mod:`corrtracers.tracers.factories`. Which physical contributions a tracer
     carries is fixed at construction by switches (``rsd=True``, ...) and reported
     by :attr:`terms`. Each term contributes one *slot*, labelled by its name
@@ -42,7 +42,6 @@ class Tracer:
     """
 
     noise: Any
-    beam: Any
     # Declares the dataclass contract to type checkers (e.g. for `dataclasses.replace`).
     __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
 
@@ -89,7 +88,9 @@ class Tracer:
         one = jnp.ones_like(jnp.asarray(ell, dtype=float))
         return {name: one for name in self.terms}
 
-    def transfers(self, fields: LinearFields, cosmology: Perturbations) -> dict[str, Array]:
+    def transfers(
+        self, fields: LinearFields, cosmology: Perturbations
+    ) -> dict[str, Array]:
         r"""Wavenumber part :math:`T(k)` of each term on ``fields.k``.
 
         The default reads the pure function of each term from
@@ -98,17 +99,13 @@ class Tracer:
         """
         return {name: TERMS[name].k_part(fields, cosmology) for name in self.terms}
 
-    def noise_spectrum(self, ells: ArrayLike, cosmology: Perturbations, p: dict) -> Array:
+    def noise_spectrum(
+        self, ells: ArrayLike, cosmology: Perturbations, p: dict
+    ) -> Array:
         r"""Noise power :math:`N_\ell` of shape ``(n_ell,)``; zeros when ``noise`` is None."""
         if self.noise is None:
             return jnp.zeros_like(ells)
         return self.noise(ells, cosmology, p)
-
-    def beam_at(self, ells: ArrayLike) -> Array:
-        r"""Beam :math:`B_\ell` multiplying the signal; ones when ``beam`` is None."""
-        if self.beam is None:
-            return jnp.ones_like(ells)
-        return self.beam(ells)
 
 
 def counts_terms(

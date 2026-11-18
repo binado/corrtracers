@@ -154,7 +154,7 @@ on the host and return plain frozen dataclasses:
 | Factory | Tracer | Terms |
 | --- | --- | --- |
 | `galaxy_clustering(z, nz, bias, ...)` | `NumberCounts` | `density`, `rsd`, `magnification`, `png` |
-| `distance_counts(dl, ndl, bias, ...)` | `DistanceCounts` | same switches |
+| `gw_cbc_clustering(dl, ndl, bias, ...)` | `DistanceCounts` | same switches |
 | `weak_lensing(z, nz, ...)` | `WeakLensing` | `shear` |
 | `cmb_lensing(z_source=1090.0)` | `CMBLensing` | `lensing` |
 | `peculiar_velocity(z, nz, ...)` | `PeculiarVelocity` | `velocity` |
@@ -169,15 +169,16 @@ n(z) is normalised in the factory. The selection is `n(z(chi)) H(z(chi))`;
 interpolation is C1 cubic Hermite so moving-window derivatives do not alias
 against coarse distance grids.
 
-`distance_counts` fixes its distribution in luminosity distance. Its selection
+`gw_cbc_clustering` fixes its distribution in luminosity distance. Its selection
 is `n(dl(chi)) * [(1+z) + chi H(z)]`, with `dl=(1+z)chi`, so its footprint moves
-with cosmology; leave headroom in the integrator's `zmax` for that shift. RSD
-and magnification retain their redshift-space expressions; luminosity-distance-space
-distortion terms are not implemented.
+with cosmology; leave headroom in the integrator's `zmax` for that shift. Optional
+`area_deg2` damps every term's `ell_factors` by the sky-localisation Gaussian beam
+`exp(-ell(ell+1)/ell_d^2)`. RSD and magnification retain their redshift-space
+expressions; luminosity-distance-space distortion terms are not implemented.
 
 `peculiar_velocity` supplies its distribution to `noise.VelocityShot`
 so the velocity noise responds to the cosmology. Other noise models are `Shot`,
-`Shape` and `Table`. Beams multiply the signal; noise is added unconvolved.
+`Shape` and `Table`. Noise is added on the diagonal in `Cl.total`.
 
 `cmb_lensing(z_source=1090.0)` uses this static source redshift for its single
 source-plane window; galaxy shear uses the population's lensing efficiency.

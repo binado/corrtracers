@@ -11,12 +11,11 @@ from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from corrtracers import physics
-from corrtracers.beam import Beam
 from corrtracers.noise import VelocityShot
 from corrtracers.tracers.base import Tracer, nz_selection
 
 
-@partial(register_dataclass, data_fields=["z", "nz", "noise", "beam"], meta_fields=[])
+@partial(register_dataclass, data_fields=["z", "nz", "noise"], meta_fields=[])
 @dataclass(frozen=True)
 class PeculiarVelocity(Tracer):
     r"""Radial peculiar velocities of sources with redshift distribution ``n(z)``.
@@ -37,7 +36,6 @@ class PeculiarVelocity(Tracer):
     z: ArrayLike
     nz: ArrayLike
     noise: VelocityShot | None = None
-    beam: Beam | None = None
 
     @property
     def terms(self) -> tuple[str, ...]:
@@ -48,7 +46,9 @@ class PeculiarVelocity(Tracer):
             raise KeyError(f"tracer has no term {term!r}; terms are {self.terms}")
         return replace(self, noise=None)
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations) -> Array:
+    def selection(
+        self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations
+    ) -> Array:
         r""":math:`dN/d\chi` on the :math:`\chi` grid."""
         return nz_selection(self.z, self.nz, z, cosmology)
 
@@ -66,7 +66,9 @@ class PeculiarVelocity(Tracer):
             )
         }
 
-    def noise_spectrum(self, ells: ArrayLike, cosmology: Perturbations, p: dict) -> Array:
+    def noise_spectrum(
+        self, ells: ArrayLike, cosmology: Perturbations, p: dict
+    ) -> Array:
         if self.noise is None:
             return super().noise_spectrum(ells, cosmology, p)
         return self.noise(ells, cosmology, p, z=self.z, nz=self.nz)

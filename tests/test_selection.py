@@ -47,7 +47,7 @@ def distance_bin() -> TracerFactory:
             cosmology.background.comoving_distance(jnp.array([0.9, 1.0]))
         )
         ndl = lognormal_bin_probability(dl, *dl_edges, 0.03)
-        return ct.distance_counts(dl, ndl, ct.bias.Linear(1.5))
+        return ct.gw_cbc_clustering(dl, ndl, ct.bias.Linear(1.5))
 
     return factory
 

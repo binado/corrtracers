@@ -42,7 +42,7 @@ def tracer_zoo(z: npt.NDArray, nz: npt.NDArray) -> dict[str, ct.Tracer]:
         "galaxies": ct.galaxy_clustering(
             z, nz, bias, rsd=True, magnification=0.3, png=2.0
         ),
-        "distance": ct.distance_counts(dl, ndl, bias, rsd=True, magnification=0.2),
+        "distance": ct.gw_cbc_clustering(dl, ndl, bias, rsd=True, magnification=0.2),
         "shear": ct.weak_lensing(z, nz),
         "cmb": ct.cmb_lensing(),
         "velocity": ct.peculiar_velocity(z, nz),
@@ -157,6 +157,31 @@ def test_galaxy_clustering_ell_factor_follows_runtime_slope(
 ) -> None:
     factors = tracer_zoo["galaxies"].ell_factors(10.0, {"s": 0.6})
     assert float(factors["magnification"]) == pytest.approx(-(5 * 0.6 - 2) * 110.0)
+
+
+def test_gw_cbc_clustering_area_deg2_damps_all_term_ell_factors() -> None:
+    dl = np.geomspace(100.0, 3.0e4, 500)
+    ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
+    area_deg2 = 20.0
+    tracer = ct.gw_cbc_clustering(
+        dl, ndl, ct.bias.Linear(2.0), magnification=0.2, area_deg2=area_deg2
+    )
+    ell = 10.0
+    area_sr = area_deg2 * (np.pi / 180.0) ** 2
+    beam = np.exp(-ell * (ell + 1.0) / (np.pi**1.5 / area_sr))
+    factors = tracer.ell_factors(ell, tracer.default_params())
+    assert float(factors["density"]) == pytest.approx(beam)
+    assert float(factors["magnification"]) == pytest.approx(
+        -(5 * 0.2 - 2) * ell * (ell + 1.0) * beam
+    )
+
+
+@pytest.mark.parametrize("area_deg2", [0.0, -5.0])
+def test_gw_cbc_clustering_non_positive_area_deg2_raises(area_deg2: float) -> None:
+    dl = np.geomspace(100.0, 3.0e4, 500)
+    ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
+    with pytest.raises(ValueError, match="area_deg2"):
+        ct.gw_cbc_clustering(dl, ndl, ct.bias.Linear(2.0), area_deg2=area_deg2)
 
 
 def test_galaxy_clustering_rsd_window_is_negative_where_selection_is_positive(

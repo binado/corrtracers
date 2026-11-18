@@ -80,7 +80,7 @@ def make_distance_tracer(
     dl: npt.NDArray, ndl: Callable[[npt.NDArray], npt.NDArray]
 ) -> DistanceFactory:
     def factory(**terms: bool | float) -> ct.DistanceCounts:
-        return ct.distance_counts(dl, ndl(dl), ct.bias.Linear(2.0), **terms)
+        return ct.gw_cbc_clustering(dl, ndl(dl), ct.bias.Linear(2.0), **terms)
 
     return factory
 
@@ -249,3 +249,37 @@ def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
     )
     cl = jax.jit(model.cl)(model.default_params())
     assert np.all(np.asarray(cl["gw.0", "gw.0"]) > 0)
+
+
+def test_gw_cbc_clustering_area_deg2_damps_signal_only(
+    ells: npt.NDArray,
+    cosmology: Callable,
+    galaxies: ct.NumberCounts,
+    dl: npt.NDArray,
+    ndl: Callable[[npt.NDArray], npt.NDArray],
+) -> None:
+    area_deg2 = 25.0
+    noise = ct.noise.Shot(n_bar=1e5)
+    undamped = ct.gw_cbc_clustering(dl, ndl(dl), ct.bias.Linear(2.0), noise=noise)
+    damped = ct.gw_cbc_clustering(
+        dl, ndl(dl), ct.bias.Linear(2.0), noise=noise, area_deg2=area_deg2
+    )
+    model = ct.Model(
+        {"g": galaxies, "u": undamped, "d": damped},
+        ells,
+        cosmology,
+        ct.Limber(n_chi=1024, zmax=3.0),
+        fiducial=FIDUCIAL,
+        k_range=K_RANGE,
+    )
+    cl = jax.jit(model.cl)(model.default_params())
+    area_sr = area_deg2 * (np.pi / 180.0) ** 2
+    beam = np.exp(-ells * (ells + 1.0) / (np.pi**1.5 / area_sr))
+    i_g, i_u, i_d = (model.labels.index(k) for k in ("g", "u", "d"))
+    np.testing.assert_allclose(
+        cl.signal[:, i_d, i_d], cl.signal[:, i_u, i_u] * beam**2, rtol=1e-12
+    )
+    np.testing.assert_allclose(
+        cl.signal[:, i_g, i_d], cl.signal[:, i_g, i_u] * beam, rtol=1e-12
+    )
+    np.testing.assert_array_equal(cl.noise[:, i_d], cl.noise[:, i_u])

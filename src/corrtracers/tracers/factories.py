@@ -6,7 +6,6 @@ frozen dataclasses, so the tracer classes themselves hold no setup logic.
 
 from __future__ import annotations
 
-from corrtracers.beam import Beam
 from corrtracers.bias import Bias
 from corrtracers.noise import Noise, VelocityShot
 from corrtracers.tracers.base import normalise_nz
@@ -35,7 +34,6 @@ def galaxy_clustering(
     magnification: float | None = None,
     png: float | None = None,
     noise: Noise | None = None,
-    beam: Beam | None = None,
 ) -> NumberCounts:
     r"""Number counts with redshift distribution ``n(z)`` (galaxies, binary black holes).
 
@@ -54,8 +52,8 @@ def galaxy_clustering(
     png
         Default response :math:`b_\phi`; includes local primordial
         non-Gaussianity if given. The runtime parameter is ``bphi``.
-    noise, beam
-        Optional noise spectrum and signal beam.
+    noise
+        Optional noise spectrum.
     """
     _require_term(density, rsd, magnification, png)
     z, nz = normalise_nz(z, nz)
@@ -64,7 +62,6 @@ def galaxy_clustering(
         nz,
         bias,
         noise=noise,
-        beam=beam,
         density=density,
         rsd=rsd,
         magnification=magnification,
@@ -72,7 +69,7 @@ def galaxy_clustering(
     )
 
 
-def distance_counts(
+def gw_cbc_clustering(
     dl,
     ndl,
     bias: Bias,
@@ -82,26 +79,33 @@ def distance_counts(
     magnification: float | None = None,
     png: float | None = None,
     noise: Noise | None = None,
-    beam: Beam | None = None,
+    area_deg2: float | None = None,
 ) -> DistanceCounts:
-    r"""Number counts with a distribution ``ndl`` fixed in luminosity distance.
+    r"""Gravitational-wave compact-binary coalescence counts binned in luminosity distance.
 
     Parameters
     ----------
     dl, ndl
         Luminosity-distance grid in Mpc (increasing) and (unnormalised)
         distribution; normalised to :math:`\int n\, dd_L = 1` here.
-    bias, density, rsd, magnification, png, noise, beam
+    bias, density, rsd, magnification, png, noise
         As for :func:`galaxy_clustering`.
+    area_deg2
+        Typical sky-localisation area :math:`\Delta\Omega` in square degrees,
+        damping each term's :math:`\ell` factor by
+        :math:`\exp(-\ell(\ell+1)/\ell_d^2)` with
+        :math:`\ell_d = \pi^{3/4}/\sqrt{\Delta\Omega}`.
     """
     _require_term(density, rsd, magnification, png)
+    if area_deg2 is not None and area_deg2 <= 0:
+        raise ValueError("area_deg2 must be positive")
     dl, ndl = normalise_nz(dl, ndl)
     return DistanceCounts(
         dl,
         ndl,
         bias,
         noise=noise,
-        beam=beam,
+        area_deg2=area_deg2,
         density=density,
         rsd=rsd,
         magnification=magnification,
@@ -109,12 +113,10 @@ def distance_counts(
     )
 
 
-def weak_lensing(
-    z, nz, *, noise: Noise | None = None, beam: Beam | None = None
-) -> WeakLensing:
+def weak_lensing(z, nz, *, noise: Noise | None = None) -> WeakLensing:
     r"""Galaxy weak-lensing shear (E mode) for sources with ``n(z)``."""
     z, nz = normalise_nz(z, nz)
-    return WeakLensing(z, nz, noise=noise, beam=beam)
+    return WeakLensing(z, nz, noise=noise)
 
 
 def cmb_lensing(z_source: float = 1090.0, *, noise: Noise | None = None) -> CMBLensing:
@@ -122,9 +124,7 @@ def cmb_lensing(z_source: float = 1090.0, *, noise: Noise | None = None) -> CMBL
     return CMBLensing(z_source=z_source, noise=noise)
 
 
-def peculiar_velocity(
-    z, nz, *, noise: VelocityShot | None = None, beam: Beam | None = None
-) -> PeculiarVelocity:
+def peculiar_velocity(z, nz, *, noise: VelocityShot | None = None) -> PeculiarVelocity:
     r"""Radial peculiar velocities of sources with redshift distribution ``n(z)``."""
     z, nz = normalise_nz(z, nz)
-    return PeculiarVelocity(z, nz, noise=noise, beam=beam)
+    return PeculiarVelocity(z, nz, noise=noise)

@@ -10,7 +10,6 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
-from corrtracers.beam import Beam
 from corrtracers.bias import Bias
 from corrtracers.noise import Noise
 from corrtracers.tracers.base import (
@@ -26,7 +25,7 @@ from corrtracers.tracers.base import (
 
 @partial(
     register_dataclass,
-    data_fields=["z", "nz", "bias", "noise", "beam"],
+    data_fields=["z", "nz", "bias", "noise"],
     meta_fields=["density", "rsd", "magnification", "png"],
 )
 @dataclass(frozen=True)
@@ -45,8 +44,8 @@ class NumberCounts(Tracer):
         Redshift grid and normalised distribution.
     bias
         Bias model.
-    noise, beam
-        Optional noise spectrum (zeros if ``None``) and signal beam.
+    noise
+        Optional noise spectrum (zeros if ``None``).
     density, rsd
         Include intrinsic clustering and Kaiser redshift-space distortions.
     magnification
@@ -62,7 +61,6 @@ class NumberCounts(Tracer):
     nz: ArrayLike
     bias: Bias
     noise: Noise | None = None
-    beam: Beam | None = None
     density: bool = True
     rsd: bool = False
     magnification: float | None = None
@@ -83,7 +81,9 @@ class NumberCounts(Tracer):
     def default_params(self) -> dict:
         return counts_default_params(self)
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations) -> Array:
+    def selection(
+        self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations
+    ) -> Array:
         r""":math:`dN/d\chi` on the :math:`\chi` grid."""
         return nz_selection(self.z, self.nz, z, cosmology)
 
