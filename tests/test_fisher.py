@@ -736,3 +736,9 @@ def test_observable_mask_matches_globs() -> None:
 def test_observable_mask_dead_glob_among_live_ones_raises() -> None:
     with pytest.raises(ValueError, match="kappa"):
         observable_mask(LABELS, ["g_*", "kappa*"])
+
+
+@pytest.mark.parametrize("empty", [[], ()])
+def test_observable_mask_empty_selection_raises(empty: list | tuple) -> None:
+    with pytest.raises(ValueError, match="at least one glob"):
+        observable_mask(LABELS, empty)

@@ -401,12 +401,14 @@ def observable_mask(
 ) -> npt.NDArray[np.bool_]:
     """Boolean ``(n_obs,)``: the labels matching the ``observables`` globs.
 
-    ``None`` keeps every label; a glob that matches no label raises
-    ``ValueError``.
+    ``None`` keeps every label; an empty selection or a glob that matches no
+    label raises ``ValueError``.
     """
     if observables is None:
         return np.ones(len(labels), dtype=bool)
     globs = (observables,) if isinstance(observables, str) else tuple(observables)
+    if not globs:
+        raise ValueError("observables must contain at least one glob")
     _check_rules_used(globs, labels, "observables")
     return select(labels, *globs)
 
