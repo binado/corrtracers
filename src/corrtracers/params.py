@@ -46,7 +46,7 @@ def _format_key(key: Any) -> str:
 def format_path(path: Sequence[Any]) -> str:
     """Format a pytree key path with ``.``-separated segments (``.key``, ``.i``).
 
-    Examples: ``.cosmo.fNL``, ``.g.3.b``, ``.g.3.bphi``. Each segment starts
+    Examples: ``.cosmo.fNL``, ``.tracers.g_3.b``, ``.tracers.g_3.bphi``. Each segment starts
     with a leading dot.
     """
     return "".join(_format_key(k) for k in path)
@@ -57,7 +57,7 @@ def path_names(tree: Any) -> tuple[str, ...]:
 
     Dict keys, sequence indices and array indices are joined with ``.``
     (array leaves expand to ``b_g.0``, ``b_g.1``, ...).
-    Examples: ``cosmo.fNL``, ``g.3.b``, ``b_bbh``.
+    Examples: ``cosmo.fNL``, ``tracers.g_3.b``, ``b_bbh``.
     """
     leaves, _ = tree_flatten_with_path(tree)
     names: list[str] = []

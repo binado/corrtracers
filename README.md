@@ -34,19 +34,20 @@ import corrtracers as ct
 z = np.linspace(0, 3, 300)
 nz = np.exp(-0.5 * ((z - 0.8) / 0.2) ** 2)
 
-tracers = {
-    "g": [
-        ct.galaxy_clustering(
-            z,
-            nz,
-            ct.bias.Linear(1.2),
-            rsd=True,  # term switches: density (default), rsd, magnification, png
-            png=float(ct.bias.universal_bphi(1.2)),
-            noise=ct.noise.Shot(n_bar=1e7),
-        )
-    ],
-    "kappa": [ct.cmb_lensing()],
-}
+# Each tracer carries a unique label (letters, digits, underscores) that names
+# its observable and keys its entry in params["tracers"].
+tracers = [
+    ct.galaxy_clustering(
+        "g_0",
+        z,
+        nz,
+        ct.bias.Linear(1.2),
+        rsd=True,  # term switches: density (default), rsd, magnification, png
+        png=float(ct.bias.universal_bphi(1.2)),
+        noise=ct.noise.Shot(n_bar=1e7),
+    ),
+    ct.cmb_lensing("kappa"),
+]
 model = ct.Model(
     tracers,
     ells=np.arange(2, 501),
@@ -63,7 +64,7 @@ model = ct.Model(
 # Galaxy parameters include {"b": 1.2, "bphi": ...}.
 params = model.default_params()
 cl = jax.jit(model.cl)(params)  # ct.Cl
-cl["g.0", "kappa.0"]  # label lookup
+cl["g_0", "kappa"]  # label lookup
 ```
 
 The factory receives `params["cosmo"]` unchanged. Here `H0` is in km/s/Mpc,
@@ -86,13 +87,13 @@ def reparam(theta):
     p = model.default_params()
     p["cosmo"] = {**p["cosmo"], **theta["cosmo"]}
     p["fNL"] = theta["fNL"]
-    p["tracers"]["g"][0]["b"] = theta["b_g"]  # retain PNG response defaults
+    p["tracers"]["g_0"]["b"] = theta["b_g"]  # retain PNG response defaults
     return p
 
 
 theta = {"cosmo": {"omega_m": 0.3137721, "H0": 67.36}, "fNL": 0.0, "b_g": 1.2}
 cov = ct.GaussianCovariance(
-    f_sky={"g": 0.4, "kappa": 0.4}, ell_ranges={"kappa": (8, 500)}
+    f_sky={"g_*": 0.4, "kappa": 0.4}, ell_ranges={"kappa": (8, 500)}
 )
 F = ct.fisher(lambda th: model.cl(reparam(th)), theta, cov)
 F = ct.to_fimx(F, ct.path_names(theta))  # optional: labelled fimx matrix
@@ -100,7 +101,7 @@ F = fimx.marginalize(F, ct.matching(F.row.values.tolist(), "b_*"))
 fimx.errors(F).sel(parameter="fNL")
 ```
 
-Parameter names come from the tree path of `theta` (`fNL`, `b_g`, `tracers.g.3.b`), `ct.fisher` returns a plain `jax.Array` in that order. [fimx](https://github.com/binado/fimx) (`pip install corrtracers[fimx]`, Python ≥ 3.12) does the labelled post-processing: `ct.to_fimx` attaches the names, `ct.matching(names, "b_*")` turns `fnmatch` globs into the names `fimx.marginalize`, `fimx.fix` and `fimx.combine` take, and `fimx.io.save_dataset` plus `fimx plot corner a.h5 b.h5` and `fimx plot matrix a.h5` (extras `fimx[cli,plotting]`) save and overlay runs and draw stored-covariance correlation heatmaps.
+Parameter names come from the tree path of `theta` (`fNL`, `b_g`, `tracers.g_3.b`), `ct.fisher` returns a plain `jax.Array` in that order. [fimx](https://github.com/binado/fimx) (`pip install corrtracers[fimx]`, Python ≥ 3.12) does the labelled post-processing: `ct.to_fimx` attaches the names, `ct.matching(names, "b_*")` turns `fnmatch` globs into the names `fimx.marginalize`, `fimx.fix` and `fimx.combine` take, and `fimx.io.save_dataset` plus `fimx plot corner a.h5 b.h5` and `fimx plot matrix a.h5` (extras `fimx[cli,plotting]`) save and overlay runs and draw stored-covariance correlation heatmaps.
 
 ### Likelihood
 

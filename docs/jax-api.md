@@ -24,19 +24,18 @@ fiducial = dict(
     H0=67.36, omega_m=0.3137721, omega_b=0.0493017, n_s=0.9649, ln10as=3.044
 )
 z = np.linspace(0.001, 3.0, 400)
-tracers = {
-    "g": [
-        ct.galaxy_clustering(
-            z,
-            np.exp(-0.5 * ((z - 0.8) / 0.2) ** 2),
-            ct.bias.Linear(1.5),
-            rsd=True,
-            png=2.0,
-            noise=ct.noise.Shot(1e7),
-        )
-    ],
-    "cmb": ct.cmb_lensing(z_source=1090.0),
-}
+tracers = [
+    ct.galaxy_clustering(
+        "g_0",
+        z,
+        np.exp(-0.5 * ((z - 0.8) / 0.2) ** 2),
+        ct.bias.Linear(1.5),
+        rsd=True,
+        png=2.0,
+        noise=ct.noise.Shot(1e7),
+    ),
+    ct.cmb_lensing("cmb", z_source=1090.0),
+]
 model = ct.Model(
     tracers,
     np.arange(2, 501),
@@ -72,13 +71,15 @@ Defaults have the structure:
 {
     "cosmo": dict(fiducial),
     "fNL": 0.0,
-    "tracers": {"cmb": {}, "g": [{"b": 1.5, "bphi": 2.0}]},
+    "tracers": {"g_0": {"b": 1.5, "bphi": 2.0}, "cmb": {}},
 }
 ```
 
-The tracer subtree mirrors the input pytree. Observable labels follow leaf
-paths, with dict keys sorted: `cmb`, `g.0`. A root tracer must be wrapped in a
-container to give it a label. `Model` is static, closed over by JAX transforms,
+`Model` takes a flat sequence of tracers. Each tracer carries a unique `label`
+(letters, digits and underscores, so no dots), the first argument of every
+factory. Labels name the observables and key `params["tracers"]`, so
+restructuring the tracer list never renames a parameter. Observables are
+ordered as in the sequence (`g_0`, `cmb`). `Model` is static, closed over by JAX transforms,
 and is not a pytree. There are no `Grids`, `Model.grids` or `n_lna` settings.
 
 ## Terms, transfers and windows
@@ -153,11 +154,11 @@ on the host and return plain frozen dataclasses:
 
 | Factory | Tracer | Terms |
 | --- | --- | --- |
-| `galaxy_clustering(z, nz, bias, ...)` | `NumberCounts` | `density`, `rsd`, `magnification`, `png` |
-| `gw_cbc_clustering(dl, ndl, bias, ...)` | `DistanceCounts` | same switches |
-| `weak_lensing(z, nz, ...)` | `WeakLensing` | `shear` |
-| `cmb_lensing(z_source=1090.0)` | `CMBLensing` | `lensing` |
-| `peculiar_velocity(z, nz, ...)` | `PeculiarVelocity` | `velocity` |
+| `galaxy_clustering(label, z, nz, bias, ...)` | `NumberCounts` | `density`, `rsd`, `magnification`, `png` |
+| `gw_cbc_clustering(label, dl, ndl, bias, ...)` | `DistanceCounts` | same switches |
+| `weak_lensing(label, z, nz, ...)` | `WeakLensing` | `shear` |
+| `cmb_lensing(label, z_source=1090.0)` | `CMBLensing` | `lensing` |
+| `peculiar_velocity(label, z, nz, ...)` | `PeculiarVelocity` | `velocity` |
 
 The count factories take the switches `density=True`, `rsd=False`,
 `magnification=None` (the slope `s`) and `png=None` (the default `bphi`); `None`
@@ -226,18 +227,23 @@ with `zmin` and `zmax` attributes.
 
 `Cl.signal` has shape `(n_ell, n_obs, n_obs)`, `Cl.noise` has shape
 `(n_ell, n_obs)` and `Cl.total` adds noise on the diagonal. Select a total
-spectrum with `cl["g.0", "cmb"]`.
+spectrum with `cl["g_0", "cmb"]`.
 
 `model.cl_slots(params)` returns one noiseless observable per term with labels
-such as `g.0.rsd`. Summing slots belonging to each observable reproduces
+such as `g_0.rsd`. Summing slots belonging to each observable reproduces
 `model.cl(params).signal`; splitting preserves `cosmo` and shared `fNL`.
 
 `jax.jit`, `jax.jacfwd`, `jax.grad` and `jax.vmap` operate on `Model.cl`.
 `ct.path_names(theta)` returns flattened parameter paths. `ct.select` and
 `ct.matching` select names by globs. `ct.fisher(cl_fn, theta, covariance)` uses
 forward-mode derivatives; `ct.jacobian` and `ct.fisher_from_jacobian` reuse them
-across observable subsets. `GaussianCovariance` takes label-prefix mappings for
-`f_sky` and optional `ell_ranges`. `ct.to_fimx` attaches parameter labels for
+across observable subsets. `GaussianCovariance` takes `{glob: value}` mappings
+for `f_sky` and optional `ell_ranges`, and `(glob, glob)` pair keys for the pair
+settings. Globs are `fnmatch` patterns on the labels (`"g_*"`) under one strict
+rule: every observable (or unordered pair) matches exactly one rule, and every
+rule matches at least one. An exact label overlapping a glob raises rather than
+overriding it, and so does a rule that matches nothing. `observables=` globs of
+the Fisher functions follow the no-dead-glob half of the rule. `ct.to_fimx` attaches parameter labels for
 optional fimx postprocessing and I/O. `gaussian_loglike` supplies a fixed
 fiducial Gaussian likelihood; `knox_covariance` exposes its covariance.
 

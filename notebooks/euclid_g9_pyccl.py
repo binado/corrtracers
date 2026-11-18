@@ -222,10 +222,10 @@ def corrtracers_terms(
 ) -> dict[str, npt.NDArray]:
     """Term-pair contributions to :math:`C_\\ell^{gg}` from corrtracers."""
     tracer = ct.galaxy_clustering(
-        Z, nz, ct.bias.Linear(B_BIN), rsd=True, magnification=S_BIN
+        "g_0", Z, nz, ct.bias.Linear(B_BIN), rsd=True, magnification=S_BIN
     )
     model = ct.Model(
-        {"g": [tracer]},
+        [tracer],
         ELLS,
         model_cosmology,
         integrator,

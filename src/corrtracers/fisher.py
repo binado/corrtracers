@@ -531,7 +531,7 @@ def fisher_from_jacobian(
         covering every label, including excluded ones. Pair-specific settings
         (``pair_ell_ranges``, ``pair_f_sky``, ``footprint_model``) are rejected.
     observables
-        ``fnmatch`` globs on the labels (``"g*"``, ``"g.0"``); ``None`` keeps
+        ``fnmatch`` globs on the labels (``"g*"``, ``"g_0"``); ``None`` keeps
         all of them.
 
     Returns

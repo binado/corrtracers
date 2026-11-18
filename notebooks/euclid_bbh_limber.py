@@ -426,32 +426,30 @@ def bin_terms(s: float) -> dict[str, bool | float]:
 
 
 def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
-    """Model with only `g[G_BIN]` and `bbh[BBH_BIN]`; labels are `g.0` and `bbh.0`."""
+    """Model with only `g[G_BIN]` and `bbh[BBH_BIN]`; labels are `g_0` and `bbh_0`."""
     g_row = galaxy_bins.iloc[G_BIN]
     bbh_row = bbh_bins.iloc[BBH_BIN]
     b_g = float(b_gal(g_row.z_center))
     b_bbh = float(b_gw(bbh_row.z_center))
-    tracers = {
-        "g": [
-            ct.galaxy_clustering(
-                z_gal,
-                nz_gal[G_BIN],
-                ct.bias.Linear(b_g),
-                **bin_terms(float(s_gal(g_row.z_center))),
-                noise=ct.noise.Shot(n_bar=g_row.N_bin / SKY_AREA["g"]),
-            )
-        ],
-        "bbh": [
-            ct.gw_cbc_clustering(
-                dl_gw,
-                ndl_bbh[BBH_BIN],
-                ct.bias.Linear(b_bbh),
-                **bin_terms(float(s_gw(bbh_row.z_center, NETWORK))),
-                noise=ct.noise.Shot(n_bar=bbh_row.N_bin / SKY_AREA["bbh"]),
-                area_deg2=sky_localization_deg2(bbh_row.ell_damp),
-            )
-        ],
-    }
+    tracers = [
+        ct.galaxy_clustering(
+            "g_0",
+            z_gal,
+            nz_gal[G_BIN],
+            ct.bias.Linear(b_g),
+            **bin_terms(float(s_gal(g_row.z_center))),
+            noise=ct.noise.Shot(n_bar=g_row.N_bin / SKY_AREA["g"]),
+        ),
+        ct.gw_cbc_clustering(
+            "bbh_0",
+            dl_gw,
+            ndl_bbh[BBH_BIN],
+            ct.bias.Linear(b_bbh),
+            **bin_terms(float(s_gw(bbh_row.z_center, NETWORK))),
+            noise=ct.noise.Shot(n_bar=bbh_row.N_bin / SKY_AREA["bbh"]),
+            area_deg2=sky_localization_deg2(bbh_row.ell_damp),
+        ),
+    ]
     model = ct.Model(
         tracers, ELLS, cosmology, integrator, fiducial=FID_PHYSICAL, k_range=(1e-5, 1e3)
     )
@@ -573,7 +571,7 @@ def plot_term_comparison(a: str, b: str, title: str) -> plt.Figure:
 # term that Limber gets wrong at low $\ell$.
 
 # %%
-plot_term_comparison("g.0", "g.0", rf"$C_\ell^{{gg}}$ $g[{G_BIN}]$").savefig(
+plot_term_comparison("g_0", "g_0", rf"$C_\ell^{{gg}}$ $g[{G_BIN}]$").savefig(
     OUTPUT_DIR / "cl_gg.png", dpi=150
 )
 
@@ -584,7 +582,7 @@ plot_term_comparison("g.0", "g.0", rf"$C_\ell^{{gg}}$ $g[{G_BIN}]$").savefig(
 
 # %%
 plot_term_comparison(
-    "bbh.0", "bbh.0", rf"$C_\ell^{{bb}}$ $\mathrm{{bbh}}[{BBH_BIN}]$"
+    "bbh_0", "bbh_0", rf"$C_\ell^{{bb}}$ $\mathrm{{bbh}}[{BBH_BIN}]$"
 ).savefig(OUTPUT_DIR / "cl_bb.png", dpi=150)
 
 # %% [markdown]
@@ -595,7 +593,7 @@ plot_term_comparison(
 
 # %%
 plot_term_comparison(
-    "g.0",
-    "bbh.0",
+    "g_0",
+    "bbh_0",
     rf"$C_\ell^{{gb}}$ $g[{G_BIN}]\times\mathrm{{bbh}}[{BBH_BIN}]$",
 ).savefig(OUTPUT_DIR / "cl_gb.png", dpi=150)

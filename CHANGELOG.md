@@ -4,6 +4,11 @@
 
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
+### Breaking tracer labels and strict glob rules
+- Every tracer carries a unique `label` (`[A-Za-z0-9_]+`, so no dots) and `label` is the first positional argument of `galaxy_clustering`, `gw_cbc_clustering`, `weak_lensing`, `cmb_lensing` and `peculiar_velocity`. `ct.check_label` validates one.
+- `Model` takes a flat `Sequence[Tracer]` instead of a pytree: observables are labelled by `tracer.label` and ordered as in the sequence, and empty, non-`Tracer` or duplicate labels raise. `params["tracers"]` is `{label: params}`, and a missing or extra label raises `KeyError`. Names such as `tracers.lsst_0.b` no longer depend on how the tracers are grouped. Slot labels are `lsst_0.rsd`.
+- `GaussianCovariance` (`f_sky`, `ell_ranges`, `pair_ell_ranges`, `pair_f_sky`) and `observables=` resolve by `fnmatch` globs on the labels under one strict rule: each label (or unordered pair) must match exactly one rule, and each rule must match at least one label (or pair). Prefix matching and specificity precedence are removed. An exact label overlapping a glob, two overlapping globs, reversed duplicate pair keys and unmatched rules (including a dead glob among live ones in `observables`) raise `ValueError`.
+
 ### Breaking cosmology migration
 - Require Python >=3.12 and `cosmograd>=0.2,<0.3`. `Model` now takes a factory
   `Mapping[str, ArrayLike] -> cosmograd.Perturbations`, an explicit `fiducial`,
