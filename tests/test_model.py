@@ -29,6 +29,8 @@ def ells() -> npt.NDArray:
 def make_tracers() -> TracerFactory:
     """Two galaxy bins and one BBH bin, inserted unsorted (``"g"`` before ``"bbh"``)."""
     z = np.linspace(1e-3, 2.5, 400)
+    dl = np.geomspace(100.0, 3.0e4, 500)
+    ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
 
     def nz(z0: float, sigma: float) -> npt.NDArray:
         return np.exp(-0.5 * ((z - z0) / sigma) ** 2)
@@ -45,11 +47,11 @@ def make_tracers() -> TracerFactory:
                 for z0 in (0.5, 1.0)
             ],
             "bbh": [
-                ct.galaxy_clustering(
-                    z,
-                    nz(0.8, 0.3),
+                ct.gw_cbc_clustering(
+                    dl,
+                    ndl,
                     ct.bias.Linear(2.0),
-                    beam=ct.beam.SkyLocalization(area_deg2=20.0),
+                    area_deg2=20.0,
                 )
             ],
         }

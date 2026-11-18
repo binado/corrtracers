@@ -1,4 +1,4 @@
-"""Noise power-spectrum models, added to the signal without beam convolution."""
+"""Noise power-spectrum models."""
 
 from __future__ import annotations
 

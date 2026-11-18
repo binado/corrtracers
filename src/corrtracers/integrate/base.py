@@ -28,7 +28,7 @@ class Integrator(Protocol):
 
     Each integrator owns its :math:`\chi` grid, how it maps over :math:`\ell` and
     how it reduces sources to spectra; :class:`~corrtracers.Model` owns the
-    tracers, parameters, noise and beams. Flat geometry and scale-independent
+    tracers, parameters and noise. Flat geometry and scale-independent
     growth are assumed.
 
     The redshift range ``[zmin, zmax]`` is part of the integrator: it fixes the
@@ -86,7 +86,7 @@ class Integrator(Protocol):
         Returns
         -------
         Array
-            ``(n_ell, n_obs, n_obs)`` signal spectra, beams and noise excluded,
+            ``(n_ell, n_obs, n_obs)`` signal spectra, noise excluded,
             with the terms' :math:`\ell` factors applied.
         """
         ...

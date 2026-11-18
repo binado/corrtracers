@@ -387,8 +387,7 @@ nz_gal = np.stack(
         for row in galaxy_bins.itertuples()
     ]
 )
-_ddl_dz = np.gradient(dl_gw, z_gw)
-nz_bbh = np.stack(
+ndl_bbh = np.stack(
     [
         bbh_dndl(dl_gw)
         * lognormal_bin_probability(
@@ -397,19 +396,19 @@ nz_bbh = np.stack(
             float(luminosity_distance(row.z_max)),
             row.sigma_ln_dl,
         )
-        * _ddl_dz
         for row in bbh_bins.itertuples()
     ]
 )
 galaxy_bins = galaxy_bins.assign(N_bin=np.trapezoid(nz_gal, z_gal, axis=1))
-bbh_bins = bbh_bins.assign(N_bin=np.trapezoid(nz_bbh, z_gw, axis=1))
+bbh_bins = bbh_bins.assign(N_bin=np.trapezoid(ndl_bbh, dl_gw, axis=1))
 galaxy_bins = galaxy_bins.assign(shot_noise=SKY_AREA["g"] / galaxy_bins["N_bin"])
 bbh_bins = bbh_bins.assign(shot_noise=SKY_AREA["bbh"] / bbh_bins["N_bin"])
 
 # %% [markdown]
 # ## Tracers and models
 #
-# One `galaxy_clustering` tracer per selected bin. The integrator is fixed at construction
+# One `galaxy_clustering` and one `gw_cbc_clustering` tracer for the selected bins.
+# The integrator is fixed at construction
 # (`Model` is closed over it, not a pytree), so FFTLog and Limber are two
 # models with the same tracers and fiducial $\theta$. Magnification uses its
 # Limber window ($W/\chi$); RSD uses the extended-Limber Bessel stencil.
@@ -443,13 +442,13 @@ def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
             )
         ],
         "bbh": [
-            ct.galaxy_clustering(
-                z_gw,
-                nz_bbh[BBH_BIN],
+            ct.gw_cbc_clustering(
+                dl_gw,
+                ndl_bbh[BBH_BIN],
                 ct.bias.Linear(b_bbh),
                 **bin_terms(float(s_gw(bbh_row.z_center, NETWORK))),
                 noise=ct.noise.Shot(n_bar=bbh_row.N_bin / SKY_AREA["bbh"]),
-                beam=ct.beam.SkyLocalization(sky_localization_deg2(bbh_row.ell_damp)),
+                area_deg2=sky_localization_deg2(bbh_row.ell_damp),
             )
         ],
     }

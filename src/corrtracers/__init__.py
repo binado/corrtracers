@@ -1,6 +1,6 @@
 """corrtracers: differentiable angular cross-spectra of cosmological tracers."""
 
-from corrtracers import beam, bias, noise
+from corrtracers import bias, noise
 from corrtracers.fisher import (
     GaussianCovariance,
     Jacobian,
@@ -25,8 +25,8 @@ from corrtracers.tracers import (
 )
 from corrtracers.tracers.factories import (
     cmb_lensing,
-    distance_counts,
     galaxy_clustering,
+    gw_cbc_clustering,
     peculiar_velocity,
     weak_lensing,
 )
@@ -45,15 +45,14 @@ __all__ = [
     "Tabulated",
     "Tracer",
     "WeakLensing",
-    "beam",
     "bias",
     "cmb_lensing",
-    "distance_counts",
     "fisher",
     "fisher_from_jacobian",
     "fisher_from_spectra",
     "galaxy_clustering",
     "gaussian_loglike",
+    "gw_cbc_clustering",
     "jacobian",
     "knox_covariance",
     "noise",

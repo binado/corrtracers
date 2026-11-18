@@ -34,9 +34,9 @@ class Cl:
     Attributes
     ----------
     signal
-        ``(n_ell, n_obs, n_obs)`` signal spectra, beams included.
+        ``(n_ell, n_obs, n_obs)`` signal spectra.
     noise
-        ``(n_ell, n_obs)`` diagonal noise, added unconvolved.
+        ``(n_ell, n_obs)`` diagonal noise.
     ells
         ``(n_ell,)`` multipoles.
     labels
@@ -226,7 +226,9 @@ class Model:
                 "windows": jax.eval_shape(lambda: t.windows(chi, cosmology, p, 0.0)),
                 "ell_factors": jax.eval_shape(lambda: t.ell_factors(2.0, p)),
                 "transfers": jax.eval_shape(
-                    lambda: t.transfers(linear_fields(cosmology, k, self.k_range), cosmology)
+                    lambda: t.transfers(
+                        linear_fields(cosmology, k, self.k_range), cosmology
+                    )
                 ),
             }
             for method, out in outputs.items():
@@ -279,7 +281,6 @@ class Model:
             t.noise_spectrum(ells, cosmology, p)
             for t, p in zip(self._observables, tracer_params)
         ]
-        beams = [t.beam_at(ells) for t in self._observables]
 
         fnl = params["fNL"]
         edge = cosmology.background.comoving_distance(self.integrator.zmax)
@@ -308,8 +309,6 @@ class Model:
             cosmology,
             self.k_range,
         )
-        beam = jnp.stack(beams, axis=1)
-        signal = signal * beam[:, :, None] * beam[:, None, :]
         return Cl(
             signal=signal,
             noise=jnp.stack(noise, axis=1),
@@ -367,7 +366,7 @@ class Model:
             \sum_{a \in i} \sum_{b \in j} C_\ell^{ab} = C_\ell^{ij}.
 
         The spectra are :meth:`cl` of a model with one single-term tracer per
-        slot, so beams (per tracer) and integrators behave exactly as in
+        slot, so :math:`\ell` factors and integrators behave exactly as in
         :meth:`cl`. Noise is left out. The first call builds and caches that
         model, and each jit compiles it separately; this is a diagnostic and
         plotting path, not meant for ``jacfwd``.

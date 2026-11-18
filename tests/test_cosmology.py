@@ -43,7 +43,11 @@ def test_transfer_signs_units_and_factorization():
     density = transfers.matter(fields, cosmology) * cosmology.growth_function(z)
     weyl = transfers.weyl(fields, cosmology) * cosmology.growth_function(z) * (1 + z)
     velocity = transfers.velocity(fields, cosmology) * physics.velocity(
-        1.0, bg.hubble_parameter(z), cosmology.growth_rate(z), cosmology.growth_function(z), z
+        1.0,
+        bg.hubble_parameter(z),
+        cosmology.growth_rate(z),
+        cosmology.growth_function(z),
+        z,
     )
     assert np.all(density > 0) and np.all(weyl < 0) and np.all(velocity > 0)
     np.testing.assert_allclose(

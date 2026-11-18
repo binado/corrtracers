@@ -12,12 +12,11 @@ from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from corrtracers import physics
-from corrtracers.beam import Beam
 from corrtracers.noise import Noise
 from corrtracers.tracers.base import Tracer, nz_selection
 
 
-@partial(register_dataclass, data_fields=["noise", "beam"], meta_fields=["z_source"])
+@partial(register_dataclass, data_fields=["noise"], meta_fields=["z_source"])
 @dataclass(frozen=True)
 class CMBLensing(Tracer):
     r"""CMB lensing convergence :math:`\kappa` with a static source redshift ``z_source``.
@@ -39,7 +38,6 @@ class CMBLensing(Tracer):
 
     z_source: float = 1090.0
     noise: Noise | None = None
-    beam: None = None
 
     @property
     def terms(self) -> tuple[str, ...]:
@@ -57,7 +55,9 @@ class CMBLensing(Tracer):
         z = bg.redshift_at_comoving_distance(chi)
         efficiency = physics.cmb_efficiency(chi, bg.comoving_distance(self.z_source))
         return {
-            "lensing": physics.convergence(chi, efficiency, z, cosmology.growth_function(z))
+            "lensing": physics.convergence(
+                chi, efficiency, z, cosmology.growth_function(z)
+            )
         }
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
@@ -65,7 +65,7 @@ class CMBLensing(Tracer):
         return {"lensing": -ell * (ell + 1.0)}
 
 
-@partial(register_dataclass, data_fields=["z", "nz", "noise", "beam"], meta_fields=[])
+@partial(register_dataclass, data_fields=["z", "nz", "noise"], meta_fields=[])
 @dataclass(frozen=True)
 class WeakLensing(Tracer):
     r"""Galaxy weak-lensing shear (E mode) for sources with ``n(z)``.
@@ -86,7 +86,6 @@ class WeakLensing(Tracer):
     z: ArrayLike
     nz: ArrayLike
     noise: Noise | None = None
-    beam: Beam | None = None
 
     @property
     def terms(self) -> tuple[str, ...]:
@@ -97,7 +96,9 @@ class WeakLensing(Tracer):
             raise KeyError(f"tracer has no term {term!r}; terms are {self.terms}")
         return replace(self, noise=None)
 
-    def selection(self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations) -> Array:
+    def selection(
+        self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations
+    ) -> Array:
         r""":math:`dN/d\chi` on the :math:`\chi` grid."""
         return nz_selection(self.z, self.nz, z, cosmology)
 
@@ -107,7 +108,9 @@ class WeakLensing(Tracer):
         z = cosmology.background.redshift_at_comoving_distance(chi)
         efficiency = physics.lensing_efficiency(chi, self.selection(chi, z, cosmology))
         return {
-            "shear": physics.convergence(chi, efficiency, z, cosmology.growth_function(z))
+            "shear": physics.convergence(
+                chi, efficiency, z, cosmology.growth_function(z)
+            )
         }
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
