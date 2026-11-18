@@ -26,7 +26,7 @@ class Tracer:
     :mod:`corrtracers.tracers.factories`. Which physical contributions a tracer
     carries is fixed at construction by switches (``rsd=True``, ...) and reported
     by :attr:`terms`. Each term contributes one *slot*, labelled by its name
-    (``g.0.rsd``); the model later mixes the slots of a tracer into its observable.
+    (``g_0.rsd``); the model later mixes the slots of a tracer into its observable.
 
     A tracer exposes three pure functions, each returning a ``dict`` keyed by term
     name with the keys of :attr:`terms`:

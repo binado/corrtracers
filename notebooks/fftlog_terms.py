@@ -188,24 +188,23 @@ Z_TOP = 8.0  # the integrators' zmax, as in the script
 
 
 def build(integrator, ells=ELLS):
-    tracers = {
-        "g": [
-            ct.galaxy_clustering(
-                z_gal,
-                nz_gal,
-                ct.bias.Linear(b_bin),
-                rsd=True,
-                magnification=s_bin,
-            )
-        ],
-    }
+    tracers = [
+        ct.galaxy_clustering(
+            "g_0",
+            z_gal,
+            nz_gal,
+            ct.bias.Linear(b_bin),
+            rsd=True,
+            magnification=s_bin,
+        )
+    ]
     model = ct.Model(
         tracers, ells, cosmology, integrator, fiducial=fid_physical, k_range=(1e-5, 1e3)
     )
     params = model.default_params()
     params["cosmo"] = dict(fid_physical)
     g_slots = np.array(
-        [i for i, s in enumerate(model.slot_labels) if s.startswith("g.0.")]
+        [i for i, s in enumerate(model.slot_labels) if s.startswith("g_0.")]
     )
     names = [model.slot_labels[i].rsplit(".", 1)[1] for i in g_slots]
     return model, params, g_slots, names
@@ -214,9 +213,7 @@ def build(integrator, ells=ELLS):
 def ell_factors(model, params):
     """The slots' ell factors, shape ``(n_ell, n_slots)``."""
     return np.asarray(
-        model._ell_factors(
-            model._treedef.flatten_up_to(params["tracers"]), jnp.asarray(model.ells)
-        )
+        model._ell_factors(model._tracer_params(params), jnp.asarray(model.ells))
     )
 
 
@@ -232,17 +229,17 @@ def sources(model, params, g_slots):
     cosmo = cosmology(params["cosmo"])
     chi = integ.chi_grid(model.chi_range)
     edge = cosmo.background.comoving_distance(integ.zmax)
-    tracer_params = model._treedef.flatten_up_to(params["tracers"])
+    tracer_params = model._tracer_params(params)
     wins = [
         _supported_windows(t, jnp.asarray(chi), edge, cosmo, p, params["fNL"])
-        for t, p in zip(model._observables, tracer_params)
+        for t, p in zip(model.tracers, tracer_params)
     ]
     win = jnp.concatenate(wins, axis=0)  # physical windows, (n_slots, n_chi)
 
     def transfers(fields):
         return [
             jnp.stack([out[name] for name in t.terms])
-            for t in model._observables
+            for t in model.tracers
             for out in [t.transfers(fields, cosmo)]
         ]
 
