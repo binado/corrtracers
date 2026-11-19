@@ -5,7 +5,7 @@ description = "Cross-correlating tracers of our cosmological history"
 authors = [{ name = "binado", email = "bernardopveronese@gmail.com" }]
 requires-python = ">=3.12"
 dependencies = [
-    "cosmograd>=0.2,<0.3",
+    "cosmograd>=0.3.1,<0.4",
     "fftloggin>=0.6",
     "jax>=0.10",
     "numpy>=2",

@@ -8,11 +8,10 @@ import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
 import pytest
-from conftest import FIDUCIAL, K_RANGE, make_cosmology
+from conftest import FIDUCIAL, make_cosmology
 from cosmograd import Perturbations
 
 import corrtracers as ct
-from corrtracers.transfers import linear_fields
 
 TRACER_NAMES = ["galaxies", "distance", "shear", "cmb", "velocity"]
 
@@ -97,15 +96,6 @@ def test_tracer_ell_factors_keys_match_terms(
 ) -> None:
     tracer = tracer_zoo[name]
     assert set(tracer.ell_factors(10.0, tracer.default_params())) == set(tracer.terms)
-
-
-@pytest.mark.parametrize("name", TRACER_NAMES)
-def test_tracer_transfers_keys_match_terms(
-    tracer_zoo: dict[str, ct.Tracer], cosmology: Perturbations, name: str
-) -> None:
-    tracer = tracer_zoo[name]
-    fields = linear_fields(cosmology, jnp.geomspace(1e-3, 1.0, 16), K_RANGE)
-    assert set(tracer.transfers(fields, cosmology)) == set(tracer.terms)
 
 
 @pytest.mark.parametrize("name", TRACER_NAMES)
@@ -227,7 +217,6 @@ def model_of() -> Callable[[ct.Tracer], ct.Model]:
             make_cosmology,
             ct.Limber(n_chi=64, n_k=64, zmax=3.0),
             FIDUCIAL,
-            k_range=K_RANGE,
         )
 
     return factory

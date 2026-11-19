@@ -52,7 +52,6 @@ def cl_fn(ells: npt.NDArray) -> ClFn:
 
 # Explicit physical-density coordinates retained for distance derivative tests.
 FIDUCIAL = dict(omega_b=0.02237, omega_cdm=0.12, h=0.6736, n_s=0.9649, ln10As=3.044)
-K_RANGE = (1e-5, 1e3)
 
 
 def make_cosmology(p):

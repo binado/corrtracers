@@ -48,7 +48,7 @@ from scipy.special import spherical_jn
 import corrtracers as ct
 from corrtracers.model import _supported_windows
 from corrtracers.terms import TERMS
-from corrtracers.transfers import linear_fields
+from corrtracers.transfers import compute_transfer_functions
 from corrtracers.utils.windows import lognormal_bin_probability
 
 jax.config.update("jax_enable_x64", True)
@@ -198,9 +198,7 @@ def build(integrator, ells=ELLS):
             magnification=s_bin,
         )
     ]
-    model = ct.Model(
-        tracers, ells, cosmology, integrator, fiducial=fid_physical, k_range=(1e-5, 1e3)
-    )
+    model = ct.Model(tracers, ells, cosmology, integrator, fiducial=fid_physical)
     params = model.default_params()
     params["cosmo"] = dict(fid_physical)
     g_slots = np.array(
@@ -236,12 +234,8 @@ def sources(model, params, g_slots):
     ]
     win = jnp.concatenate(wins, axis=0)  # physical windows, (n_slots, n_chi)
 
-    def transfers(fields):
-        return [
-            jnp.stack([out[name] for name in t.terms])
-            for t in model.tracers
-            for out in [t.transfers(fields, cosmo)]
-        ]
+    def transfers(k):
+        return compute_transfer_functions(cosmo, k)
 
     source_at = jax.jit(
         integ.sources(
@@ -249,8 +243,6 @@ def sources(model, params, g_slots):
             win,
             chi,
             float(np.min(model.ells)),
-            cosmo,
-            model.k_range,
             transfers,
         )
     )
@@ -394,8 +386,8 @@ def reference(ell, k_ref, a):
     integral = np.trapezoid(
         win_g[a][None, :] * j * chi_grid[None, :], dx=dlnchi, axis=1
     )
-    fields = linear_fields(cosmo, jnp.asarray(k_ref), (1e-5, 1e3))
-    return integral * np.asarray(row.k_part(fields, cosmo))
+    tf = compute_transfer_functions(cosmo, jnp.asarray(k_ref))
+    return integral * np.asarray(tf[model.slot_terms[g_slots[a]]])
 
 
 def quad_sources(model, cosmo, win_g, g_slots, res):

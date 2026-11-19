@@ -4,6 +4,10 @@
 
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
+### Breaking transfer functions and k range
+- Require `cosmograd>=0.3.1,<0.4`. `corrtracers.transfers.compute_transfer_functions(cosmology, k)` returns `{term: T(k)}` for every term in `TERMS`; `LinearFields`, `linear_fields`, `Tracer.transfers` and `TermRow.k_part` are removed, and `TransferFn` is now `k -> {term: T(k)}`.
+- `k_range` is removed from `Model`, `Integrator.spectra`, `FFTLog.sources` and `density_transfer`. Extrapolation beyond an emulator's range is the backend's job: build `CosmoPower` / `BaccoEmu` with `extrapolate=True`. `Model` does not check this, so the caller takes the risk.
+
 ### Breaking tracer labels and strict glob rules
 - Every tracer carries a unique `label` (`[A-Za-z0-9_]+`, so no dots) and `label` is the first positional argument of `galaxy_clustering`, `gw_cbc_clustering`, `weak_lensing`, `cmb_lensing` and `peculiar_velocity`. `ct.check_label` validates one.
 - `Model` takes a flat `Sequence[Tracer]` instead of a pytree: observables are labelled by `tracer.label` and ordered as in the sequence, and empty, non-`Tracer` or duplicate labels raise. `params["tracers"]` is `{label: params}`, and a missing or extra label raises `KeyError`. Names such as `tracers.lsst_0.b` no longer depend on how the tracers are grouped. Slot labels are `lsst_0.rsd`.

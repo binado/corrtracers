@@ -26,7 +26,6 @@ from corrtracers.integrate.base import (
     validate_redshift_range,
 )
 from corrtracers.terms import TERMS
-from corrtracers.transfers import linear_fields
 
 _STRIP_MARGIN = 0.3
 
@@ -129,8 +128,6 @@ class FFTLog:
         win: Array,
         chi: npt.NDArray,
         ell_min: float,
-        cosmology: Perturbations,
-        k_range: tuple[float, float],
         transfers: TransferFn,
     ) -> Callable[[Array], tuple[Array, Array]]:
         r"""Per-:math:`\ell` projected sources of each term, for diagnostics and :meth:`spectra`.
@@ -147,13 +144,8 @@ class FFTLog:
             The log-:math:`\chi` grid of the windows (:meth:`chi_grid`).
         ell_min
             Smallest multipole, which places each kernel's bias (static).
-        cosmology
-            Native cosmograd perturbations for the current parameters.
-        k_range
-            Explicit trusted matter-power range in 1/Mpc.
         transfers
-            Wavenumber parts of the transfers of every term row on a k grid,
-            ``fields -> (n_terms, n_k)`` (concatenated over observables).
+            Wavenumber parts of the transfers by term name, ``k -> {term: T(k)}``.
 
         Returns
         -------
@@ -195,7 +187,8 @@ class FFTLog:
                 res = jax.vmap(lambda a, p=p: fl.forward(a, p))(win[np.asarray(idx)])
                 blocks.append(res * k ** (-1.0 - shift))
             raw = jnp.concatenate(blocks, axis=0)[inverse]  # (n_terms, n)
-            amp = jnp.concatenate(list(transfers(linear_fields(cosmology, k, k_range))))
+            by_term = transfers(k)
+            amp = jnp.stack([by_term[name] for name in terms])
             return raw * amp, k
 
         return source_at
@@ -209,14 +202,13 @@ class FFTLog:
         ells: npt.NDArray,
         chi_range: tuple[float, float],
         cosmology: Perturbations,
-        k_range: tuple[float, float],
     ) -> Array:
         r"""FFTLog spectra on the paired k grids; see :class:`~corrtracers.integrate.Integrator`."""
         flat, obs_index = flatten_terms(terms)
         chi = self.chi_grid(chi_range)
         win = jnp.concatenate(list(windows(jnp.asarray(chi))), axis=0)
         ell_min = float(np.min(ells))
-        source_at = self.sources(flat, win, chi, ell_min, cosmology, k_range, transfers)
+        source_at = self.sources(flat, win, chi, ell_min, transfers)
         weights = trapezoid_weights(
             chi.shape[0], float(np.log(chi[-1] / chi[0]) / (chi.shape[0] - 1))
         )

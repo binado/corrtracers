@@ -42,7 +42,6 @@ model = ct.Model(
     cosmology,
     ct.Limber(zmax=1090.0),
     fiducial,
-    k_range=(1e-5, 1e3),
 )
 params = model.default_params()
 cl = jax.jit(model.cl)(params)
@@ -59,11 +58,15 @@ methods use Mpc for distances and 1/Mpc for Hubble rates. Factories may accept
 other parameter bases; the forecast notebooks explicitly retain physical
 baryon/CDM densities, h and `ln10As` or their saved forecast coordinates.
 
-Both `fiducial` and keyword-only `k_range=(k_min, k_max)` are required. The
-fiducial sets the cosmological defaults and converts the integrator's redshift
-range to the fixed distance range.
-`k_range` is a trusted spectrum range in 1/Mpc supplied by the caller; corrtracers
-does not inspect emulator internals or infer which backend is in use.
+`fiducial` is required. It sets the cosmological defaults and converts the
+integrator's redshift range to the fixed distance range.
+
+The integrators evaluate the linear power spectrum on k grids set by the
+multipole and distance ranges, which can extend beyond an emulator's trained
+range. corrtracers does not guard against this: build emulator backends with
+`extrapolate=True` (cosmograd >= 0.3, which continues the spectrum as
+`k P_R(k)` below `k_min` and with the measured log-log slope above `k_max`),
+otherwise their own out-of-range behaviour applies and the caller takes the risk.
 
 Defaults have the structure:
 
@@ -93,20 +96,20 @@ integrator only ever projects a 1D window against a 1D transfer:
 C_ell term = L(ell) * T(k) * integral dchi W(chi) j_ell^(n)(k chi)
 ```
 
-A tracer provides three pure functions, each returning a dict keyed by term
+A tracer provides two pure functions, each returning a dict keyed by term
 name with the keys of `tracer.terms`:
 
 - `windows(chi, cosmology, p, fnl)`: `W(chi)`, growth included, physical (a lensing
   window is `g(chi)/chi`);
-- `transfers(fields, cosmology)`: `T(k)`; the default reads the term table;
 - `ell_factors(ell, p)`: `L(ell)` for a scalar multipole, traced, so parameters
   such as the magnification slope are differentiable.
 
 The radial windows are pure functions in `corrtracers.physics` (`density`,
 `rsd`, `png`, `velocity`, `convergence`, ...); nothing there knows about
 tracers, so redshift-binned and luminosity-distance-binned counts share them.
-The wavenumber parts live in `corrtracers.transfers`, computed from a shared
-`LinearFields(k, matter)` (one power-spectrum evaluation per k grid):
+The wavenumber parts depend on the term name alone. `compute_transfer_functions(
+cosmology, k)` in `corrtracers.transfers` returns `{term: T(k)}` for every term
+of the table, with one power-spectrum evaluation per k grid:
 
 | Term | window `W(chi)` (growth included) | `T(k)` | Bessel derivative | `chi_power` |
 | --- | --- | --- | --- | --- |
@@ -117,7 +120,7 @@ The wavenumber parts live in `corrtracers.transfers`, computed from a shared
 | `magnification`, `lensing`, `shear` | `(1+z) D g(chi)/chi` | `-3/2 Omega_m(0) H0^2 T_delta/k^2` | 0 | -1 |
 
 `corrtracers.terms.TERMS` is this table (`TermRow(bessel_derivative,
-chi_power, k_part)`). `chi_power` is the power of `chi` that FFTLog factors out
+chi_power)`). `chi_power` is the power of `chi` that FFTLog factors out
 of the window: the kernel gets a power-law shift and the transform acts on
 `W / chi**chi_power`, which converges for lensing windows that do not decay at
 small `chi`. Limber reads the physical window directly.
@@ -205,7 +208,8 @@ def tabulated_cosmology(p):
 log-log, holds endpoint values outside the table and defines
 `P(k,z)=P_table(k,0) D(z)^2`. The fixed table has zero cosmological derivatives;
 delegated background, primordial power and growth remain differentiable.
-Transfer extrapolation still uses the model's explicit trusted range. `Tabulated`
+Outside the table the spectrum is held at its endpoint values, so the table
+should cover the k grids of the integrators. `Tabulated`
 is the sole retained spectrum adapter; the old `pk` namespace is removed.
 
 ## Integration, spectra and derivatives
@@ -221,9 +225,9 @@ ell_batch_size=32)` projects the windows with fftloggin. Shapes, multipoles,
 term structure, grids and transform plans are static. Both integrators map over
 multipoles in batches and checkpoint the body for bounded reverse-mode memory.
 Their protocol is
-`spectra(terms, windows, transfers, pref, ells, chi_range, cosmology, k_range) -> signal`
+`spectra(terms, windows, transfers, pref, ells, chi_range, cosmology) -> signal`
 with `zmin` and `zmax` attributes.
-`FFTLog.sources(..., cosmology, k_range, transfers)` exposes projected per-term sources.
+`FFTLog.sources(..., ell_min, transfers)` exposes projected per-term sources.
 
 `Cl.signal` has shape `(n_ell, n_obs, n_obs)`, `Cl.noise` has shape
 `(n_ell, n_obs)` and `Cl.total` adds noise on the diagonal. Select a total

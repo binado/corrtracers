@@ -30,8 +30,7 @@ Both evaluations use physical densities omega_b=0.02237, omega_cdm=0.12,
 h=0.6736, n_s=0.9649 and ln(1e10 As)=3.044. The tracer has density bias 1.5,
 bphi=2, and n(z) proportional to exp[-(z-0.8)^2/(2*0.2^2)] on 400 evenly
 spaced nodes from z=0.001 to 2.5, normalized by `NumberCounts`. Its terms are
-`Density` and `PNG`. There are no beams or noise. Both trusted k ranges are
-(1e-5, 1e3) /Mpc. Limber uses n_chi=n_k=512; FFTLog uses n_chi=512 with its
+`Density` and `PNG`. There are no beams or noise. Limber uses n_chi=n_k=512; FFTLog uses n_chi=512 with its
 default bias and padding. Calculations use JAX x64.
 
 | Integrator | fNL | ell | Before C_ell | Native C_ell | Native/before - 1 |
@@ -87,7 +86,7 @@ valid only through z=5; CosmoPower with CMB lensing is unsupported. Their
 coordinate bases and saved Fisher labels are retained, but their spectra and
 forecasts should be regenerated with the newly selected backend. The low-z
 CosmoPower comparison remains in `euclid_g9_pyccl.py`, with the documented
-trusted range (1e-5, 9.8) /Mpc supplied by the caller.
+k range of the emulator, continued with `extrapolate=True`.
 
 `CMBLensing(z_source=1090.0)` now sets its own source-plane distance, replacing
 the recombination fit. Models cover tracer support without a universal

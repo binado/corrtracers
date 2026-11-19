@@ -13,8 +13,6 @@ from jax import Array
 from jax.typing import ArrayLike
 
 from corrtracers import physics
-from corrtracers.terms import TERMS
-from corrtracers.transfers import LinearFields
 from corrtracers.utils.interpolate import cubic_interp
 
 
@@ -28,17 +26,17 @@ class Tracer:
     by :attr:`terms`. Each term contributes one *slot*, labelled by its name
     (``g_0.rsd``); the model later mixes the slots of a tracer into its observable.
 
-    A tracer exposes three pure functions, each returning a ``dict`` keyed by term
+    A tracer exposes two pure functions, each returning a ``dict`` keyed by term
     name with the keys of :attr:`terms`:
 
     * :meth:`windows` — radial window :math:`W(\chi)` including the growth part of
       the transfer (traced, evaluated once per spectrum evaluation);
-    * :meth:`transfers` — wavenumber part :math:`T(k)` (by default read from
-      :data:`corrtracers.terms.TERMS`);
     * :meth:`ell_factors` — multipole factor :math:`L(\ell)` for a scalar
       :math:`\ell`.
 
-    The spectrum of a term is :math:`L(\ell)\, T(k) \int d\chi\, W(\chi)\, j_\ell^{(n)}(k\chi)`.
+    The wavenumber part :math:`T(k)` depends on the term name alone and comes from
+    :func:`corrtracers.transfers.compute_transfer_functions`. The spectrum of a term
+    is :math:`L(\ell)\, T(k) \int d\chi\, W(\chi)\, j_\ell^{(n)}(k\chi)`.
     """
 
     label: str
@@ -88,17 +86,6 @@ class Tracer:
         r"""Multipole factor of each term at a scalar :math:`\ell` (ones by default)."""
         one = jnp.ones_like(jnp.asarray(ell, dtype=float))
         return {name: one for name in self.terms}
-
-    def transfers(
-        self, fields: LinearFields, cosmology: Perturbations
-    ) -> dict[str, Array]:
-        r"""Wavenumber part :math:`T(k)` of each term on ``fields.k``.
-
-        The default reads the pure function of each term from
-        :data:`corrtracers.terms.TERMS`; override for transfers that depend on the
-        tracer itself.
-        """
-        return {name: TERMS[name].k_part(fields, cosmology) for name in self.terms}
 
     def noise_spectrum(
         self, ells: ArrayLike, cosmology: Perturbations, p: dict

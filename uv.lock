@@ -322,7 +322,7 @@ notebooks = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cosmograd", specifier = ">=0.2,<0.3" },
+    { name = "cosmograd", specifier = ">=0.3.1,<0.4" },
     { name = "cosmopower-jax", marker = "extra == 'emulator'" },
     { name = "fftloggin", specifier = ">=0.6" },
     { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12' and extra == 'fimx'", specifier = ">=0.6" },
@@ -361,7 +361,7 @@ notebooks = [
 
 [[package]]
 name = "cosmograd"
-version = "0.2.0"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "diffrax" },
@@ -369,9 +369,9 @@ dependencies = [
     { name = "jaxtyping" },
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7e/29/206bdf0b9523a76ca118acac0bc87c1150f1301dafcd9f71e159ba9bca92/cosmograd-0.2.0.tar.gz", hash = "sha256:1670c11dcd55b0000a343bb02ec73ff0893e1e56aff37aeebe344451e22c8d7a", size = 36395, upload-time = "2026-11-16T03:07:06.616Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e9/61/acc4cfacc03f37abc8ee29ae0a4c34a84803c45e5d57de795ab1d7605d4e/cosmograd-0.3.1.tar.gz", hash = "sha256:e0682781ff998afa01d083759608c3922585b71e2f6622de0d6ac850de3c3b21", size = 38455, upload-time = "2026-11-19T17:33:49.754Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f1/bb/a48fabebbd11daefc49e9f229f1817edab694f3fd364450de71d156bd38c/cosmograd-0.2.0-py3-none-any.whl", hash = "sha256:6fb19637ff86a5f69ff93d8afce99735d0b755d08578b02c4b6e8c3c9008425b", size = 51130, upload-time = "2026-11-16T03:07:05.151Z" },
+    { url = "https://files.pythonhosted.org/packages/05/97/533cf8d8b9781ebe40f4227226f46dfc9256b01d3f75cbd47e56df8df705/cosmograd-0.3.1-py3-none-any.whl", hash = "sha256:0b86560e654c934d0f34ba6a9de777de8d1808ed5a29625696426b9e15dadd54", size = 53688, upload-time = "2026-11-19T17:33:47.882Z" },
 ]
 
 [[package]]

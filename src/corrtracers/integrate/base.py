@@ -2,7 +2,7 @@ r"""Integrator protocol (windows in, spectra out) and the helpers integrators sh
 
 from __future__ import annotations
 
-from typing import Callable, Protocol, Sequence
+from typing import Callable, Mapping, Protocol, Sequence
 
 import jax
 import jax.numpy as jnp
@@ -11,16 +11,15 @@ import numpy.typing as npt
 from cosmograd import Perturbations
 from jax import Array
 
-from corrtracers.transfers import LinearFields
-
 #: ``chi -> windows``: one ``(n_terms, n_chi)`` array per observable, on ``chi``,
 #: with the observables' parameters and the cosmology closed over. The windows are
 #: the physical radial windows, growth included.
 WindowFn = Callable[[Array], Sequence[Array]]
 
-#: ``fields -> transfers``: one ``(n_terms, n_k)`` array per observable, the
-#: wavenumber part of each term's transfer on ``fields.k``.
-TransferFn = Callable[[LinearFields], Sequence[Array]]
+#: ``k -> transfers``: ``{term: T(k)}`` for every term of
+#: :data:`corrtracers.terms.TERMS` on ``k``, with the cosmology closed over (see
+#: :func:`corrtracers.transfers.compute_transfer_functions`).
+TransferFn = Callable[[Array], Mapping[str, Array]]
 
 
 class Integrator(Protocol):
@@ -55,7 +54,6 @@ class Integrator(Protocol):
         ells: npt.NDArray,
         chi_range: tuple[float, float],
         cosmology: Perturbations,
-        k_range: tuple[float, float],
     ) -> Array:
         r"""Signal spectra of every pair of observables.
 
@@ -67,8 +65,8 @@ class Integrator(Protocol):
         windows
             Physical windows on a :math:`\chi` grid of the integrator's choosing.
         transfers
-            Wavenumber parts of the transfers on a k grid of the integrator's
-            choosing, from the shared :class:`~corrtracers.transfers.LinearFields`.
+            Wavenumber parts of the transfers, by term name, on a k grid of the
+            integrator's choosing.
         pref
             The terms' :math:`\ell` factors, ``(n_ell, n_terms_total)`` in
             observable order.
@@ -80,8 +78,6 @@ class Integrator(Protocol):
             at the fiducial cosmology.
         cosmology
             Native cosmograd perturbations for the current parameters.
-        k_range
-            Explicit trusted matter-power range in 1/Mpc.
 
         Returns
         -------
