@@ -6,7 +6,7 @@ import jax
 import numpy as np
 import numpy.typing as npt
 import pytest
-from conftest import FIDUCIAL, K_RANGE, make_cosmology
+from conftest import FIDUCIAL, make_cosmology
 from scipy.special import spherical_jn
 
 import corrtracers as ct
@@ -37,9 +37,7 @@ def model(integrator: str, ells: npt.ArrayLike, sigma_z: float = 0.1) -> ct.Mode
         else ct.FFTLog(n_chi=2048, zmax=ZMAX)
     )
     cosmology = make_cosmology
-    return ct.Model(
-        tracers(sigma_z), ells, cosmology, integ, fiducial=FIDUCIAL, k_range=K_RANGE
-    )
+    return ct.Model(tracers(sigma_z), ells, cosmology, integ, fiducial=FIDUCIAL)
 
 
 def slot_spectrum(m: ct.Model, a: str, b: str) -> npt.NDArray:
@@ -154,7 +152,6 @@ def test_limber_narrow_window_smooth_in_ell() -> None:
         make_cosmology,
         ct.Limber(n_k=256, zmax=ZMAX),
         fiducial=FIDUCIAL,
-        k_range=K_RANGE,
     )
     assert ell_roughness(slot_spectrum(m, "g.density", "g.rsd")) < 1e-3
 
@@ -170,7 +167,6 @@ def test_limber_own_chi_grid_converges() -> None:
             cosmology,
             ct.Limber(n_chi=n_chi, zmax=ZMAX),
             fiducial=FIDUCIAL,
-            k_range=K_RANGE,
         )
         for n_chi in (512, 4096)
     )

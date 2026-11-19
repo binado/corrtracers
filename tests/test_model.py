@@ -7,7 +7,7 @@ import jax
 import numpy as np
 import numpy.typing as npt
 import pytest
-from conftest import FIDUCIAL, K_RANGE, make_cosmology
+from conftest import FIDUCIAL, make_cosmology
 from jax.flatten_util import ravel_pytree
 
 import corrtracers as ct
@@ -71,9 +71,7 @@ def make_model(ells: npt.NDArray, make_tracers: TracerFactory) -> ModelFactory:
         if tracers is None:
             tracers = make_tracers(integrator)
         cosmology = make_cosmology
-        return ct.Model(
-            tracers, ells, cosmology, integ, fiducial=FIDUCIAL, k_range=K_RANGE
-        )
+        return ct.Model(tracers, ells, cosmology, integ, fiducial=FIDUCIAL)
 
     return factory
 

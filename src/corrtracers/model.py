@@ -19,7 +19,7 @@ from corrtracers.integrate.base import Integrator
 from corrtracers.params import check_label
 from corrtracers.terms import TERMS
 from corrtracers.tracers.base import Tracer
-from corrtracers.transfers import LinearFields, linear_fields
+from corrtracers.transfers import compute_transfer_functions
 
 
 @partial(
@@ -154,8 +154,15 @@ class Model:
     fiducial
         Cosmological defaults, also fixing the fiducial ``chi_range``: the
         comoving distances of the integrator's ``zmin`` and ``zmax``.
-    k_range
-        Explicit trusted power-spectrum range in 1/Mpc.
+
+    Notes
+    -----
+    The integrators evaluate the linear power spectrum on wavenumber grids set
+    by the multipole and :math:`\chi` ranges, which can extend beyond an
+    emulator's trained range. The model does not guard against this: build
+    emulator backends in ``cosmology`` with ``extrapolate=True`` (cosmograd
+    ``>=0.3``) for a controlled continuation, otherwise their own out-of-range
+    behaviour applies and the caller takes the risk.
     """
 
     def __init__(
@@ -166,7 +173,6 @@ class Model:
         integrator: Integrator,
         fiducial: Mapping[str, ArrayLike],
         *,
-        k_range: tuple[float, float],
         _check_terms: bool = True,
     ) -> None:
         if not jax.config.jax_enable_x64:
@@ -204,27 +210,20 @@ class Model:
         self.slot_terms, self.slot_obs, self.slot_labels = _flatten_slots(self.tracers)
         self._terms = tuple(t.terms for t in self.tracers)
 
-        self.k_range = k_range
         self.chi_range = self._chi_range()
         if _check_terms:
             self._check_term_keys()
             self._check_support()
 
     def _check_term_keys(self) -> None:
-        """Raise if a tracer's ``windows``, ``ell_factors`` or ``transfers`` keys differ from its ``terms``."""
+        """Raise if a tracer's ``windows`` or ``ell_factors`` keys differ from its ``terms``."""
         cosmology = self.cosmology(self.fiducial)
         fiducial_tracers = self._tracer_params(self.default_params())
         chi = jnp.linspace(*self.chi_range, 8)
-        k = jnp.geomspace(*self.k_range, 8)
         for label, t, p in zip(self.labels, self.tracers, fiducial_tracers):
             outputs = {
                 "windows": jax.eval_shape(lambda: t.windows(chi, cosmology, p, 0.0)),
                 "ell_factors": jax.eval_shape(lambda: t.ell_factors(2.0, p)),
-                "transfers": jax.eval_shape(
-                    lambda: t.transfers(
-                        linear_fields(cosmology, k, self.k_range), cosmology
-                    )
-                ),
             }
             for method, out in outputs.items():
                 if set(out) != set(t.terms):
@@ -296,12 +295,8 @@ class Model:
                 for t, p in zip(self.tracers, tracer_params)
             ]
 
-        def transfers(fields: LinearFields) -> list[Array]:
-            return [
-                jnp.stack([out[name] for name in t.terms])
-                for t in self.tracers
-                for out in [t.transfers(fields, cosmology)]
-            ]
+        def transfers(k: Array) -> dict[str, Array]:
+            return compute_transfer_functions(cosmology, k)
 
         pref = self._ell_factors(tracer_params, ells)
         signal = self.integrator.spectra(
@@ -312,7 +307,6 @@ class Model:
             self.ells,
             self.chi_range,
             cosmology,
-            self.k_range,
         )
         return Cl(
             signal=signal,
@@ -340,7 +334,6 @@ class Model:
                 self.cosmology,
                 self.integrator,
                 self.fiducial,
-                k_range=self.k_range,
                 # Derived from validated tracers; the check cannot trace under compile-time eval.
                 _check_terms=False,
             )

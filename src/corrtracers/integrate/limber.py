@@ -24,7 +24,6 @@ from corrtracers.integrate.base import (
     validate_redshift_range,
 )
 from corrtracers.terms import TERMS
-from corrtracers.transfers import linear_fields
 from corrtracers.utils.interpolate import hermite_cubic_shift
 
 
@@ -162,7 +161,6 @@ class Limber:
         ells: npt.NDArray,
         chi_range: tuple[float, float],
         cosmology: Perturbations,
-        k_range: tuple[float, float],
     ) -> Array:
         r"""Limber spectra on the :math:`\chi` nodes; see :class:`~corrtracers.integrate.Integrator`."""
         flat, obs_index = flatten_terms(terms)
@@ -175,10 +173,8 @@ class Limber:
         )
 
         # θ-dependent but ℓ-independent k amplitudes, computed once.
-        amp_tab = (
-            jnp.concatenate(list(transfers(linear_fields(cosmology, k_tab, k_range))))
-            / k_tab
-        )  # (n_terms, n_k)
+        by_term = transfers(k_tab)
+        amp_tab = jnp.stack([by_term[name] for name in flat]) / k_tab  # (n_terms, n_k)
         ln_k_tab = jnp.log(k_tab)
 
         orders = [TERMS[name].bessel_derivative for name in flat]

@@ -450,9 +450,7 @@ def build(integrator: ct.FFTLog | ct.Limber) -> tuple[ct.Model, dict]:
             area_deg2=sky_localization_deg2(bbh_row.ell_damp),
         ),
     ]
-    model = ct.Model(
-        tracers, ELLS, cosmology, integrator, fiducial=FID_PHYSICAL, k_range=(1e-5, 1e3)
-    )
+    model = ct.Model(tracers, ELLS, cosmology, integrator, fiducial=FID_PHYSICAL)
     params = model.default_params()
     params["cosmo"] = dict(FID_PHYSICAL)
     return model, params

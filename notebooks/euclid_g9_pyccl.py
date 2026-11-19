@@ -127,7 +127,7 @@ def cosmology(p):
 
 
 def emulator_cosmology(p):
-    return CosmoPower(native_cosmology(p).background)
+    return CosmoPower(native_cosmology(p).background, extrapolate=True)
 
 
 def b_gal(z: float) -> float:
@@ -217,8 +217,6 @@ def corrtracers_terms(
     nz: npt.NDArray,
     integrator: ct.Limber | ct.FFTLog,
     model_cosmology=cosmology,
-    *,
-    k_range=(1e-5, 50.0),
 ) -> dict[str, npt.NDArray]:
     """Term-pair contributions to :math:`C_\\ell^{gg}` from corrtracers."""
     tracer = ct.galaxy_clustering(
@@ -230,7 +228,6 @@ def corrtracers_terms(
         model_cosmology,
         integrator,
         fiducial=FIDUCIAL,
-        k_range=k_range,
     )
     params = model.default_params()
     params["cosmo"] = dict(FIDUCIAL)
@@ -398,9 +395,7 @@ print(
 # photo-z), only the power-spectrum backend changes.
 
 # %%
-emulated = corrtracers_terms(
-    NZ["relative"], limber, emulator_cosmology, k_range=(1e-5, 9.8)
-)
+emulated = corrtracers_terms(NZ["relative"], limber, emulator_cosmology)
 fig, ax = plt.subplots(figsize=(6, 3.5))
 for label in ("density", "density×rsd", "rsd"):
     ref = results["relative", "ct limber"][label]

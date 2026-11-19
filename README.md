@@ -58,7 +58,6 @@ model = ct.Model(
     fiducial=dict(
         H0=67.36, omega_m=0.3137721, omega_b=0.0493017, n_s=0.9649, ln10as=3.044
     ),
-    k_range=(1e-5, 1e3),
 )
 
 # Galaxy parameters include {"b": 1.2, "bphi": ...}.
@@ -70,7 +69,8 @@ cl["g_0", "kappa"]  # label lookup
 The factory receives `params["cosmo"]` unchanged. Here `H0` is in km/s/Mpc,
 `omega_m` and `omega_b` are fractional densities, and `ln10as = ln(1e10 A_s)`.
 `default_params()` copies the explicit fiducial and adds top-level `fNL=0` and
-tracer parameters. `k_range` is the caller's trusted range in 1/Mpc.
+tracer parameters. Build emulator backends with `extrapolate=True` so the
+linear spectrum continues outside their trained k range; `Model` does not guard this.
 
 Projection assumes flat geometry and scale-independent growth. For low-redshift
 windows, a factory may return native `cosmograd.perturbations.cosmopower.CosmoPower`
@@ -111,7 +111,7 @@ Parameter names come from the tree path of `theta` (`fNL`, `b_g`, `tracers.g_3.b
 
 - **One pure function.** `model.cl(params) -> Cl`; `Model` is closed over, not a pytree.
 - **Static vs traced.** Terms, ℓ, grids and FFTLog plans are fixed at construction; only θ is traced.
-- **Rank-1 transfers.** `T(k, z) = k_part(k) · z_part(z)`, so the FFTLog acts once per slot on `W(χ) z_part(z(χ))`.
+- **Rank-1 transfers.** `T(k, z) = k_part(k) · z_part(z)` (`k_part` from `compute_transfer_functions`), so the FFTLog acts once per slot on `W(χ) z_part(z(χ))`.
 - **Units.** χ in Mpc, k and H in 1/Mpc (c = 1).
 - **Components.** Terms: `Density`, `RSD`, `PNG`, `Magnification`, `Lensing`, `Velocity`. Tracers: `NumberCounts`, `DistanceCounts` (binned in luminosity distance), `WeakLensing`, `CMBLensing`, `PeculiarVelocity`. Native spectra: cosmograd `EisensteinHu` and `CosmoPower`; fixed tables: `ct.Tabulated`. Integrators: `Limber` (on the χ grid; extended-Limber stencil for `RSD`/`Velocity`), `FFTLog`.
 

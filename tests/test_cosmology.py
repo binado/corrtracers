@@ -4,34 +4,32 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from conftest import FIDUCIAL, K_RANGE, make_cosmology
+from conftest import FIDUCIAL, make_cosmology
 from cosmograd import EisensteinHu, FlatLCDM
 
 import corrtracers as ct
-from corrtracers import physics, transfers
-from corrtracers.transfers import density_transfer, linear_fields
+from corrtracers import physics
+from corrtracers.terms import TERMS
+from corrtracers.transfers import compute_transfer_functions, density_transfer
 
 
-def test_density_units_normalization_and_extrapolation():
+def test_density_units_and_normalization():
     cosmology = make_cosmology(FIDUCIAL)
     k = jnp.geomspace(1e-4, 1.0, 20)
-    t = density_transfer(cosmology, k, K_RANGE)
+    t = density_transfer(cosmology, k)
     np.testing.assert_allclose(
         2 * jnp.pi**2 / k**3 * cosmology.primordial_power_spectrum(k) * t**2,
         cosmology.linear_matter_power_spectrum(k, 0.0),
         rtol=1e-14,
     )
-    lo, hi = 1e-3, 1.0
-    low = density_transfer(cosmology, jnp.array([lo / 10, lo]), (lo, hi))
-    np.testing.assert_allclose(low[0] / low[1], 0.01, rtol=1e-14)
-    slope = jnp.log(
-        density_transfer(cosmology, hi, (lo, hi))
-        / density_transfer(cosmology, 0.9 * hi, (lo, hi))
-    ) / jnp.log(1 / 0.9)
-    np.testing.assert_allclose(
-        density_transfer(cosmology, 10 * hi, (lo, hi)),
-        density_transfer(cosmology, hi, (lo, hi)) * 10**slope,
-    )
+
+
+def test_transfer_functions_cover_the_term_table():
+    cosmology = make_cosmology(FIDUCIAL)
+    k = jnp.geomspace(1e-3, 1.0, 16)
+    out = compute_transfer_functions(cosmology, k)
+    assert set(out) == set(TERMS)
+    assert all(v.shape == k.shape for v in out.values())
 
 
 def test_transfer_signs_units_and_factorization():
@@ -39,10 +37,10 @@ def test_transfer_signs_units_and_factorization():
     bg = cosmology.background
     k = jnp.array([0.01, 0.1])[:, None]
     z = jnp.array([0.0, 0.5, 2.0])[None, :]
-    fields = linear_fields(cosmology, k, K_RANGE)
-    density = transfers.matter(fields, cosmology) * cosmology.growth_function(z)
-    weyl = transfers.weyl(fields, cosmology) * cosmology.growth_function(z) * (1 + z)
-    velocity = transfers.velocity(fields, cosmology) * physics.velocity(
+    tf = compute_transfer_functions(cosmology, k)
+    density = tf["density"] * cosmology.growth_function(z)
+    weyl = tf["lensing"] * cosmology.growth_function(z) * (1 + z)
+    velocity = tf["velocity"] * physics.velocity(
         1.0,
         bg.hubble_parameter(z),
         cosmology.growth_rate(z),
@@ -75,7 +73,7 @@ def test_png_curvature_normalization_and_previous_expression():
     w = physics.png(sel, 4.0, 2.0)
     np.testing.assert_allclose(w, 0.6 * 4 * 2 * sel)
     np.testing.assert_array_equal(
-        transfers.unity(linear_fields(cosmology, k, K_RANGE), cosmology), jnp.ones(2)
+        compute_transfer_functions(cosmology, k)["png"], jnp.ones(2)
     )
     # With consistent T_delta = 2 k^2 T D_md(0)/(5 Omega_m H0^2),
     # the previous density-sourced PNG expression reduces exactly to 3/5.
@@ -99,7 +97,6 @@ def test_cmb_source_plane_and_support(z_source):
         make_cosmology,
         ct.Limber(n_chi=64, zmax=z_source),
         FIDUCIAL,
-        k_range=K_RANGE,
     )
     distance = float(cosmology.background.comoving_distance(z_source))
     assert model.chi_range[1] == distance
@@ -169,7 +166,6 @@ def test_native_factory_passthrough_defaults_slots_and_vmap():
         factory,
         ct.Limber(n_chi=128, n_k=128, zmax=2.5),
         fid,
-        k_range=K_RANGE,
     )
     p = model.default_params()
     assert p["cosmo"] == fid and p["cosmo"] is not model.fiducial

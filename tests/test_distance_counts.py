@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
 import pytest
-from conftest import FIDUCIAL, K_RANGE, make_cosmology
+from conftest import FIDUCIAL, make_cosmology
 from cosmograd import Perturbations
 
 import corrtracers as ct
@@ -118,7 +118,6 @@ def model(
         cosmology,
         ct.Limber(n_chi=2048, zmax=3.0),
         fiducial=FIDUCIAL,
-        k_range=K_RANGE,
     )
 
 
@@ -200,7 +199,6 @@ def test_model_chi_range_equals_comoving_distances_of_integrator_redshifts(
         cosmology,
         ct.Limber(zmin=1e-2, zmax=3.0),
         fiducial=FIDUCIAL,
-        k_range=K_RANGE,
     )
     expected = np.asarray(
         state_at().background.comoving_distance(jnp.asarray([1e-2, 3.0]))
@@ -224,7 +222,6 @@ def test_model_window_unfinished_at_zmax_raises(
             cosmology,
             ct.Limber(zmax=0.9),
             fiducial=FIDUCIAL,
-            k_range=K_RANGE,
         )
 
 
@@ -240,7 +237,6 @@ def test_distance_counts_with_redshift_space_terms_gives_positive_auto_cl(
         cosmology,
         ct.Limber(n_chi=1024, zmax=3.0),
         fiducial=FIDUCIAL,
-        k_range=K_RANGE,
     )
     cl = jax.jit(model.cl)(model.default_params())
     assert np.all(np.asarray(cl["gw_0", "gw_0"]) > 0)
@@ -264,7 +260,6 @@ def test_gw_cbc_clustering_area_deg2_damps_signal_only(
         cosmology,
         ct.Limber(n_chi=1024, zmax=3.0),
         fiducial=FIDUCIAL,
-        k_range=K_RANGE,
     )
     cl = jax.jit(model.cl)(model.default_params())
     damping = np.asarray(
