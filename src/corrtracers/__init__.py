@@ -10,7 +10,7 @@ from corrtracers.fisher import (
     jacobian,
     to_fimx,
 )
-from corrtracers.integrate import FFTLog, Limber
+from corrtracers.integrate import FFTLog, Hybrid, Limber
 from corrtracers.likelihood import gaussian_loglike, knox_covariance
 from corrtracers.model import Cl, Model
 from corrtracers.params import check_label, matching, path_names, select
@@ -37,6 +37,7 @@ __all__ = [
     "DistanceCounts",
     "FFTLog",
     "GaussianCovariance",
+    "Hybrid",
     "Jacobian",
     "Limber",
     "Model",
