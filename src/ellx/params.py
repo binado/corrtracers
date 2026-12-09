@@ -81,7 +81,7 @@ def matching(names: Sequence[str], *globs: str) -> list[str]:
     """The ``names`` matching any of the ``fnmatch`` ``globs``, in order.
 
     Meant for :func:`fimx.fix` and :func:`fimx.marginalize`, which take explicit
-    names: ``fimx.fix(F, ct.matching(names, "b_bbh*"))``.
+    names: ``fimx.fix(F, ellx.matching(names, "b_bbh*"))``.
     """
     return [n for n, hit in zip(names, select(tuple(names), *globs)) if hit]
 

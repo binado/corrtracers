@@ -274,92 +274,6 @@ wheels = [
 ]
 
 [[package]]
-name = "corrtracers"
-version = "1.0.0.dev0"
-source = { editable = "." }
-dependencies = [
-    { name = "cosmograd" },
-    { name = "fftloggin" },
-    { name = "jax" },
-    { name = "numpy" },
-]
-
-[package.optional-dependencies]
-emulator = [
-    { name = "cosmopower-jax" },
-]
-fimx = [
-    { name = "fimx", extra = ["io"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "cosmopower-jax" },
-    { name = "fimx", extra = ["io"] },
-    { name = "interpax" },
-    { name = "ipykernel" },
-    { name = "matplotlib" },
-    { name = "prek" },
-    { name = "pytest" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-notebooks = [
-    { name = "blackjax" },
-    { name = "camb" },
-    { name = "fimx", extra = ["cli", "plotting"] },
-    { name = "getdist" },
-    { name = "h5py" },
-    { name = "ipython" },
-    { name = "jupytext" },
-    { name = "matplotlib" },
-    { name = "nbconvert" },
-    { name = "pandas" },
-    { name = "pyccl" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "cosmograd", specifier = ">=0.3.1,<0.4" },
-    { name = "cosmopower-jax", marker = "extra == 'emulator'" },
-    { name = "fftloggin", specifier = ">=0.6" },
-    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12' and extra == 'fimx'", specifier = ">=0.6" },
-    { name = "jax", specifier = ">=0.10" },
-    { name = "numpy", specifier = ">=2" },
-]
-provides-extras = ["emulator", "fimx"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "cosmopower-jax", specifier = ">=0.5.8" },
-    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12'", specifier = ">=0.6" },
-    { name = "interpax", specifier = ">=0.3.15" },
-    { name = "ipykernel", specifier = ">=7.4.0" },
-    { name = "matplotlib", specifier = ">=3.10.9" },
-    { name = "prek", specifier = ">=0.5.3" },
-    { name = "pytest", specifier = ">=9.0.2,<10" },
-    { name = "ruff", specifier = ">=0.16.0" },
-    { name = "ty", specifier = ">=0.0.85,<0.0.86" },
-]
-notebooks = [
-    { name = "blackjax", specifier = ">=1.6.2" },
-    { name = "camb", specifier = ">=1.6.5,<2" },
-    { name = "fimx", extras = ["cli", "plotting"], marker = "python_full_version >= '3.12'", specifier = ">=0.6" },
-    { name = "getdist", specifier = ">=1.7.7" },
-    { name = "h5py", specifier = ">=3.16.0,<4" },
-    { name = "ipython", specifier = ">=9.13.0" },
-    { name = "jupytext", specifier = ">=1.19.1,<2" },
-    { name = "matplotlib", specifier = ">=3.10.9" },
-    { name = "nbconvert", specifier = ">=7.16.6,<8" },
-    { name = "pandas", specifier = ">=3.0.1,<4" },
-    { name = "pyccl", specifier = ">=3.3.0,<4" },
-    { name = "pydantic", specifier = ">=2.13,<3" },
-    { name = "pydantic-settings", specifier = ">=2.15.0,<3" },
-]
-
-[[package]]
 name = "cosmograd"
 version = "0.3.2"
 source = { registry = "https://pypi.org/simple" }
@@ -457,6 +371,92 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/5a/ea/a22853377a840d70d1d174d43183f12990c66eecf34ba7e76eec781249d0/diffrax-0.7.2.tar.gz", hash = "sha256:9adc70fe90dba83f7dd839845839b2531a3dd736a3944fe1aa26598507cfb48e", size = 155159, upload-time = "2026-02-18T01:14:04.964Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/6c/48/c42f657f3d6b4d9d9674c9bc48e763d024511ea4cc1d6e0c68c7b4380c43/diffrax-0.7.2-py3-none-any.whl", hash = "sha256:1beee2f991cd049962fe3c89da28f933753aa66d80bef857533276c9f23301ed", size = 199673, upload-time = "2026-02-18T01:14:03.38Z" },
+]
+
+[[package]]
+name = "ellx"
+version = "1.0.0.dev0"
+source = { editable = "." }
+dependencies = [
+    { name = "cosmograd" },
+    { name = "fftloggin" },
+    { name = "jax" },
+    { name = "numpy" },
+]
+
+[package.optional-dependencies]
+emulator = [
+    { name = "cosmopower-jax" },
+]
+fimx = [
+    { name = "fimx", extra = ["io"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "cosmopower-jax" },
+    { name = "fimx", extra = ["io"] },
+    { name = "interpax" },
+    { name = "ipykernel" },
+    { name = "matplotlib" },
+    { name = "prek" },
+    { name = "pytest" },
+    { name = "ruff" },
+    { name = "ty" },
+]
+notebooks = [
+    { name = "blackjax" },
+    { name = "camb" },
+    { name = "fimx", extra = ["cli", "plotting"] },
+    { name = "getdist" },
+    { name = "h5py" },
+    { name = "ipython" },
+    { name = "jupytext" },
+    { name = "matplotlib" },
+    { name = "nbconvert" },
+    { name = "pandas" },
+    { name = "pyccl" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cosmograd", specifier = ">=0.3.1,<0.4" },
+    { name = "cosmopower-jax", marker = "extra == 'emulator'" },
+    { name = "fftloggin", specifier = ">=0.6" },
+    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12' and extra == 'fimx'", specifier = ">=0.6" },
+    { name = "jax", specifier = ">=0.10" },
+    { name = "numpy", specifier = ">=2" },
+]
+provides-extras = ["emulator", "fimx"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "cosmopower-jax", specifier = ">=0.5.8" },
+    { name = "fimx", extras = ["io"], marker = "python_full_version >= '3.12'", specifier = ">=0.6" },
+    { name = "interpax", specifier = ">=0.3.15" },
+    { name = "ipykernel", specifier = ">=7.4.0" },
+    { name = "matplotlib", specifier = ">=3.10.9" },
+    { name = "prek", specifier = ">=0.5.3" },
+    { name = "pytest", specifier = ">=9.0.2,<10" },
+    { name = "ruff", specifier = ">=0.16.0" },
+    { name = "ty", specifier = ">=0.0.85,<0.0.86" },
+]
+notebooks = [
+    { name = "blackjax", specifier = ">=1.6.2" },
+    { name = "camb", specifier = ">=1.6.5,<2" },
+    { name = "fimx", extras = ["cli", "plotting"], marker = "python_full_version >= '3.12'", specifier = ">=0.6" },
+    { name = "getdist", specifier = ">=1.7.7" },
+    { name = "h5py", specifier = ">=3.16.0,<4" },
+    { name = "ipython", specifier = ">=9.13.0" },
+    { name = "jupytext", specifier = ">=1.19.1,<2" },
+    { name = "matplotlib", specifier = ">=3.10.9" },
+    { name = "nbconvert", specifier = ">=7.16.6,<8" },
+    { name = "pandas", specifier = ">=3.0.1,<4" },
+    { name = "pyccl", specifier = ">=3.3.0,<4" },
+    { name = "pydantic", specifier = ">=2.13,<3" },
+    { name = "pydantic-settings", specifier = ">=2.15.0,<3" },
 ]
 
 [[package]]

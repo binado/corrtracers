@@ -10,13 +10,13 @@ import pytest
 from conftest import FIDUCIAL, make_cosmology
 from jax.flatten_util import ravel_pytree
 
-import corrtracers as ct
+import ellx
 
 N_ELL = 23  # not a multiple of the batch sizes below, so lax.map has a remainder
 
-Tracers = list[ct.Tracer]
+Tracers = list[ellx.Tracer]
 TracerFactory = Callable[..., Tracers]
-ModelFactory = Callable[..., ct.Model]
+ModelFactory = Callable[..., ellx.Model]
 
 
 @pytest.fixture
@@ -39,15 +39,17 @@ def make_tracers() -> TracerFactory:
         if integrator == "limber":
             switches = {"magnification": 0.3, "rsd": True}
         else:
-            switches = {"rsd": True, "png": float(ct.bias.universal_bphi(1.5))}
+            switches = {"rsd": True, "png": float(ellx.bias.universal_bphi(1.5))}
         return [
             *(
-                ct.galaxy_clustering(
-                    f"g_{i}", z, nz(z0, 0.1), ct.bias.Linear(1.5), **switches
+                ellx.galaxy_clustering(
+                    f"g_{i}", z, nz(z0, 0.1), ellx.bias.Linear(1.5), **switches
                 )
                 for i, z0 in enumerate((0.5, 1.0))
             ),
-            ct.gw_cbc_clustering("bbh_0", dl, ndl, ct.bias.Linear(2.0), area_deg2=20.0),
+            ellx.gw_cbc_clustering(
+                "bbh_0", dl, ndl, ellx.bias.Linear(2.0), area_deg2=20.0
+            ),
         ]
 
     return factory
@@ -62,21 +64,21 @@ def make_model(ells: npt.NDArray, make_tracers: TracerFactory) -> ModelFactory:
         ell_batch_size: int = 8,
         tracers: Tracers | None = None,
         zmax: float = 3.0,
-    ) -> ct.Model:
+    ) -> ellx.Model:
         integ = (
-            ct.Limber(n_k=256, ell_batch_size=ell_batch_size, zmax=zmax)
+            ellx.Limber(n_k=256, ell_batch_size=ell_batch_size, zmax=zmax)
             if integrator == "limber"
-            else ct.FFTLog(n_chi=256, ell_batch_size=ell_batch_size, zmax=zmax)
+            else ellx.FFTLog(n_chi=256, ell_batch_size=ell_batch_size, zmax=zmax)
         )
         if tracers is None:
             tracers = make_tracers(integrator)
         cosmology = make_cosmology
-        return ct.Model(tracers, ells, cosmology, integ, fiducial=FIDUCIAL)
+        return ellx.Model(tracers, ells, cosmology, integ, fiducial=FIDUCIAL)
 
     return factory
 
 
-def signal(model: ct.Model) -> npt.NDArray:
+def signal(model: ellx.Model) -> npt.NDArray:
     return np.asarray(jax.jit(model.cl)(model.default_params()).signal)
 
 
@@ -160,35 +162,35 @@ def test_cl_reverse_mode_grad_matches_jacfwd(
     )
 
 
-@pytest.mark.parametrize("integrator", [ct.Limber, ct.FFTLog])
+@pytest.mark.parametrize("integrator", [ellx.Limber, ellx.FFTLog])
 @pytest.mark.parametrize("ell_batch_size", [0, -1])
 def test_integrator_non_positive_ell_batch_size_raises(
-    integrator: type[ct.Limber] | type[ct.FFTLog], ell_batch_size: int
+    integrator: type[ellx.Limber] | type[ellx.FFTLog], ell_batch_size: int
 ) -> None:
     with pytest.raises(ValueError, match="ell_batch_size"):
         integrator(zmax=3.0, ell_batch_size=ell_batch_size)
 
 
-@pytest.mark.parametrize("integrator", [ct.Limber, ct.FFTLog])
+@pytest.mark.parametrize("integrator", [ellx.Limber, ellx.FFTLog])
 @pytest.mark.parametrize(
     ("zmin", "zmax"), [(1.0, 1.0), (2.0, 1.0), (0.0, 1.0), (-1.0, 1.0)]
 )
 def test_integrator_invalid_redshift_range_raises(
-    integrator: type[ct.Limber] | type[ct.FFTLog], zmin: float, zmax: float
+    integrator: type[ellx.Limber] | type[ellx.FFTLog], zmin: float, zmax: float
 ) -> None:
     with pytest.raises(ValueError, match="zmin < zmax"):
         integrator(zmin=zmin, zmax=zmax)
 
 
-@pytest.mark.parametrize("integrator", [ct.Limber, ct.FFTLog])
+@pytest.mark.parametrize("integrator", [ellx.Limber, ellx.FFTLog])
 def test_integrator_without_zmax_raises(
-    integrator: type[ct.Limber] | type[ct.FFTLog],
+    integrator: type[ellx.Limber] | type[ellx.FFTLog],
 ) -> None:
     with pytest.raises(TypeError, match="zmax"):
         integrator()  # type: ignore[call-arg]
 
 
-def distinct_bias_params(model: ct.Model) -> dict:
+def distinct_bias_params(model: ellx.Model) -> dict:
     """Different bias per bin, so a misaligned params mapping changes the result."""
     params = model.default_params()
     for label, b in zip(("g_0", "g_1", "bbh_0"), (1.3, 1.7, 2.0)):
@@ -196,7 +198,7 @@ def distinct_bias_params(model: ct.Model) -> dict:
     return params
 
 
-def sum_slots(model: ct.Model, slot_spectra: npt.NDArray) -> npt.NDArray:
+def sum_slots(model: ellx.Model, slot_spectra: npt.NDArray) -> npt.NDArray:
     """Sum ``(n_ell, n_slots, n_slots)`` over the slots of each observable."""
     mix = np.zeros((len(model.labels), len(model.slot_labels)))
     mix[model.slot_obs, np.arange(len(model.slot_labels))] = 1.0
@@ -227,7 +229,7 @@ def test_cl_slots_labels_are_slot_labels(make_model: ModelFactory) -> None:
 def test_cl_slots_noise_is_zero_when_tracers_have_noise(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
-    noisy = [replace(t, noise=ct.noise.Shot(n_bar=1e6)) for t in make_tracers()]
+    noisy = [replace(t, noise=ellx.noise.Shot(n_bar=1e6)) for t in make_tracers()]
     model = make_model(tracers=noisy)
     params = model.default_params()
     assert np.all(np.asarray(model.cl(params).noise) > 0)
@@ -240,7 +242,7 @@ def test_model_default_params_tracers_keyed_by_label(
     make_model: ModelFactory, make_tracers: TracerFactory
 ) -> None:
     g = make_tracers("limber")[:2]
-    cmb = ct.cmb_lensing("cmb")
+    cmb = ellx.cmb_lensing("cmb")
     model = make_model("limber", tracers=[*g, cmb], zmax=1090.0)
     params = model.default_params()
     assert set(params) == {"cosmo", "fNL", "tracers"}
@@ -265,11 +267,11 @@ def test_model_default_params_round_trip_to_fisher_names(
     params = model.default_params()
     cl = jax.jit(model.cl)(params)
     assert cl.labels == ("g_0", "g_1", "bbh_0")
-    names = ct.path_names(params)
+    names = ellx.path_names(params)
     assert "tracers.g_0.b" in names
     assert "tracers.bbh_0.b" in names
     pytest.importorskip("fimx")
-    matrix = ct.to_fimx(np.eye(len(names)), names)
+    matrix = ellx.to_fimx(np.eye(len(names)), names)
     assert "tracers.g_0.b" in list(matrix.coords["row"].values)
 
 
@@ -324,4 +326,4 @@ def test_model_invalid_label_raises(
 @pytest.mark.parametrize("bad_label", BAD_LABELS)
 def test_factory_invalid_label_raises(bad_label: str) -> None:
     with pytest.raises(ValueError, match="label"):
-        ct.cmb_lensing(bad_label)
+        ellx.cmb_lensing(bad_label)

@@ -22,8 +22,8 @@ from jax import Array
 from jax.flatten_util import ravel_pytree
 from jax.typing import ArrayLike
 
-from corrtracers.model import Cl
-from corrtracers.params import path_names, select
+from ellx.model import Cl
+from ellx.params import path_names, select
 
 
 def _pairs(n_obs: int) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
@@ -427,7 +427,7 @@ class Jacobian(NamedTuple):
     labels
         Observable labels (``Cl.labels``).
     names
-        Parameter names (:func:`~corrtracers.path_names` of ``theta``), in the
+        Parameter names (:func:`~ellx.path_names` of ``theta``), in the
         order of the last axis of ``derivatives``.
     """
 

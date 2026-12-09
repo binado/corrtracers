@@ -6,14 +6,14 @@ frozen dataclasses, so the tracer classes themselves hold no setup logic.
 
 from __future__ import annotations
 
-from corrtracers.bias import Bias
-from corrtracers.noise import Noise, VelocityShot
-from corrtracers.params import check_label
-from corrtracers.tracers.base import normalise_nz
-from corrtracers.tracers.distance_counts import DistanceCounts
-from corrtracers.tracers.lensing import CMBLensing, WeakLensing
-from corrtracers.tracers.number_counts import NumberCounts
-from corrtracers.tracers.velocity import PeculiarVelocity
+from ellx.bias import Bias
+from ellx.noise import Noise, VelocityShot
+from ellx.params import check_label
+from ellx.tracers.base import normalise_nz
+from ellx.tracers.distance_counts import DistanceCounts
+from ellx.tracers.lensing import CMBLensing, WeakLensing
+from ellx.tracers.number_counts import NumberCounts
+from ellx.tracers.velocity import PeculiarVelocity
 
 
 def _require_term(
@@ -42,7 +42,7 @@ def galaxy_clustering(
     Parameters
     ----------
     label
-        Unique observable label (see :func:`~corrtracers.params.check_label`).
+        Unique observable label (see :func:`~ellx.params.check_label`).
     z, nz
         Redshift grid and (unnormalised) distribution; normalised to
         :math:`\int n\, dz = 1` here.
@@ -104,7 +104,7 @@ def gw_cbc_clustering(
         ``magnification`` is the default of the gravitational-wave
         :math:`s = -\frac{1}{5}\, \partial\ln n / \partial\ln\sigma_{\mathrm{th}}`
         (signal-to-noise threshold :math:`\sigma_{\mathrm{th}}`; see
-        :class:`~corrtracers.tracers.DistanceCounts`).
+        :class:`~ellx.tracers.DistanceCounts`).
     area_deg2
         Typical sky-localisation area :math:`\Delta\Omega` in square degrees,
         damping each term's :math:`\ell` factor by

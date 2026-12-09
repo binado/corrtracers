@@ -10,10 +10,10 @@ import pytest
 from conftest import FIDUCIAL, make_cosmology
 from cosmograd import Perturbations
 
-import corrtracers as ct
-from corrtracers.utils.windows import lognormal_bin_probability
+import ellx
+from ellx.utils.windows import lognormal_bin_probability
 
-TracerFactory = Callable[[Perturbations], ct.Tracer]
+TracerFactory = Callable[[Perturbations], ellx.Tracer]
 
 
 @pytest.fixture
@@ -34,7 +34,7 @@ def galaxy_bin() -> TracerFactory:
     nz = np.exp(-0.5 * ((z - 1.0) / 0.5) ** 2) * lognormal_bin_probability(
         z, 0.9, 1.0, 0.05
     )
-    return lambda cosmology: ct.galaxy_clustering("g", z, nz, ct.bias.Linear(1.5))
+    return lambda cosmology: ellx.galaxy_clustering("g", z, nz, ellx.bias.Linear(1.5))
 
 
 @pytest.fixture
@@ -42,12 +42,12 @@ def distance_bin() -> TracerFactory:
     """Log-normal luminosity-distance bin on a geometric d_L table."""
     dl = np.geomspace(100.0, 3.0e4, 4000)
 
-    def factory(cosmology: Perturbations) -> ct.Tracer:
+    def factory(cosmology: Perturbations) -> ellx.Tracer:
         dl_edges = (1.0 + np.array([0.9, 1.0])) * np.asarray(
             cosmology.background.comoving_distance(jnp.array([0.9, 1.0]))
         )
         ndl = lognormal_bin_probability(dl, *dl_edges, 0.03)
-        return ct.gw_cbc_clustering("gw", dl, ndl, ct.bias.Linear(1.5))
+        return ellx.gw_cbc_clustering("gw", dl, ndl, ellx.bias.Linear(1.5))
 
     return factory
 

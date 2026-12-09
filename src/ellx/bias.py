@@ -11,7 +11,7 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
-from corrtracers.constants import DELTA_C
+from ellx.constants import DELTA_C
 
 
 class Bias(Protocol):

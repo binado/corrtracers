@@ -1,6 +1,6 @@
-# corrtracers
+# ellx
 
-This file provides comprehensive guidance for AI coding agents working with the corrtracers repository. This is a cosmological analysis package that computes theoretical cross-correlations between different observables including CMB lensing, galaxy clustering, peculiar velocity fields, and binary black hole clustering.
+This file provides comprehensive guidance for AI coding agents working with the ellx repository. This is a cosmological analysis package that computes theoretical cross-correlations between different observables including CMB lensing, galaxy clustering, peculiar velocity fields, and binary black hole clustering.
 
 ### Conventions and styleguide
 

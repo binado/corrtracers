@@ -9,8 +9,8 @@ import pytest
 from conftest import FIDUCIAL, make_cosmology
 from scipy.special import spherical_jn
 
-import corrtracers as ct
-from corrtracers.integrate.limber import bessel_stencil
+import ellx
+from ellx.integrate.limber import bessel_stencil
 
 Z = np.linspace(1e-3, 2.5, 600)
 ZMAX = 1090.0  # the CMB source plane
@@ -20,27 +20,27 @@ def gaussian_nz(z0: float, sigma: float) -> npt.NDArray:
     return np.exp(-0.5 * ((Z - z0) / sigma) ** 2)
 
 
-def tracers(sigma_z: float = 0.1) -> list[ct.Tracer]:
+def tracers(sigma_z: float = 0.1) -> list[ellx.Tracer]:
     return [
-        ct.galaxy_clustering(
-            "g", Z, gaussian_nz(0.8, sigma_z), ct.bias.Linear(1.5), rsd=True
+        ellx.galaxy_clustering(
+            "g", Z, gaussian_nz(0.8, sigma_z), ellx.bias.Linear(1.5), rsd=True
         ),
-        ct.peculiar_velocity("v", Z, gaussian_nz(0.3, 0.1)),
-        ct.cmb_lensing("cmb"),
+        ellx.peculiar_velocity("v", Z, gaussian_nz(0.3, 0.1)),
+        ellx.cmb_lensing("cmb"),
     ]
 
 
-def model(integrator: str, ells: npt.ArrayLike, sigma_z: float = 0.1) -> ct.Model:
+def model(integrator: str, ells: npt.ArrayLike, sigma_z: float = 0.1) -> ellx.Model:
     integ = (
-        ct.Limber(n_k=1024, zmax=ZMAX)
+        ellx.Limber(n_k=1024, zmax=ZMAX)
         if integrator == "limber"
-        else ct.FFTLog(n_chi=2048, zmax=ZMAX)
+        else ellx.FFTLog(n_chi=2048, zmax=ZMAX)
     )
     cosmology = make_cosmology
-    return ct.Model(tracers(sigma_z), ells, cosmology, integ, fiducial=FIDUCIAL)
+    return ellx.Model(tracers(sigma_z), ells, cosmology, integ, fiducial=FIDUCIAL)
 
 
-def slot_spectrum(m: ct.Model, a: str, b: str) -> npt.NDArray:
+def slot_spectrum(m: ellx.Model, a: str, b: str) -> npt.NDArray:
     """Slot spectrum ``a`` x ``b`` (``"g.rsd"`` style labels)."""
     signal = np.asarray(m.cl_slots(m.default_params()).signal)
     i, j = (m.slot_labels.index(s) for s in (a, b))
@@ -90,7 +90,7 @@ def test_bessel_stencil_unsupported_order_raises() -> None:
 
 
 @pytest.fixture(scope="module")
-def limber_vs_fftlog() -> tuple[ct.Model, ct.Model]:
+def limber_vs_fftlog() -> tuple[ellx.Model, ellx.Model]:
     ells = np.array([100.0, 400.0])
     return model("limber", ells), model("fftlog", ells)
 
@@ -106,7 +106,7 @@ def limber_vs_fftlog() -> tuple[ct.Model, ct.Model]:
     ],
 )
 def test_limber_derivative_terms_match_fftlog_at_high_ell(
-    limber_vs_fftlog: tuple[ct.Model, ct.Model], a: str, b: str, rtol: float
+    limber_vs_fftlog: tuple[ellx.Model, ellx.Model], a: str, b: str, rtol: float
 ) -> None:
     limber, fftlog = limber_vs_fftlog
     np.testing.assert_allclose(
@@ -146,11 +146,11 @@ def ell_roughness(cl: npt.NDArray) -> float:
 def test_limber_narrow_window_smooth_in_ell() -> None:
     """Windows are read at their χ nodes, so a narrow bin does not alias across ℓ."""
     ells = np.arange(200.0, 240.0)
-    m = ct.Model(
+    m = ellx.Model(
         tracers(sigma_z=0.01),
         ells,
         make_cosmology,
-        ct.Limber(n_k=256, zmax=ZMAX),
+        ellx.Limber(n_k=256, zmax=ZMAX),
         fiducial=FIDUCIAL,
     )
     assert ell_roughness(slot_spectrum(m, "g.density", "g.rsd")) < 1e-3
@@ -161,11 +161,11 @@ def test_limber_own_chi_grid_converges() -> None:
     ells = np.array([20.0, 200.0])
     cosmology = make_cosmology
     coarse, fine = (
-        ct.Model(
+        ellx.Model(
             tracers(),
             ells,
             cosmology,
-            ct.Limber(n_chi=n_chi, zmax=ZMAX),
+            ellx.Limber(n_chi=n_chi, zmax=ZMAX),
             fiducial=FIDUCIAL,
         )
         for n_chi in (512, 4096)

@@ -4,6 +4,9 @@
 
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
+### Package rename
+- Renamed the package and repository from `corrtracers` to `ellx` (imported as `import ellx`).
+
 ### Breaking luminosity-distance-space terms
 - `rsd` and `magnification` of `DistanceCounts` / `ct.gw_cbc_clustering` now evaluate the luminosity-distance-space distortions and lensing (Pedrotti et al. 2025, Appendix A; β from Fonseca et al. 2023 with its erratum), so their spectra change. `s` is the GW magnification bias `-(1/5) ∂ln n/∂ln σ_th` (signal-to-noise threshold).
 - New `evolution_bias=0.0` argument and, when `magnification` is enabled, a runtime parameter `be`. Hand-built parameter dicts must include it, and it enters Fisher matrices unless fixed.

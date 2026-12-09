@@ -11,7 +11,7 @@ import numpy.typing as npt
 from cosmograd import Perturbations
 from jax import Array
 
-from corrtracers.integrate.base import Integrator, TransferFn, WindowFn
+from ellx.integrate.base import Integrator, TransferFn, WindowFn
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -19,9 +19,9 @@ class Hybrid:
     r"""Split multipoles at ``ell_split`` between ``low`` and ``high`` integrators.
 
     Multipoles with :math:`\ell < \ell_{\mathrm{split}}` are evaluated with
-    ``low`` (typically :class:`~corrtracers.integrate.FFTLog`), and multipoles
+    ``low`` (typically :class:`~ellx.integrate.FFTLog`), and multipoles
     with :math:`\ell \ge \ell_{\mathrm{split}}` are evaluated with ``high``
-    (typically :class:`~corrtracers.integrate.Limber`).
+    (typically :class:`~ellx.integrate.Limber`).
 
     Parameters
     ----------

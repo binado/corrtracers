@@ -13,7 +13,7 @@ from cosmograd import Perturbations
 from jax import Array
 from jax.typing import ArrayLike
 
-from corrtracers.integrate.base import (
+from ellx.integrate.base import (
     TransferFn,
     WindowFn,
     flatten_terms,
@@ -23,8 +23,8 @@ from corrtracers.integrate.base import (
     validate_batch_size,
     validate_redshift_range,
 )
-from corrtracers.terms import TERMS
-from corrtracers.utils.interpolate import hermite_cubic_shift
+from ellx.terms import TERMS
+from ellx.utils.interpolate import hermite_cubic_shift
 
 
 def bessel_stencil(ell: ArrayLike, order: int) -> dict[int, Array]:
@@ -104,7 +104,7 @@ class Limber:
     by the same :math:`\ln(\nu_m/\nu)/\Delta\ln\chi` nodes, which fall between the
     nodes and are read from a :math:`C^1` cubic Hermite interpolant in
     :math:`\ln\chi` with weights shared by all nodes
-    (:func:`~corrtracers.utils.interpolate.hermite_cubic_shift`), so the windows
+    (:func:`~ellx.utils.interpolate.hermite_cubic_shift`), so the windows
     are combined as shifted slices rather than gathered per node, which is what
     keeps ``jax.jacfwd`` cheap. At high :math:`\ell` the shifts drop below the grid step, where
     second differences of a linear interpolant would vanish inside cells and spike
@@ -127,7 +127,7 @@ class Limber:
     ----------
     zmax
         Upper redshift edge of the :math:`\chi` grid; every window must have
-        vanished by then (checked by :class:`~corrtracers.Model` at the fiducial).
+        vanished by then (checked by :class:`~ellx.Model` at the fiducial).
         For luminosity-distance tracers leave headroom for the window moving
         outward with :math:`\theta`.
     zmin
@@ -139,7 +139,7 @@ class Limber:
     ell_batch_size
         Multipoles processed at once inside a ``jax.lax.map``; peak memory scales
         with ``ell_batch_size * n_terms * n_chi``. The map body is checkpointed,
-        as for :class:`~corrtracers.integrate.FFTLog`.
+        as for :class:`~ellx.integrate.FFTLog`.
     """
 
     zmax: float
@@ -162,7 +162,7 @@ class Limber:
         chi_range: tuple[float, float],
         cosmology: Perturbations,
     ) -> Array:
-        r"""Limber spectra on the :math:`\chi` nodes; see :class:`~corrtracers.integrate.Integrator`."""
+        r"""Limber spectra on the :math:`\chi` nodes; see :class:`~ellx.integrate.Integrator`."""
         flat, obs_index = flatten_terms(terms)
         chi = np.geomspace(*chi_range, self.n_chi)
         win = jnp.concatenate(list(windows(jnp.asarray(chi))), axis=0)

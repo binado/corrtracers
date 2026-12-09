@@ -10,9 +10,9 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
-from corrtracers.bias import Bias
-from corrtracers.noise import Noise
-from corrtracers.tracers.base import (
+from ellx.bias import Bias
+from ellx.noise import Noise
+from ellx.tracers.base import (
     Tracer,
     counts_default_params,
     counts_ell_factors,
@@ -32,7 +32,7 @@ from corrtracers.tracers.base import (
 class NumberCounts(Tracer):
     r"""Clustered sources with redshift distribution ``n(z)``.
 
-    Build it with :func:`~corrtracers.tracers.factories.galaxy_clustering`, which
+    Build it with :func:`~ellx.tracers.factories.galaxy_clustering`, which
     normalises ``nz`` to :math:`\int n\, dz = 1` on the host. The distribution is
     interpolated at evaluation time onto :math:`z(\chi; \theta)`, so the window
     follows the current cosmology instead of freezing :math:`\chi(z)` at the

@@ -15,11 +15,11 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
-from corrtracers.integrate.base import Integrator
-from corrtracers.params import check_label
-from corrtracers.terms import TERMS
-from corrtracers.tracers.base import Tracer
-from corrtracers.transfers import compute_transfer_functions
+from ellx.integrate.base import Integrator
+from ellx.params import check_label
+from ellx.terms import TERMS
+from ellx.tracers.base import Tracer
+from ellx.transfers import compute_transfer_functions
 
 
 @partial(
@@ -135,7 +135,7 @@ class Model:
     Parameters
     ----------
     tracers
-        Sequence of :class:`~corrtracers.Tracer`, for example ``[g0, g1, kappa]``.
+        Sequence of :class:`~ellx.Tracer`, for example ``[g0, g1, kappa]``.
         Each carries a unique ``label`` (``"lsst_0"``, ``"cmb"``) that names the
         observable and keys its entry in ``params["tracers"]``. Observables are
         ordered as in the sequence. Slot labels are ``"lsst_0.density"``.
@@ -147,8 +147,8 @@ class Model:
         are assumed. CosmoPower growth is valid only through z=5;
         CosmoPower with CMB lensing is unsupported.
     integrator
-        :class:`~corrtracers.integrate.Limber` or
-        :class:`~corrtracers.integrate.FFTLog`.
+        :class:`~ellx.integrate.Limber` or
+        :class:`~ellx.integrate.FFTLog`.
         Each owns its redshift range ``[zmin, zmax]`` (which must cover every
         window), :math:`\chi` grid and ``ell_batch_size``.
     fiducial
@@ -177,7 +177,7 @@ class Model:
     ) -> None:
         if not jax.config.jax_enable_x64:
             raise RuntimeError(
-                "corrtracers requires 64-bit precision; call "
+                "ellx requires 64-bit precision; call "
                 "`jax.config.update('jax_enable_x64', True)` before building a Model."
             )
         self.tracers = tuple(tracers)
@@ -204,7 +204,7 @@ class Model:
             unknown = sorted(set(tracer.terms) - set(TERMS))
             if unknown:
                 raise ValueError(
-                    f"tracer {label!r} has terms {unknown} missing from corrtracers.terms.TERMS"
+                    f"tracer {label!r} has terms {unknown} missing from ellx.terms.TERMS"
                 )
 
         self.slot_terms, self.slot_obs, self.slot_labels = _flatten_slots(self.tracers)
@@ -379,7 +379,7 @@ class Model:
             ``signal`` of shape ``(n_ell, n_slots, n_slots)``, zero ``noise`` of
             shape ``(n_ell, n_slots)`` and ``labels`` equal to
             :attr:`slot_labels` (``"lsst_3.rsd"``). Select slots by glob
-            with :func:`corrtracers.select`.
+            with :func:`ellx.select`.
         """
         cl = self._slot_model.cl(self._slot_params(params))
         return replace(cl, labels=self.slot_labels)

@@ -11,9 +11,9 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
-from corrtracers import physics
-from corrtracers.noise import Noise
-from corrtracers.tracers.base import Tracer, nz_selection
+from ellx import physics
+from ellx.noise import Noise
+from ellx.tracers.base import Tracer, nz_selection
 
 
 @partial(register_dataclass, data_fields=["noise"], meta_fields=["label", "z_source"])
@@ -76,7 +76,7 @@ class WeakLensing(Tracer):
     Carries the single term ``"shear"``: window :math:`(1 + z)\, D\, g(\chi)/\chi`
     with the efficiency :math:`g` of the tracer's own ``n(z)`` and
     :math:`\ell` factor :math:`-\sqrt{(\ell+2)!/(\ell-2)!}`. Build it with
-    :func:`~corrtracers.tracers.factories.weak_lensing`.
+    :func:`~ellx.tracers.factories.weak_lensing`.
 
     Parameters
     ----------
@@ -85,7 +85,7 @@ class WeakLensing(Tracer):
     z, nz
         Redshift grid and normalised distribution.
     noise
-        Typically :class:`~corrtracers.noise.Shape`.
+        Typically :class:`~ellx.noise.Shape`.
     """
 
     label: str

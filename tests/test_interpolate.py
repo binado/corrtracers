@@ -7,7 +7,7 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from corrtracers.utils.interpolate import (
+from ellx.utils.interpolate import (
     cubic_interp,
     hermite_cubic_interpolator,
     hermite_cubic_shift,

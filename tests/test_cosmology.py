@@ -7,10 +7,10 @@ import pytest
 from conftest import FIDUCIAL, make_cosmology
 from cosmograd import EisensteinHu, FlatLCDM
 
-import corrtracers as ct
-from corrtracers import physics
-from corrtracers.terms import TERMS
-from corrtracers.transfers import compute_transfer_functions, density_transfer
+import ellx
+from ellx import physics
+from ellx.terms import TERMS
+from ellx.transfers import compute_transfer_functions, density_transfer
 
 
 def test_density_units_and_normalization():
@@ -90,12 +90,12 @@ def test_png_curvature_normalization_and_previous_expression():
 @pytest.mark.parametrize("z_source", [2.0, 1090.0, 1500.0])
 def test_cmb_source_plane_and_support(z_source):
     cosmology = make_cosmology(FIDUCIAL)
-    tracer = ct.cmb_lensing("cmb", z_source=z_source)
-    model = ct.Model(
+    tracer = ellx.cmb_lensing("cmb", z_source=z_source)
+    model = ellx.Model(
         [tracer],
         [10],
         make_cosmology,
-        ct.Limber(n_chi=64, zmax=z_source),
+        ellx.Limber(n_chi=64, zmax=z_source),
         FIDUCIAL,
     )
     distance = float(cosmology.background.comoving_distance(z_source))
@@ -115,7 +115,7 @@ def test_table_interpolation_and_derivatives():
     pk = 100 * k**-1.5
 
     def table(h):
-        return ct.Tabulated(make_cosmology({**FIDUCIAL, "h": h}), k, pk)
+        return ellx.Tabulated(make_cosmology({**FIDUCIAL, "h": h}), k, pk)
 
     t = table(FIDUCIAL["h"])
     query = jnp.geomspace(2e-4, 9, 31)
@@ -157,14 +157,14 @@ def test_native_factory_passthrough_defaults_slots_and_vmap():
         return EisensteinHu(FlatLCDM(**p))
 
     z = np.linspace(0.01, 2, 200)
-    tracer = ct.galaxy_clustering(
-        "g", z, np.exp(-(((z - 0.8) / 0.2) ** 2)), ct.bias.Linear(1.5), png=2.0
+    tracer = ellx.galaxy_clustering(
+        "g", z, np.exp(-(((z - 0.8) / 0.2) ** 2)), ellx.bias.Linear(1.5), png=2.0
     )
-    model = ct.Model(
+    model = ellx.Model(
         [tracer],
         [10, 30],
         factory,
-        ct.Limber(n_chi=128, n_k=128, zmax=2.5),
+        ellx.Limber(n_chi=128, n_k=128, zmax=2.5),
         fid,
     )
     p = model.default_params()

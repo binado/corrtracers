@@ -13,10 +13,10 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
-from corrtracers import physics
-from corrtracers.bias import Bias
-from corrtracers.noise import Noise
-from corrtracers.tracers.base import (
+from ellx import physics
+from ellx.bias import Bias
+from ellx.noise import Noise
+from ellx.tracers.base import (
     Tracer,
     counts_default_params,
     counts_only,
@@ -44,7 +44,7 @@ class DistanceCounts(Tracer):
     Gravitational-wave sources are binned in :math:`d_L`, not in redshift, so their
     redshift footprint depends on the cosmology through :math:`d_L(z; \theta)`
     (Pedrotti et al. 2025, arXiv:2504.10482, Eq. 8). Build it with
-    :func:`~corrtracers.tracers.factories.gw_cbc_clustering`, which normalises ``ndl`` to
+    :func:`~ellx.tracers.factories.gw_cbc_clustering`, which normalises ``ndl`` to
     :math:`\int n\, dd_L = 1` on the host. The selection is
 
     .. math::
@@ -57,7 +57,7 @@ class DistanceCounts(Tracer):
     with headroom for that shift.
 
     The ``rsd`` and ``magnification`` switches keep their names for compatibility
-    with :class:`~corrtracers.tracers.NumberCounts`, but evaluate the
+    with :class:`~ellx.tracers.NumberCounts`, but evaluate the
     luminosity-distance-space (LDS) expressions of Pedrotti et al. (2025,
     arXiv:2504.10482, Appendix A) and Fonseca et al. (2023, arXiv:2304.14253):
 
@@ -97,7 +97,7 @@ class DistanceCounts(Tracer):
         :math:`\exp(-\ell(\ell+1)/\ell_d^2)` with
         :math:`\ell_d = \pi^{3/4}/\sqrt{\Delta\Omega}`.
     density, rsd, magnification, png
-        Term switches, as for :class:`~corrtracers.tracers.NumberCounts`, except
+        Term switches, as for :class:`~ellx.tracers.NumberCounts`, except
         that ``magnification`` sets the default of the gravitational-wave
         :math:`s` defined above.
     evolution_bias
