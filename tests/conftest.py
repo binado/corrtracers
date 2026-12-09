@@ -1,4 +1,4 @@
-"""Shared test configuration (corrtracers requires 64-bit JAX) and synthetic spectra."""
+"""Shared test configuration (ellx requires 64-bit JAX) and synthetic spectra."""
 
 import importlib.util
 from typing import Callable
@@ -11,12 +11,12 @@ import pytest
 
 jax.config.update("jax_enable_x64", True)
 
-import corrtracers as ct  # noqa: E402
+import ellx  # noqa: E402
 
 LABELS = ("g_0", "g_1", "bbh_0")
 F_SKY = {"g_*": 0.4, "bbh_*": 1.0}
 
-ClFn = Callable[[dict], ct.Cl]
+ClFn = Callable[[dict], ellx.Cl]
 
 #: Skip a test when pyccl (``notebooks`` group, not ``dev``) is not installed.
 requires_pyccl = pytest.mark.skipif(
@@ -42,10 +42,10 @@ def cl_fn(ells: npt.NDArray) -> ClFn:
     ell = jnp.asarray(ells, dtype=float)
     shape = 1.0 / (ell + 10.0) ** 2
 
-    def fn(theta: dict) -> ct.Cl:
+    def fn(theta: dict) -> ellx.Cl:
         amp = theta["a"] * jnp.array([1.0, 1.0, theta["s"]])
         signal = shape[:, None, None] * (amp[:, None] * amp[None, :] * rho)
-        return ct.Cl(signal=signal, noise=noise, ells=ell, labels=LABELS)
+        return ellx.Cl(signal=signal, noise=noise, ells=ell, labels=LABELS)
 
     return fn
 

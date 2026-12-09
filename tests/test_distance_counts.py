@@ -10,11 +10,11 @@ import pytest
 from conftest import FIDUCIAL, make_cosmology
 from cosmograd import Perturbations
 
-import corrtracers as ct
-from corrtracers import physics
+import ellx
+from ellx import physics
 
 StateFactory = Callable[..., Perturbations]
-DistanceFactory = Callable[..., ct.DistanceCounts]
+DistanceFactory = Callable[..., ellx.DistanceCounts]
 
 
 @pytest.fixture
@@ -80,8 +80,10 @@ def ndl(
 def make_distance_tracer(
     dl: npt.NDArray, ndl: Callable[[npt.NDArray], npt.NDArray]
 ) -> DistanceFactory:
-    def factory(label: str = "gw_0", **terms: bool | float) -> ct.DistanceCounts:
-        return ct.gw_cbc_clustering(label, dl, ndl(dl), ct.bias.Linear(2.0), **terms)
+    def factory(label: str = "gw_0", **terms: bool | float) -> ellx.DistanceCounts:
+        return ellx.gw_cbc_clustering(
+            label, dl, ndl(dl), ellx.bias.Linear(2.0), **terms
+        )
 
     return factory
 
@@ -91,16 +93,16 @@ def redshift_twin(
     z: npt.NDArray,
     fiducial_dl_of_z: npt.NDArray,
     ndl: Callable[[npt.NDArray], npt.NDArray],
-) -> ct.NumberCounts:
+) -> ellx.NumberCounts:
     r"""``NumberCounts`` with :math:`n(z) = n(d_L(z))\, dd_L/dz` frozen at the fiducial."""
     nz = ndl(fiducial_dl_of_z) * np.gradient(fiducial_dl_of_z, z)
-    return ct.galaxy_clustering("nc_0", z, nz, ct.bias.Linear(2.0))
+    return ellx.galaxy_clustering("nc_0", z, nz, ellx.bias.Linear(2.0))
 
 
 @pytest.fixture
-def galaxies(z: npt.NDArray) -> ct.NumberCounts:
-    return ct.galaxy_clustering(
-        "g_0", z, np.exp(-0.5 * ((z - 0.8) / 0.05) ** 2), ct.bias.Linear(1.5)
+def galaxies(z: npt.NDArray) -> ellx.NumberCounts:
+    return ellx.galaxy_clustering(
+        "g_0", z, np.exp(-0.5 * ((z - 0.8) / 0.05) ** 2), ellx.bias.Linear(1.5)
     )
 
 
@@ -108,16 +110,16 @@ def galaxies(z: npt.NDArray) -> ct.NumberCounts:
 def model(
     ells: npt.NDArray,
     cosmology: Callable,
-    galaxies: ct.NumberCounts,
+    galaxies: ellx.NumberCounts,
     make_distance_tracer: DistanceFactory,
-    redshift_twin: ct.NumberCounts,
-) -> ct.Model:
+    redshift_twin: ellx.NumberCounts,
+) -> ellx.Model:
     """Galaxies, the distance tracer and its fiducial redshift-space twin."""
-    return ct.Model(
+    return ellx.Model(
         [galaxies, make_distance_tracer(), redshift_twin],
         ells,
         cosmology,
-        ct.Limber(n_chi=2048, zmax=3.0),
+        ellx.Limber(n_chi=2048, zmax=3.0),
         fiducial=FIDUCIAL,
     )
 
@@ -131,7 +133,7 @@ def model(
     ids=["auto", "cross"],
 )
 def test_distance_counts_cl_at_fiducial_matches_redshift_twin(
-    model: ct.Model, distance_pair: tuple[str, str], twin_pair: tuple[str, str]
+    model: ellx.Model, distance_pair: tuple[str, str], twin_pair: tuple[str, str]
 ) -> None:
     cl = jax.jit(model.cl)(model.default_params())
     np.testing.assert_allclose(cl[distance_pair], cl[twin_pair], rtol=2e-3)
@@ -168,7 +170,7 @@ def test_distance_counts_selection_lower_h_moves_window_outward(
 
 
 def test_distance_counts_h_derivative_differs_from_redshift_twin(
-    model: ct.Model,
+    model: ellx.Model,
 ) -> None:
     """The galaxy cross-spectrum also responds to :math:`h` through the moving window."""
 
@@ -181,7 +183,7 @@ def test_distance_counts_h_derivative_differs_from_redshift_twin(
     assert np.max(np.abs(d_gw - d_twin)) > 0.1 * np.max(np.abs(d_twin))
 
 
-def test_distance_counts_h_derivative_is_finite(model: ct.Model) -> None:
+def test_distance_counts_h_derivative_is_finite(model: ellx.Model) -> None:
     jac = jax.jit(jax.jacfwd(lambda p: model.cl(p)["g_0", "gw_0"]))(
         model.default_params()
     )
@@ -192,13 +194,13 @@ def test_model_chi_range_equals_comoving_distances_of_integrator_redshifts(
     ells: npt.NDArray,
     cosmology: Callable,
     state_at: StateFactory,
-    galaxies: ct.NumberCounts,
+    galaxies: ellx.NumberCounts,
 ) -> None:
-    model = ct.Model(
+    model = ellx.Model(
         [galaxies],
         ells,
         cosmology,
-        ct.Limber(zmin=1e-2, zmax=3.0),
+        ellx.Limber(zmin=1e-2, zmax=3.0),
         fiducial=FIDUCIAL,
     )
     expected = np.asarray(
@@ -211,37 +213,37 @@ def test_model_chi_range_equals_comoving_distances_of_integrator_redshifts(
 def test_model_window_unfinished_at_zmax_raises(
     ells: npt.NDArray,
     cosmology: Callable,
-    galaxies: ct.NumberCounts,
+    galaxies: ellx.NumberCounts,
     make_distance_tracer: DistanceFactory,
     tracer_name: str,
 ) -> None:
     tracers = {"galaxies": galaxies, "distance": make_distance_tracer()}
     with pytest.raises(ValueError, match="raise the integrator's zmax"):
-        ct.Model(
+        ellx.Model(
             [tracers[tracer_name]],
             ells,
             cosmology,
-            ct.Limber(zmax=0.9),
+            ellx.Limber(zmax=0.9),
             fiducial=FIDUCIAL,
         )
 
 
 @pytest.mark.parametrize(
-    "integrator_cls", [ct.Limber, ct.FFTLog], ids=["limber", "fftlog"]
+    "integrator_cls", [ellx.Limber, ellx.FFTLog], ids=["limber", "fftlog"]
 )
 def test_distance_counts_with_lds_terms_gives_positive_auto_cl(
     ells: npt.NDArray,
     cosmology: Callable,
     make_distance_tracer: DistanceFactory,
-    integrator_cls: type[ct.Limber] | type[ct.FFTLog],
+    integrator_cls: type[ellx.Limber] | type[ellx.FFTLog],
 ) -> None:
     tracer = make_distance_tracer(rsd=True, magnification=0.03, evolution_bias=-1.1)
     integrator = (
         integrator_cls(n_chi=512, n_k=512, zmax=3.0)
-        if integrator_cls is ct.Limber
+        if integrator_cls is ellx.Limber
         else integrator_cls(n_chi=512, zmax=3.0)
     )
-    model = ct.Model(
+    model = ellx.Model(
         [tracer],
         ells,
         cosmology,
@@ -279,7 +281,7 @@ def test_distance_counts_lsd_equals_rsd_at_chi_ch_equals_one(
     idx = int(jnp.argmin(jnp.abs(chi_probe * ch_probe - 1.0)))
     chi_cross = jnp.asarray([float(chi_probe[idx])])
 
-    gw = ct.gw_cbc_clustering("gw", dl, ndl(dl), ct.bias.Linear(2.0), rsd=True)
+    gw = ellx.gw_cbc_clustering("gw", dl, ndl(dl), ellx.bias.Linear(2.0), rsd=True)
     z_cross = bg.redshift_at_comoving_distance(chi_cross)
     sel = gw.selection(chi_cross, z_cross, cosmology)
     w_lsd = gw.windows(chi_cross, cosmology, gw.default_params())["rsd"]
@@ -315,11 +317,11 @@ def test_distance_counts_lsd_vs_rsd_crossover(
         fiducial_dl_of_z, z
     )
 
-    gw = ct.gw_cbc_clustering(
-        "gw", dl, ndl_vals, ct.bias.Linear(2.0), density=False, rsd=True
+    gw = ellx.gw_cbc_clustering(
+        "gw", dl, ndl_vals, ellx.bias.Linear(2.0), density=False, rsd=True
     )
-    nc = ct.galaxy_clustering(
-        "nc", z, nz_vals, ct.bias.Linear(2.0), density=False, rsd=True
+    nc = ellx.galaxy_clustering(
+        "nc", z, nz_vals, ellx.bias.Linear(2.0), density=False, rsd=True
     )
 
     chi_pt = cosmo.background.comoving_distance(jnp.asarray([z_center]))
@@ -327,11 +329,11 @@ def test_distance_counts_lsd_vs_rsd_crossover(
     w_nc = float(np.abs(nc.windows(chi_pt, cosmo, nc.default_params())["rsd"][0]))
     assert (w_gw > w_nc) is expect_lsd_larger
 
-    model = ct.Model(
+    model = ellx.Model(
         [gw, nc],
         ells,
         cosmology,
-        ct.Limber(n_chi=1024, n_k=512, zmax=4.0),
+        ellx.Limber(n_chi=1024, n_k=512, zmax=4.0),
         fiducial=FIDUCIAL,
     )
     cl = jax.jit(model.cl)(model.default_params())
@@ -393,8 +395,8 @@ def test_distance_counts_lensing_euclidean_low_z_limit(
     dl_shell = float(bg.luminosity_distance(z_shell))
     dl_grid = np.geomspace(0.1, 40.0, 2000)
     ndl_grid = np.exp(-0.5 * ((dl_grid - dl_shell) / (0.05 * dl_shell)) ** 2)
-    tracer = ct.gw_cbc_clustering(
-        "gw", dl_grid, ndl_grid, ct.bias.Linear(1.0), density=False, magnification=0.0
+    tracer = ellx.gw_cbc_clustering(
+        "gw", dl_grid, ndl_grid, ellx.bias.Linear(1.0), density=False, magnification=0.0
     )
 
     chi_grid = jnp.asarray(np.linspace(0.05, 30.0, 4000))
@@ -425,11 +427,11 @@ def test_distance_counts_lensing_thin_shell_matches_fonseca_coefficients(
     dl_source = (1.0 + z_source) * chi_source
     dl_shell = np.linspace(0.9 * dl_source, 1.1 * dl_source, 4000)
     ndl_shell = np.exp(-0.5 * ((dl_shell - dl_source) / (0.01 * dl_source)) ** 2)
-    tracer = ct.gw_cbc_clustering(
+    tracer = ellx.gw_cbc_clustering(
         "gw",
         dl_shell,
         ndl_shell,
-        ct.bias.Linear(1.0),
+        ellx.bias.Linear(1.0),
         density=False,
         magnification=0.0,
     )
@@ -462,16 +464,16 @@ def test_distance_counts_rsd_is_suppressed_for_a_broad_bin(
     centre = float(state_at().background.luminosity_distance(1.0))
     ndl_broad = np.exp(-0.5 * (np.log(dl / centre) / 0.3) ** 2) / dl
     tracers = [
-        ct.gw_cbc_clustering("density", dl, ndl_broad, ct.bias.Linear(2.0)),
-        ct.gw_cbc_clustering(
-            "rsd", dl, ndl_broad, ct.bias.Linear(2.0), density=False, rsd=True
+        ellx.gw_cbc_clustering("density", dl, ndl_broad, ellx.bias.Linear(2.0)),
+        ellx.gw_cbc_clustering(
+            "rsd", dl, ndl_broad, ellx.bias.Linear(2.0), density=False, rsd=True
         ),
     ]
-    model = ct.Model(
+    model = ellx.Model(
         tracers,
         np.arange(100, 110),
         cosmology,
-        ct.Limber(n_chi=1024, zmax=5.0),
+        ellx.Limber(n_chi=1024, zmax=5.0),
         fiducial=FIDUCIAL,
     )
     cl = jax.jit(model.cl)(model.default_params())
@@ -487,18 +489,18 @@ def test_distance_counts_lensing_nonzero_at_zero_biases_and_differs_from_redshif
     ndl: Callable[[npt.NDArray], npt.NDArray],
 ) -> None:
     """LDS lensing is non-zero even at :math:`s = b_e = 0` and differs from redshift-space magnification."""
-    gw = ct.gw_cbc_clustering(
-        "gw", dl, ndl(dl), ct.bias.Linear(2.0), density=False, magnification=0.0
+    gw = ellx.gw_cbc_clustering(
+        "gw", dl, ndl(dl), ellx.bias.Linear(2.0), density=False, magnification=0.0
     )
     nz = ndl(fiducial_dl_of_z) * np.gradient(fiducial_dl_of_z, z)
-    nc = ct.galaxy_clustering(
-        "nc", z, nz, ct.bias.Linear(2.0), density=False, magnification=0.0
+    nc = ellx.galaxy_clustering(
+        "nc", z, nz, ellx.bias.Linear(2.0), density=False, magnification=0.0
     )
-    model = ct.Model(
+    model = ellx.Model(
         [gw, nc],
         ells,
         cosmology,
-        ct.Limber(n_chi=1024, n_k=512, zmax=3.0),
+        ellx.Limber(n_chi=1024, n_k=512, zmax=3.0),
         fiducial=FIDUCIAL,
     )
     cl = jax.jit(model.cl)(model.default_params())
@@ -514,18 +516,18 @@ def test_distance_counts_limber_and_fftlog_agree_at_high_ell(
 ) -> None:
     ells_hi = np.arange(80, 100)
     tracer = make_distance_tracer(rsd=True, magnification=0.03, evolution_bias=-1.1)
-    m_lim = ct.Model(
+    m_lim = ellx.Model(
         [tracer],
         ells_hi,
         cosmology,
-        ct.Limber(n_chi=1024, n_k=512, zmax=3.0),
+        ellx.Limber(n_chi=1024, n_k=512, zmax=3.0),
         fiducial=FIDUCIAL,
     )
-    m_fft = ct.Model(
+    m_fft = ellx.Model(
         [tracer],
         ells_hi,
         cosmology,
-        ct.FFTLog(n_chi=1024, zmax=3.0),
+        ellx.FFTLog(n_chi=1024, zmax=3.0),
         fiducial=FIDUCIAL,
     )
     p = m_lim.default_params()
@@ -539,21 +541,21 @@ def test_distance_counts_limber_and_fftlog_agree_at_high_ell(
 
 
 @pytest.mark.parametrize(
-    "integrator_cls", [ct.Limber, ct.FFTLog], ids=["limber", "fftlog"]
+    "integrator_cls", [ellx.Limber, ellx.FFTLog], ids=["limber", "fftlog"]
 )
 def test_distance_counts_lds_derivatives_match_fwd_and_rev(
     cosmology: Callable,
     make_distance_tracer: DistanceFactory,
-    integrator_cls: type[ct.Limber] | type[ct.FFTLog],
+    integrator_cls: type[ellx.Limber] | type[ellx.FFTLog],
 ) -> None:
     ells_sub = np.array([10, 20, 30])
     tracer = make_distance_tracer(rsd=True, magnification=0.03, evolution_bias=-1.1)
     integrator = (
         integrator_cls(n_chi=512, n_k=512, zmax=3.0)
-        if integrator_cls is ct.Limber
+        if integrator_cls is ellx.Limber
         else integrator_cls(n_chi=512, zmax=3.0)
     )
-    model = ct.Model([tracer], ells_sub, cosmology, integrator, fiducial=FIDUCIAL)
+    model = ellx.Model([tracer], ells_sub, cosmology, integrator, fiducial=FIDUCIAL)
     params = model.default_params()
 
     def total_sum(p: dict) -> jax.Array:
@@ -586,11 +588,11 @@ def test_distance_counts_lds_cosmology_derivative_matches_finite_difference(
     name: str,
 ) -> None:
     tracer = make_distance_tracer(density=False, **terms)
-    model = ct.Model(
+    model = ellx.Model(
         [tracer],
         np.array([10, 20, 30]),
         cosmology,
-        ct.Limber(n_chi=1024, zmax=3.0),
+        ellx.Limber(n_chi=1024, zmax=3.0),
         fiducial=FIDUCIAL,
     )
     params = model.default_params()
@@ -611,20 +613,22 @@ def test_distance_counts_lds_cosmology_derivative_matches_finite_difference(
 def test_gw_cbc_clustering_area_deg2_damps_signal_only(
     ells: npt.NDArray,
     cosmology: Callable,
-    galaxies: ct.NumberCounts,
+    galaxies: ellx.NumberCounts,
     dl: npt.NDArray,
     ndl: Callable[[npt.NDArray], npt.NDArray],
 ) -> None:
-    noise = ct.noise.Shot(n_bar=1e5)
-    undamped = ct.gw_cbc_clustering("u", dl, ndl(dl), ct.bias.Linear(2.0), noise=noise)
-    damped = ct.gw_cbc_clustering(
-        "d", dl, ndl(dl), ct.bias.Linear(2.0), noise=noise, area_deg2=25.0
+    noise = ellx.noise.Shot(n_bar=1e5)
+    undamped = ellx.gw_cbc_clustering(
+        "u", dl, ndl(dl), ellx.bias.Linear(2.0), noise=noise
     )
-    model = ct.Model(
+    damped = ellx.gw_cbc_clustering(
+        "d", dl, ndl(dl), ellx.bias.Linear(2.0), noise=noise, area_deg2=25.0
+    )
+    model = ellx.Model(
         [galaxies, undamped, damped],
         ells,
         cosmology,
-        ct.Limber(n_chi=1024, zmax=3.0),
+        ellx.Limber(n_chi=1024, zmax=3.0),
         fiducial=FIDUCIAL,
     )
     cl = jax.jit(model.cl)(model.default_params())

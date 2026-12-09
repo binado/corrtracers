@@ -1,6 +1,6 @@
 r"""Wavenumber parts of the rank-1 linear transfers, from native cosmograd perturbations.
 
-The redshift parts (growth) live in the radial windows of :mod:`corrtracers.physics`.
+The redshift parts (growth) live in the radial windows of :mod:`ellx.physics`.
 Projection assumes flat geometry and scale-independent growth. Distances are
 in Mpc and Hubble rates and wavenumbers in 1/Mpc.
 
@@ -30,7 +30,7 @@ def density_transfer(cosmology: Perturbations, k: ArrayLike) -> Array:
 def compute_transfer_functions(
     cosmology: Perturbations, k: ArrayLike
 ) -> dict[str, Array]:
-    r"""Wavenumber part :math:`T(k)` of every term in :data:`corrtracers.terms.TERMS`.
+    r"""Wavenumber part :math:`T(k)` of every term in :data:`ellx.terms.TERMS`.
 
     The matter transfer, the only expensive piece (one linear power spectrum
     evaluation), is computed once and shared by every term.

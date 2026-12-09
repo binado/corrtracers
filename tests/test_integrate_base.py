@@ -5,7 +5,7 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from corrtracers.integrate.base import flatten_terms, map_ells, pair_spectra
+from ellx.integrate.base import flatten_terms, map_ells, pair_spectra
 
 
 @pytest.fixture

@@ -17,8 +17,8 @@ from jax import Array
 WindowFn = Callable[[Array], Sequence[Array]]
 
 #: ``k -> transfers``: ``{term: T(k)}`` for every term of
-#: :data:`corrtracers.terms.TERMS` on ``k``, with the cosmology closed over (see
-#: :func:`corrtracers.transfers.compute_transfer_functions`).
+#: :data:`ellx.terms.TERMS` on ``k``, with the cosmology closed over (see
+#: :func:`ellx.transfers.compute_transfer_functions`).
 TransferFn = Callable[[Array], Mapping[str, Array]]
 
 
@@ -26,7 +26,7 @@ class Integrator(Protocol):
     r"""Turns the observables' windows into their signal spectra.
 
     Each integrator owns its :math:`\chi` grid, how it maps over :math:`\ell` and
-    how it reduces sources to spectra; :class:`~corrtracers.Model` owns the
+    how it reduces sources to spectra; :class:`~ellx.Model` owns the
     tracers, parameters and noise. Flat geometry and scale-independent
     growth are assumed.
 
@@ -61,7 +61,7 @@ class Integrator(Protocol):
         ----------
         terms
             The term names of each observable, in the order of its window rows
-            (looked up in :data:`corrtracers.terms.TERMS`).
+            (looked up in :data:`ellx.terms.TERMS`).
         windows
             Physical windows on a :math:`\chi` grid of the integrator's choosing.
         transfers

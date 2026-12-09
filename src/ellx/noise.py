@@ -77,7 +77,7 @@ class VelocityShot:
 
     :math:`\langle\chi\rangle = \int n(z)\, \chi(z)\, dz` is evaluated with the current
     cosmology, so the noise depends on :math:`\theta`. Used by
-    :class:`~corrtracers.tracers.PeculiarVelocity`, which supplies its redshift
+    :class:`~ellx.tracers.PeculiarVelocity`, which supplies its redshift
     distribution.
 
     Parameters

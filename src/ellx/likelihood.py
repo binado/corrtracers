@@ -10,8 +10,8 @@ import numpy.typing as npt
 from jax import Array
 from jax.typing import ArrayLike
 
-from corrtracers.fisher import GaussianCovariance, _pairs
-from corrtracers.model import Cl
+from ellx.fisher import GaussianCovariance, _pairs
+from ellx.model import Cl
 
 
 def knox_covariance(
@@ -129,7 +129,7 @@ def gaussian_loglike(
     :math:`\theta` and the normalisation constant is dropped, so
     :math:`\ln L = 0` on noiseless (Asimov) data at the true parameters, and
     :math:`-\partial^2 \ln L` there is the Fisher matrix of
-    :func:`~corrtracers.fisher_from_spectra` (and of :func:`~corrtracers.fisher`
+    :func:`~ellx.fisher_from_spectra` (and of :func:`~ellx.fisher`
     when ``f_sky`` is uniform and selection forms complete field subsets).
 
     The precision is factorised once on the host when this function is called,
@@ -152,7 +152,7 @@ def gaussian_loglike(
     observables
         ``fnmatch`` globs on the labels (``"g*"``); ``None`` keeps all of them.
         Pairs with an excluded observable are dropped, as in
-        :func:`~corrtracers.fisher_from_spectra`.
+        :func:`~ellx.fisher_from_spectra`.
 
     Returns
     -------
@@ -170,7 +170,7 @@ def gaussian_loglike(
     Examples
     --------
     >>> data = jax.jit(model.cl)(theta_fid)
-    >>> loglike = jax.jit(ct.gaussian_loglike(model.cl, data, cov))
+    >>> loglike = jax.jit(ellx.gaussian_loglike(model.cl, data, cov))
     >>> value, grad = jax.value_and_grad(loglike)(theta_fid)
     """
     labels = data.labels

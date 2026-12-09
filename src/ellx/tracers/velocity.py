@@ -10,9 +10,9 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
-from corrtracers import physics
-from corrtracers.noise import VelocityShot
-from corrtracers.tracers.base import Tracer, nz_selection
+from ellx import physics
+from ellx.noise import VelocityShot
+from ellx.tracers.base import Tracer, nz_selection
 
 
 @partial(register_dataclass, data_fields=["z", "nz", "noise"], meta_fields=["label"])
@@ -22,7 +22,7 @@ class PeculiarVelocity(Tracer):
 
     Carries the single term ``"velocity"``, :math:`(a H f D\, T_\delta / k)\,
     j'_\ell(k\chi)` over :math:`dN/d\chi`. Build it with
-    :func:`~corrtracers.tracers.factories.peculiar_velocity`.
+    :func:`~ellx.tracers.factories.peculiar_velocity`.
 
     Parameters
     ----------
@@ -31,7 +31,7 @@ class PeculiarVelocity(Tracer):
     z, nz
         Redshift grid and normalised distribution.
     noise
-        :class:`~corrtracers.noise.VelocityShot`; its :math:`\langle\chi\rangle` uses this tracer's
+        :class:`~ellx.noise.VelocityShot`; its :math:`\langle\chi\rangle` uses this tracer's
         ``n(z)`` and the current cosmology. ``None`` means no noise.
     """
 

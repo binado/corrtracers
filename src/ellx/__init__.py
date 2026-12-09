@@ -1,7 +1,7 @@
-"""corrtracers: differentiable angular cross-spectra of cosmological tracers."""
+"""ellx: differentiable angular cross-spectra of cosmological tracers."""
 
-from corrtracers import bias, noise
-from corrtracers.fisher import (
+from ellx import bias, noise
+from ellx.fisher import (
     GaussianCovariance,
     Jacobian,
     fisher,
@@ -10,12 +10,12 @@ from corrtracers.fisher import (
     jacobian,
     to_fimx,
 )
-from corrtracers.integrate import FFTLog, Hybrid, Limber
-from corrtracers.likelihood import gaussian_loglike, knox_covariance
-from corrtracers.model import Cl, Model
-from corrtracers.params import check_label, matching, path_names, select
-from corrtracers.tabulated import Tabulated
-from corrtracers.tracers import (
+from ellx.integrate import FFTLog, Hybrid, Limber
+from ellx.likelihood import gaussian_loglike, knox_covariance
+from ellx.model import Cl, Model
+from ellx.params import check_label, matching, path_names, select
+from ellx.tabulated import Tabulated
+from ellx.tracers import (
     CMBLensing,
     DistanceCounts,
     NumberCounts,
@@ -23,7 +23,7 @@ from corrtracers.tracers import (
     Tracer,
     WeakLensing,
 )
-from corrtracers.tracers.factories import (
+from ellx.tracers.factories import (
     cmb_lensing,
     galaxy_clustering,
     gw_cbc_clustering,

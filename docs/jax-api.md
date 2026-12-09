@@ -1,6 +1,6 @@
 # JAX API
 
-`corrtracers` computes differentiable angular cross-spectra from native
+`ellx` computes differentiable angular cross-spectra from native
 [cosmograd](https://github.com/binado/cosmograd) perturbations. Python >=3.12
 and `cosmograd>=0.2,<0.3` are required. Enable JAX x64 before constructing a
 model; the package checks this setting and never changes it.
@@ -11,7 +11,7 @@ model; the package checks this setting and never changes it.
 import jax
 import numpy as np
 from cosmograd import EisensteinHu, FlatLCDM
-import corrtracers as ct
+import ellx
 
 jax.config.update("jax_enable_x64", True)
 
@@ -25,22 +25,22 @@ fiducial = dict(
 )
 z = np.linspace(0.001, 3.0, 400)
 tracers = [
-    ct.galaxy_clustering(
+    ellx.galaxy_clustering(
         "g_0",
         z,
         np.exp(-0.5 * ((z - 0.8) / 0.2) ** 2),
-        ct.bias.Linear(1.5),
+        ellx.bias.Linear(1.5),
         rsd=True,
         png=2.0,
-        noise=ct.noise.Shot(1e7),
+        noise=ellx.noise.Shot(1e7),
     ),
-    ct.cmb_lensing("cmb", z_source=1090.0),
+    ellx.cmb_lensing("cmb", z_source=1090.0),
 ]
-model = ct.Model(
+model = ellx.Model(
     tracers,
     np.arange(2, 501),
     cosmology,
-    ct.Limber(zmax=1090.0),
+    ellx.Limber(zmax=1090.0),
     fiducial,
 )
 params = model.default_params()
@@ -50,7 +50,7 @@ cl = jax.jit(model.cl)(params)
 The factory contract is `Mapping[str, ArrayLike] -> cosmograd.Perturbations`.
 `Model.cl` calls it once, passing `params["cosmo"]` unchanged. The returned
 native object goes directly to tracers, bias, noise and integrators.
-There is no corrtracers cosmology object or configuration wrapper.
+There is no ellx cosmology object or configuration wrapper.
 
 In this example `H0` is in km/s/Mpc, `omega_m` and `omega_b` are fractional
 matter and baryon densities, and `ln10as = ln(1e10 A_s)`. Native background
@@ -63,7 +63,7 @@ integrator's redshift range to the fixed distance range.
 
 The integrators evaluate the linear power spectrum on k grids set by the
 multipole and distance ranges, which can extend beyond an emulator's trained
-range. corrtracers does not guard against this: build emulator backends with
+range. ellx does not guard against this: build emulator backends with
 `extrapolate=True` (cosmograd >= 0.3, which continues the spectrum as
 `k P_R(k)` below `k_min` and with the measured log-log slope above `k_max`),
 otherwise their own out-of-range behaviour applies and the caller takes the risk.
@@ -104,12 +104,12 @@ name with the keys of `tracer.terms`:
 - `ell_factors(ell, p)`: `L(ell)` for a scalar multipole, traced, so parameters
   such as the magnification slope are differentiable.
 
-The radial windows are pure functions in `corrtracers.physics` (`density`,
+The radial windows are pure functions in `ellx.physics` (`density`,
 `rsd`, `png`, `velocity`, `convergence`, ...); nothing there knows about
 tracers. Redshift-binned and luminosity-distance-binned counts share `density`,
 `png` and `convergence`; distortions and lensing efficiency differ (see below).
 The wavenumber parts depend on the term name alone. `compute_transfer_functions(
-cosmology, k)` in `corrtracers.transfers` returns `{term: T(k)}` for every term
+cosmology, k)` in `ellx.transfers` returns `{term: T(k)}` for every term
 of the table, with one power-spectrum evaluation per k grid:
 
 | Term | window `W(chi)` (growth included) | `T(k)` | Bessel derivative | `chi_power` |
@@ -124,7 +124,7 @@ For `DistanceCounts`, the `rsd` window is `-2 gamma f D dN/dchi`, with
 `gamma = chi aH/(1 + chi aH)` and `a = 1/(1+z)`, and `magnification` replaces `g`
 by the distance-space efficiency `physics.distance_lensing_efficiency`.
 
-`corrtracers.terms.TERMS` is this table (`TermRow(bessel_derivative,
+`ellx.terms.TERMS` is this table (`TermRow(bessel_derivative,
 chi_power)`). `chi_power` is the power of `chi` that FFTLog factors out
 of the window: the kernel gets a power-law shift and the transform acts on
 `W / chi**chi_power`, which converges for lensing windows that do not decay at
@@ -145,7 +145,7 @@ matter-era normalization or transfer-shape wrapper.
 The `png` term has window `(3/5) * fNL * bphi * selection`. `fNL` is passed
 explicitly through tracer window evaluation. The response `bphi` is the runtime
 parameter `p["bphi"]` (default: the `png=` value), independent of runtime
-density bias; `ct.bias.universal_bphi(b, p=1)` initializes it as `2 delta_c (b-p)`.
+density bias; `ellx.bias.universal_bphi(b, p=1)` initializes it as `2 delta_c (b-p)`.
 Forecasts may retain a saved label such as `cosmo.fNL` in their input theta, but
 their reparameterization must assign its value to runtime `params["fNL"]`.
 
@@ -206,11 +206,11 @@ inverse distances and growth are never requested beyond the horizon.
 
 ```python
 native = cosmology(fiducial)
-table = ct.Tabulated(native, k, pk_at_z0)
+table = ellx.Tabulated(native, k, pk_at_z0)
 
 
 def tabulated_cosmology(p):
-    return ct.Tabulated(cosmology(p), table.k, table.pk)
+    return ellx.Tabulated(cosmology(p), table.k, table.pk)
 ```
 
 `k` is increasing in 1/Mpc and power is in Mpc cubed. The adapter interpolates
@@ -247,9 +247,9 @@ such as `g_0.rsd`. Summing slots belonging to each observable reproduces
 `model.cl(params).signal`; splitting preserves `cosmo` and shared `fNL`.
 
 `jax.jit`, `jax.jacfwd`, `jax.grad` and `jax.vmap` operate on `Model.cl`.
-`ct.path_names(theta)` returns flattened parameter paths. `ct.select` and
-`ct.matching` select names by globs. `ct.fisher(cl_fn, theta, covariance)` uses
-forward-mode derivatives; `ct.jacobian` and `ct.fisher_from_jacobian` reuse them
+`ellx.path_names(theta)` returns flattened parameter paths. `ellx.select` and
+`ellx.matching` select names by globs. `ellx.fisher(cl_fn, theta, covariance)` uses
+forward-mode derivatives; `ellx.jacobian` and `ellx.fisher_from_jacobian` reuse them
 across observable subsets. `GaussianCovariance` takes `{glob: value}` mappings
 for `f_sky` and optional `ell_ranges`, and `(glob, glob)` pair keys for the pair
 settings. Globs are `fnmatch` patterns on the labels (`"g_*"`) under one strict
@@ -260,7 +260,7 @@ observables are fine for the optional settings: `ell_ranges` defaults to every
 multipole and the pair settings fall back to the field-level values. `f_sky`
 alone must cover every observable (or every pair, through `pair_f_sky`).
 `observables=` globs of the Fisher functions must be non-empty and each must
-match a label. `ct.to_fimx` attaches parameter labels for
+match a label. `ellx.to_fimx` attaches parameter labels for
 optional fimx postprocessing and I/O. `gaussian_loglike` supplies a fixed
 fiducial Gaussian likelihood; `knox_covariance` exposes its covariance.
 

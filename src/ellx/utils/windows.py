@@ -5,12 +5,12 @@ Window functions select or weight sources in redshift space for tomographic
 binning; ``get_distribution_bins`` builds equal-probability bins,
 ``photoz_bin_probability`` the photo-z bin selection and
 ``lognormal_bin_probability`` a relative-error (e.g. distance) bin selection. They run
-before a :class:`~corrtracers.Model` is constructed and are not traced by JAX.
+before a :class:`~ellx.Model` is constructed and are not traced by JAX.
 
 Examples
 --------
 >>> import numpy as np
->>> from corrtracers.utils.windows import TopHatWindow
+>>> from ellx.utils.windows import TopHatWindow
 >>> z = np.linspace(0, 0.2, 100)
 >>> window = TopHatWindow(z_center=0.1, z_width=0.05)
 >>> nz_bin = window(z)

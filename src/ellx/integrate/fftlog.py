@@ -15,7 +15,7 @@ from cosmograd import Perturbations
 from jax import Array
 from jax.typing import ArrayLike
 
-from corrtracers.integrate.base import (
+from ellx.integrate.base import (
     TransferFn,
     WindowFn,
     flatten_terms,
@@ -25,7 +25,7 @@ from corrtracers.integrate.base import (
     validate_batch_size,
     validate_redshift_range,
 )
-from corrtracers.terms import TERMS
+from ellx.terms import TERMS
 
 _STRIP_MARGIN = 0.3
 
@@ -48,7 +48,7 @@ class FFTLog:
     ----------
     zmax
         Upper redshift edge of the :math:`\chi` grid; every window must have
-        vanished by then (checked by :class:`~corrtracers.Model` at the fiducial).
+        vanished by then (checked by :class:`~ellx.Model` at the fiducial).
         For luminosity-distance tracers leave headroom for the window moving
         outward with :math:`\theta`.
     zmin
@@ -139,7 +139,7 @@ class FFTLog:
         win
             Physical windows on ``chi``, shape ``(n_terms, n_chi)``. The factor
             :math:`\chi^{p}` of each term (``chi_power`` in
-            :data:`~corrtracers.terms.TERMS`) is divided out here.
+            :data:`~ellx.terms.TERMS`) is divided out here.
         chi
             The log-:math:`\chi` grid of the windows (:meth:`chi_grid`).
         ell_min
@@ -203,7 +203,7 @@ class FFTLog:
         chi_range: tuple[float, float],
         cosmology: Perturbations,
     ) -> Array:
-        r"""FFTLog spectra on the paired k grids; see :class:`~corrtracers.integrate.Integrator`."""
+        r"""FFTLog spectra on the paired k grids; see :class:`~ellx.integrate.Integrator`."""
         flat, obs_index = flatten_terms(terms)
         chi = self.chi_grid(chi_range)
         win = jnp.concatenate(list(windows(jnp.asarray(chi))), axis=0)

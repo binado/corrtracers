@@ -10,12 +10,12 @@ from conftest import F_SKY, LABELS, ClFn
 from jax import Array
 from jax.flatten_util import ravel_pytree
 
-import corrtracers as ct
-from corrtracers.fisher import observable_mask
+import ellx
+from ellx.fisher import observable_mask
 
 
 def restricted_fisher(
-    cl_fn: ClFn, theta: dict, cov: ct.GaussianCovariance, ells: npt.NDArray
+    cl_fn: ClFn, theta: dict, cov: ellx.GaussianCovariance, ells: npt.NDArray
 ) -> npt.NDArray:
     """Fisher matrix from the active observables of each multipole, sliced (no padding)."""
     flat, unravel = ravel_pytree(theta)
@@ -42,7 +42,7 @@ def restricted_fisher(
 
 
 def test_pair_mask_label_range_masks_only_that_observable(ells: npt.NDArray) -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g_0": (5, 20), "g_1": (8, 12)})
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges={"g_0": (5, 20), "g_1": (8, 12)})
     act = np.stack(
         [
             (ells >= 5) & (ells <= 20),
@@ -57,11 +57,13 @@ def test_pair_mask_label_range_masks_only_that_observable(ells: npt.NDArray) -> 
 
 
 def test_fisher_group_glob_equals_matching_exact_keys(cl_fn: ClFn, theta: dict) -> None:
-    by_glob = ct.GaussianCovariance(F_SKY, ell_ranges={"g_*": (4, 25)})
-    by_label = ct.GaussianCovariance(F_SKY, ell_ranges={"g_0": (4, 25), "g_1": (4, 25)})
+    by_glob = ellx.GaussianCovariance(F_SKY, ell_ranges={"g_*": (4, 25)})
+    by_label = ellx.GaussianCovariance(
+        F_SKY, ell_ranges={"g_0": (4, 25), "g_1": (4, 25)}
+    )
     np.testing.assert_array_equal(
-        ct.fisher(cl_fn, theta, by_glob),
-        ct.fisher(cl_fn, theta, by_label),
+        ellx.fisher(cl_fn, theta, by_glob),
+        ellx.fisher(cl_fn, theta, by_label),
     )
 
 
@@ -78,9 +80,9 @@ def test_fisher_group_glob_equals_matching_exact_keys(cl_fn: ClFn, theta: dict) 
 def test_fisher_padded_ranges_equal_sliced_fisher(
     cl_fn: ClFn, theta: dict, ells: npt.NDArray, ell_ranges: dict
 ) -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges=ell_ranges)
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges=ell_ranges)
     np.testing.assert_allclose(
-        ct.fisher(cl_fn, theta, cov),
+        ellx.fisher(cl_fn, theta, cov),
         restricted_fisher(cl_fn, theta, cov, ells),
         rtol=1e-12,
     )
@@ -90,45 +92,45 @@ INF = (-np.inf, np.inf)
 
 
 def test_resolve_ell_ranges_exact_key_resolves() -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g_1": (8, 12)})
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges={"g_1": (8, 12)})
     assert cov.resolve_ell_ranges(LABELS) == [INF, (8, 12), INF]
 
 
 def test_resolve_ell_ranges_glob_covers_group() -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g_*": (5, 20)})
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges={"g_*": (5, 20)})
     assert cov.resolve_ell_ranges(LABELS) == [(5, 20), (5, 20), INF]
 
 
 def test_resolve_ell_ranges_character_class_glob() -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"[gb]*_0": (5, 20)})
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges={"[gb]*_0": (5, 20)})
     assert cov.resolve_ell_ranges(LABELS) == [(5, 20), INF, (5, 20)]
 
 
 def test_resolve_ell_ranges_exact_key_overlapping_glob_raises() -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g_*": (5, 20), "g_1": (8, 12)})
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges={"g_*": (5, 20), "g_1": (8, 12)})
     with pytest.raises(ValueError, match="g_1"):
         cov.resolve_ell_ranges(LABELS)
 
 
 def test_resolve_ell_ranges_overlapping_globs_raise() -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g_*": (5, 20), "*_1": (8, 12)})
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges={"g_*": (5, 20), "*_1": (8, 12)})
     with pytest.raises(ValueError, match="g_1"):
         cov.resolve_ell_ranges(LABELS)
 
 
 def test_f_sky_vector_exact_keys_and_globs_resolve() -> None:
-    cov = ct.GaussianCovariance({"g_0": 0.3, "g_1": 0.2, "bbh_*": 1.0})
+    cov = ellx.GaussianCovariance({"g_0": 0.3, "g_1": 0.2, "bbh_*": 1.0})
     np.testing.assert_array_equal(cov.f_sky_vector(LABELS), [0.3, 0.2, 1.0])
 
 
 def test_f_sky_vector_overlapping_rules_raise() -> None:
-    cov = ct.GaussianCovariance({"g_*": 0.4, "g_0": 0.3, "bbh_*": 1.0})
+    cov = ellx.GaussianCovariance({"g_*": 0.4, "g_0": 0.3, "bbh_*": 1.0})
     with pytest.raises(ValueError, match="g_0"):
         cov.f_sky_vector(LABELS)
 
 
 def test_f_sky_vector_missing_observable_raises() -> None:
-    cov = ct.GaussianCovariance({"g_*": 0.4})
+    cov = ellx.GaussianCovariance({"g_*": 0.4})
     with pytest.raises(ValueError, match="bbh_0"):
         cov.f_sky_vector(LABELS)
 
@@ -137,19 +139,19 @@ def test_f_sky_vector_missing_observable_raises() -> None:
     ("cov", "method"),
     [
         (
-            ct.GaussianCovariance({"g_*": 0.4, "bbh_*": 1.0, "kappa": 0.5}),
+            ellx.GaussianCovariance({"g_*": 0.4, "bbh_*": 1.0, "kappa": 0.5}),
             "f_sky_vector",
         ),
         (
-            ct.GaussianCovariance(F_SKY, ell_ranges={"g_5": (5, 20)}),
+            ellx.GaussianCovariance(F_SKY, ell_ranges={"g_5": (5, 20)}),
             "resolve_ell_ranges",
         ),
         (
-            ct.GaussianCovariance(0.4, pair_ell_ranges={("g_5", "bbh_*"): (5, 20)}),
+            ellx.GaussianCovariance(0.4, pair_ell_ranges={("g_5", "bbh_*"): (5, 20)}),
             "resolve_pair_ell_ranges",
         ),
         (
-            ct.GaussianCovariance(
+            ellx.GaussianCovariance(
                 0.4, pair_f_sky={("kappa", "bbh_*"): 0.2}, footprint_model="nested"
             ),
             "f_sky_matrix",
@@ -158,21 +160,21 @@ def test_f_sky_vector_missing_observable_raises() -> None:
     ids=["f_sky", "ell_ranges", "pair_ell_ranges", "pair_f_sky"],
 )
 def test_covariance_rule_matching_nothing_raises(
-    cov: ct.GaussianCovariance, method: str
+    cov: ellx.GaussianCovariance, method: str
 ) -> None:
     with pytest.raises(ValueError, match="match none"):
         getattr(cov, method)(LABELS)
 
 
 def test_fisher_rule_matching_nothing_raises(cl_fn: ClFn, theta: dict) -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g_5": (5, 20)})
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges={"g_5": (5, 20)})
     with pytest.raises(ValueError, match="g_5"):
-        ct.fisher(cl_fn, theta, cov)
+        ellx.fisher(cl_fn, theta, cov)
 
 
 def restricted_cov(
-    cov: ct.GaussianCovariance, keep: tuple[str, ...]
-) -> ct.GaussianCovariance:
+    cov: ellx.GaussianCovariance, keep: tuple[str, ...]
+) -> ellx.GaussianCovariance:
     """``cov`` without the field rules that match none of the observables ``keep``."""
 
     def used(rules: dict) -> dict:
@@ -181,16 +183,18 @@ def restricted_cov(
         }
 
     assert isinstance(cov.f_sky, dict)
-    return ct.GaussianCovariance(used(cov.f_sky), ell_ranges=used(dict(cov.ell_ranges)))
+    return ellx.GaussianCovariance(
+        used(cov.f_sky), ell_ranges=used(dict(cov.ell_ranges))
+    )
 
 
 def sliced(cl_fn: ClFn, keep: tuple[str, ...]) -> ClFn:
     """``cl_fn`` restricted to the observables ``keep``."""
     idx = np.array([LABELS.index(lbl) for lbl in keep])
 
-    def fn(theta: dict) -> ct.Cl:
+    def fn(theta: dict) -> ellx.Cl:
         cl = cl_fn(theta)
-        return ct.Cl(
+        return ellx.Cl(
             signal=cl.signal[:, idx][:, :, idx],
             noise=cl.noise[:, idx],
             ells=cl.ells,
@@ -207,8 +211,8 @@ RANGE_IDS = ["all", "per-label"]
 def test_jacobian_shapes_labels_names(
     cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
-    jac = ct.jacobian(cl_fn, theta)
-    assert isinstance(jac, ct.Jacobian)
+    jac = ellx.jacobian(cl_fn, theta)
+    assert isinstance(jac, ellx.Jacobian)
 
     # Attribute access
     assert jac.total.shape == (len(ells), 3, 3)
@@ -233,12 +237,12 @@ def test_jacobian_shapes_labels_names(
 def test_fisher_from_jacobian_subsets_equal_sliced_fisher(
     cl_fn: ClFn, theta: dict, ell_ranges: dict
 ) -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges=ell_ranges)
-    jac = ct.jacobian(cl_fn, theta)
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges=ell_ranges)
+    jac = ellx.jacobian(cl_fn, theta)
     for glob, keep in [("g*", ("g_0", "g_1")), ("bbh*", ("bbh_0",))]:
         np.testing.assert_allclose(
-            ct.fisher_from_jacobian(jac, cov, observables=glob),
-            ct.fisher(sliced(cl_fn, keep), theta, restricted_cov(cov, keep)),
+            ellx.fisher_from_jacobian(jac, cov, observables=glob),
+            ellx.fisher(sliced(cl_fn, keep), theta, restricted_cov(cov, keep)),
             rtol=1e-12,
         )
 
@@ -246,8 +250,10 @@ def test_fisher_from_jacobian_subsets_equal_sliced_fisher(
 def test_fisher_from_jacobian_excluded_parameter_has_zero_row(
     cl_fn: ClFn, theta: dict
 ) -> None:
-    jac = ct.jacobian(cl_fn, theta)
-    gg = ct.fisher_from_jacobian(jac, ct.GaussianCovariance(F_SKY), observables="g*")
+    jac = ellx.jacobian(cl_fn, theta)
+    gg = ellx.fisher_from_jacobian(
+        jac, ellx.GaussianCovariance(F_SKY), observables="g*"
+    )
     s = jac[-1].index("s")  # only scales bbh_0
     assert not gg[s].any() and not gg[:, s].any()
 
@@ -260,33 +266,35 @@ def test_fisher_from_jacobian_excluded_parameter_has_zero_row(
 def test_fisher_from_jacobian_equivalent_globs(
     cl_fn: ClFn, theta: dict, a: str, b: tuple[str, ...] | None
 ) -> None:
-    cov = ct.GaussianCovariance(F_SKY, ell_ranges={"g_1": (8, 12)})
-    jac = ct.jacobian(cl_fn, theta)
+    cov = ellx.GaussianCovariance(F_SKY, ell_ranges={"g_1": (8, 12)})
+    jac = ellx.jacobian(cl_fn, theta)
     np.testing.assert_array_equal(
-        ct.fisher_from_jacobian(jac, cov, observables=a),
-        ct.fisher_from_jacobian(jac, cov, observables=b),
+        ellx.fisher_from_jacobian(jac, cov, observables=a),
+        ellx.fisher_from_jacobian(jac, cov, observables=b),
     )
 
 
 def test_fisher_from_jacobian_no_match_raises(cl_fn: ClFn, theta: dict) -> None:
-    jac = ct.jacobian(cl_fn, theta)
+    jac = ellx.jacobian(cl_fn, theta)
     with pytest.raises(ValueError, match="match none of the observables"):
-        ct.fisher_from_jacobian(jac, ct.GaussianCovariance(F_SKY), observables="kappa*")
+        ellx.fisher_from_jacobian(
+            jac, ellx.GaussianCovariance(F_SKY), observables="kappa*"
+        )
 
 
 def test_fisher_is_a_jax_array_over_path_names(cl_fn: ClFn, theta: dict) -> None:
-    F = ct.fisher(cl_fn, theta, ct.GaussianCovariance(F_SKY))
-    n = len(ct.path_names(theta))
+    F = ellx.fisher(cl_fn, theta, ellx.GaussianCovariance(F_SKY))
+    n = len(ellx.path_names(theta))
     assert isinstance(F, jax.Array) and F.shape == (n, n)
 
 
 def test_matching_selects_names_by_glob() -> None:
     names = ("a.0", "a.1", "s", "b")
-    assert ct.matching(names, "a*") == ["a.0", "a.1"]
-    assert ct.matching(names, "a.*") == ["a.0", "a.1"]
-    assert ct.matching(names, "a.0") == ["a.0"]
-    assert ct.matching(names, "s", "b") == ["s", "b"]
-    assert ct.matching(names, "nothing*") == []
+    assert ellx.matching(names, "a*") == ["a.0", "a.1"]
+    assert ellx.matching(names, "a.*") == ["a.0", "a.1"]
+    assert ellx.matching(names, "a.0") == ["a.0"]
+    assert ellx.matching(names, "s", "b") == ["s", "b"]
+    assert ellx.matching(names, "nothing*") == []
 
 
 def test_to_fimx_labels_matrix_and_roundtrips_hdf5(
@@ -294,8 +302,8 @@ def test_to_fimx_labels_matrix_and_roundtrips_hdf5(
 ) -> None:
     fimx = pytest.importorskip("fimx")
     xr = pytest.importorskip("xarray")
-    names = ct.path_names(theta)
-    F = ct.to_fimx(ct.fisher(cl_fn, theta, ct.GaussianCovariance(F_SKY)), names)
+    names = ellx.path_names(theta)
+    F = ellx.to_fimx(ellx.fisher(cl_fn, theta, ellx.GaussianCovariance(F_SKY)), names)
     assert F.dims == ("row", "col") and F.row.values.tolist() == list(names)
     fiducials = xr.DataArray(
         np.asarray(ravel_pytree(theta)[0]), dims="row", coords={"row": list(names)}
@@ -305,7 +313,7 @@ def test_to_fimx_labels_matrix_and_roundtrips_hdf5(
     loaded = xr.load_dataset(path, engine="h5netcdf")
     np.testing.assert_array_equal(loaded["fisher"].values, F.values)
     np.testing.assert_array_equal(loaded["fiducials"].values, fiducials.values)
-    errors = fimx.errors(fimx.fix(F, ct.matching(names, "s")))
+    errors = fimx.errors(fimx.fix(F, ellx.matching(names, "s")))
     assert errors.parameter.values.tolist() == ["a.0", "a.1", "a.2"]
     assert np.all(errors.values > 0)
 
@@ -313,7 +321,7 @@ def test_to_fimx_labels_matrix_and_roundtrips_hdf5(
 def reference_spectra_fisher(
     cl_fn: ClFn,
     theta: dict,
-    cov: ct.GaussianCovariance,
+    cov: ellx.GaussianCovariance,
     ells: npt.NDArray,
     *,
     observables: str | tuple[str, ...] | None = None,
@@ -356,7 +364,7 @@ def reference_spectra_fisher(
 
 
 def test_pair_ell_ranges_issue_example_and_symmetry(ells: npt.NDArray) -> None:
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         f_sky=0.4,
         pair_ell_ranges={
             ("g_*", "g_*"): (10, 25),
@@ -377,7 +385,7 @@ def test_pair_ell_ranges_issue_example_and_symmetry(ells: npt.NDArray) -> None:
 
 
 def test_pair_ell_ranges_rule_overrides_field_intersection() -> None:
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         f_sky=0.4,
         ell_ranges={"g_*": (2, 100), "bbh_*": (8, 200)},
         pair_ell_ranges={("g_*", "g_*"): (10, 90)},
@@ -388,8 +396,8 @@ def test_pair_ell_ranges_rule_overrides_field_intersection() -> None:
 
 
 def test_pair_ell_ranges_unordered_pair_matches_either_orientation() -> None:
-    forward = ct.GaussianCovariance(0.4, pair_ell_ranges={("g_*", "bbh_*"): (4, 25)})
-    backward = ct.GaussianCovariance(0.4, pair_ell_ranges={("bbh_*", "g_*"): (4, 25)})
+    forward = ellx.GaussianCovariance(0.4, pair_ell_ranges={("g_*", "bbh_*"): (4, 25)})
+    backward = ellx.GaussianCovariance(0.4, pair_ell_ranges={("bbh_*", "g_*"): (4, 25)})
     np.testing.assert_array_equal(
         forward.resolve_pair_ell_ranges(LABELS),
         backward.resolve_pair_ell_ranges(LABELS),
@@ -398,7 +406,7 @@ def test_pair_ell_ranges_unordered_pair_matches_either_orientation() -> None:
 
 
 def test_pair_ell_ranges_exact_rule_overlapping_glob_rule_raises() -> None:
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         0.4, pair_ell_ranges={("g_*", "g_*"): (5, 20), ("g_0", "g_1"): (8, 20)}
     )
     with pytest.raises(ValueError, match="g_0"):
@@ -406,7 +414,7 @@ def test_pair_ell_ranges_exact_rule_overlapping_glob_rule_raises() -> None:
 
 
 def test_pair_f_sky_overlapping_rules_raise() -> None:
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         0.4,
         pair_f_sky={("g_*", "bbh_*"): 0.2, ("g_0", "*"): 0.3},
         footprint_model="nested",
@@ -416,14 +424,14 @@ def test_pair_f_sky_overlapping_rules_raise() -> None:
 
 
 def test_pair_mapping_reversed_duplicate_keys_raise_as_ambiguous() -> None:
-    cov_ell = ct.GaussianCovariance(
+    cov_ell = ellx.GaussianCovariance(
         0.4,
         pair_ell_ranges={("g_*", "bbh_*"): (5, 20), ("bbh_*", "g_*"): (5, 20)},
     )
     with pytest.raises(ValueError, match="all match pair"):
         cov_ell.resolve_pair_ell_ranges(LABELS)
 
-    cov_f = ct.GaussianCovariance(
+    cov_f = ellx.GaussianCovariance(
         0.4,
         pair_f_sky={("g_*", "bbh_*"): 0.2, ("bbh_*", "g_*"): 0.3},
         footprint_model="nested",
@@ -435,7 +443,7 @@ def test_pair_mapping_reversed_duplicate_keys_raise_as_ambiguous() -> None:
 def test_pair_mapping_reversed_duplicate_keys_matching_nothing_raise_as_unused() -> (
     None
 ):
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         0.4, pair_ell_ranges={("g_5", "bbh_*"): (5, 20), ("bbh_*", "g_5"): (5, 20)}
     )
     with pytest.raises(ValueError, match="match none"):
@@ -443,19 +451,19 @@ def test_pair_mapping_reversed_duplicate_keys_matching_nothing_raise_as_unused()
 
 
 def test_pair_mapping_non_pair_key_raises() -> None:
-    cov = ct.GaussianCovariance(0.4, pair_ell_ranges={"g_*": (5, 20)})  # type: ignore[dict-item]
+    cov = ellx.GaussianCovariance(0.4, pair_ell_ranges={"g_*": (5, 20)})  # type: ignore[dict-item]
     with pytest.raises(ValueError, match="pairs"):
         cov.resolve_pair_ell_ranges(LABELS)
 
 
 def test_pair_f_sky_requires_explicit_footprint_model() -> None:
-    cov_missing_model = ct.GaussianCovariance(
+    cov_missing_model = ellx.GaussianCovariance(
         f_sky=0.4, pair_f_sky={("g_*", "bbh_*"): 0.2}
     )
     with pytest.raises(ValueError, match="footprint_model='nested'"):
         cov_missing_model.f_sky_matrix(LABELS)
 
-    cov_bad_model = ct.GaussianCovariance(
+    cov_bad_model = ellx.GaussianCovariance(
         f_sky=0.4,
         pair_f_sky={("g_*", "bbh_*"): 0.2},
         footprint_model="arbitrary",  # type: ignore[arg-type]
@@ -465,7 +473,7 @@ def test_pair_f_sky_requires_explicit_footprint_model() -> None:
 
 
 def test_pair_f_sky_resolution_and_geometry() -> None:
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         f_sky={"g_*": 0.4},
         pair_f_sky={
             ("g_*", "bbh_*"): 0.2,
@@ -495,21 +503,21 @@ def test_pair_f_sky_resolution_and_geometry() -> None:
 
 
 def test_fisher_from_jacobian_rejects_pair_settings(cl_fn: ClFn, theta: dict) -> None:
-    jac = ct.jacobian(cl_fn, theta)
+    jac = ellx.jacobian(cl_fn, theta)
     for kw in [
         {"pair_ell_ranges": {("g_*", "g_*"): (10, 20)}},
         {"pair_f_sky": {("g_*", "bbh_*"): 0.2}, "footprint_model": "nested"},
         {"footprint_model": "nested"},
     ]:
-        cov = ct.GaussianCovariance(0.4, **kw)  # type: ignore[arg-type]
+        cov = ellx.GaussianCovariance(0.4, **kw)  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="fisher_from_spectra"):
-            ct.fisher_from_jacobian(jac, cov)
+            ellx.fisher_from_jacobian(jac, cov)
 
 
 def test_fisher_from_spectra_matches_dense_reference_mixed_cuts_and_pair_f_sky(
     cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         f_sky=0.4,
         pair_ell_ranges={
             ("g_0", "g_0"): (12, 26),
@@ -526,8 +534,8 @@ def test_fisher_from_spectra_matches_dense_reference_mixed_cuts_and_pair_f_sky(
         },
         footprint_model="nested",
     )
-    jac = ct.jacobian(cl_fn, theta)
-    F = ct.fisher_from_spectra(jac, cov)
+    jac = ellx.jacobian(cl_fn, theta)
+    F = ellx.fisher_from_spectra(jac, cov)
     ref = reference_spectra_fisher(cl_fn, theta, cov, ells)
     np.testing.assert_allclose(F, ref, rtol=1e-12)
 
@@ -536,7 +544,7 @@ def test_fisher_from_spectra_retains_excluded_spectra_in_active_covariance(
     cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
     """Excluding gg below ell=15 still uses gg to form the variance of gb."""
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         f_sky=0.4,
         pair_ell_ranges={
             ("g_*", "g_*"): (15, 25),
@@ -544,8 +552,8 @@ def test_fisher_from_spectra_retains_excluded_spectra_in_active_covariance(
             ("bbh_*", "bbh_*"): (15, 25),
         },
     )
-    jac = ct.jacobian(cl_fn, theta)
-    F = ct.fisher_from_spectra(jac, cov)
+    jac = ellx.jacobian(cl_fn, theta)
+    F = ellx.fisher_from_spectra(jac, cov)
     ref = reference_spectra_fisher(cl_fn, theta, cov, ells)
     np.testing.assert_allclose(F, ref, rtol=1e-12)
 
@@ -555,7 +563,7 @@ def test_fisher_from_spectra_retains_excluded_spectra_in_active_covariance(
         jax.numpy.where(low_ell, total[:, 0, 0] * 2.0, total[:, 0, 0])
     )
     jac_modified = (total_modified, derivatives, jac_ells, labels, names)
-    F_modified = ct.fisher_from_spectra(jac_modified, cov)
+    F_modified = ellx.fisher_from_spectra(jac_modified, cov)
     assert not np.allclose(F, F_modified)
 
 
@@ -564,11 +572,11 @@ def test_fisher_from_spectra_retains_excluded_spectra_in_active_covariance(
 def test_fisher_from_spectra_agrees_with_trace_for_uniform_f_sky_and_complete_subsets(
     cl_fn: ClFn, theta: dict, ell_ranges: dict, observables: str | None
 ) -> None:
-    cov = ct.GaussianCovariance(0.4, ell_ranges=ell_ranges)
-    jac = ct.jacobian(cl_fn, theta)
+    cov = ellx.GaussianCovariance(0.4, ell_ranges=ell_ranges)
+    jac = ellx.jacobian(cl_fn, theta)
     np.testing.assert_allclose(
-        ct.fisher_from_spectra(jac, cov, observables=observables),
-        ct.fisher_from_jacobian(jac, cov, observables=observables),
+        ellx.fisher_from_spectra(jac, cov, observables=observables),
+        ellx.fisher_from_jacobian(jac, cov, observables=observables),
         rtol=1e-12,
         atol=1e-14,
     )
@@ -578,7 +586,7 @@ def test_fisher_from_spectra_agrees_with_trace_for_uniform_f_sky_and_complete_su
 def test_fisher_from_spectra_batch_sizes_and_empty_selections(
     cl_fn: ClFn, theta: dict, ells: npt.NDArray, batch_size: int | None
 ) -> None:
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         f_sky=0.4,
         pair_ell_ranges={
             ("g_*", "g_*"): (14, 24),
@@ -592,12 +600,12 @@ def test_fisher_from_spectra_batch_sizes_and_empty_selections(
         },
         footprint_model="nested",
     )
-    jac = ct.jacobian(cl_fn, theta)
+    jac = ellx.jacobian(cl_fn, theta)
     ref = reference_spectra_fisher(cl_fn, theta, cov, ells)
-    F = ct.fisher_from_spectra(jac, cov, ell_batch_size=batch_size)
+    F = ellx.fisher_from_spectra(jac, cov, ell_batch_size=batch_size)
     np.testing.assert_allclose(F, ref, rtol=1e-12)
 
-    cov_empty = ct.GaussianCovariance(
+    cov_empty = ellx.GaussianCovariance(
         f_sky=0.4,
         pair_ell_ranges={
             ("g_*", "g_*"): (100, 200),
@@ -605,7 +613,7 @@ def test_fisher_from_spectra_batch_sizes_and_empty_selections(
             ("bbh_*", "bbh_*"): (100, 200),
         },
     )
-    F_empty = ct.fisher_from_spectra(jac, cov_empty, ell_batch_size=batch_size)
+    F_empty = ellx.fisher_from_spectra(jac, cov_empty, ell_batch_size=batch_size)
     np.testing.assert_array_equal(F_empty, np.zeros_like(ref))
 
 
@@ -617,36 +625,36 @@ def test_fisher_from_spectra_reusable_jacobian_and_noise_derivatives(
     ell = jax.numpy.asarray(ells, dtype=float)
     shape = 1.0 / (ell + 10.0) ** 2
 
-    def noisy_cl_fn(th: dict) -> ct.Cl:
+    def noisy_cl_fn(th: dict) -> ellx.Cl:
         amp = th["a"] * jax.numpy.array([1.0, 1.0, th["s"]])
         signal = shape[:, None, None] * (amp[:, None] * amp[None, :] * rho)
         noise = jax.numpy.broadcast_to(
             jax.numpy.array([1e-3 * th["s"], 2e-3, 5e-3 * th["a"][2]]),
             (len(ells), len(LABELS)),
         )
-        return ct.Cl(signal=signal, noise=noise, ells=ell, labels=LABELS)
+        return ellx.Cl(signal=signal, noise=noise, ells=ell, labels=LABELS)
 
     for diff_noise in (True, False):
-        jac = ct.jacobian(noisy_cl_fn, theta, differentiate_noise=diff_noise)
-        cov_a = ct.GaussianCovariance(
+        jac = ellx.jacobian(noisy_cl_fn, theta, differentiate_noise=diff_noise)
+        cov_a = ellx.GaussianCovariance(
             f_sky=0.4,
             pair_ell_ranges={("g_*", "g_*"): (10, 25), ("g_*", "bbh_*"): (3, 25)},
             pair_f_sky={("g_*", "bbh_*"): 0.2},
             footprint_model="nested",
         )
-        cov_b = ct.GaussianCovariance(
+        cov_b = ellx.GaussianCovariance(
             f_sky={"g_*": 0.3, "bbh_*": 0.8},
             ell_ranges={"bbh_*": (5, 20)},
         )
         np.testing.assert_allclose(
-            ct.fisher_from_spectra(jac, cov_a),
+            ellx.fisher_from_spectra(jac, cov_a),
             reference_spectra_fisher(
                 noisy_cl_fn, theta, cov_a, ells, differentiate_noise=diff_noise
             ),
             rtol=1e-12,
         )
         np.testing.assert_allclose(
-            ct.fisher_from_spectra(jac, cov_b, observables="g*"),
+            ellx.fisher_from_spectra(jac, cov_b, observables="g*"),
             reference_spectra_fisher(
                 noisy_cl_fn,
                 theta,
@@ -662,21 +670,21 @@ def test_fisher_from_spectra_reusable_jacobian_and_noise_derivatives(
 def test_fisher_from_spectra_singular_covariance_raises_naming_ell(
     cl_fn: ClFn, theta: dict, ells: npt.NDArray
 ) -> None:
-    jac = ct.jacobian(cl_fn, theta)
+    jac = ellx.jacobian(cl_fn, theta)
     bad_total = jac.total.at[4].set(0.0)
     bad_jac = jac._replace(total=bad_total)
-    cov = ct.GaussianCovariance(
+    cov = ellx.GaussianCovariance(
         f_sky=0.4,
         pair_ell_ranges={("g_*", "g_*"): (10, 25), ("g_*", "bbh_*"): (2, 25)},
     )
     with pytest.raises(ValueError, match=rf"ell = \[{float(ells[4])}\]"):
-        ct.fisher_from_spectra(bad_jac, cov)
+        ellx.fisher_from_spectra(bad_jac, cov)
 
 
 def test_format_path_and_path_names_dot_notation() -> None:
     from jax.tree_util import DictKey, FlattenedIndexKey, GetAttrKey, SequenceKey
 
-    from corrtracers.params import format_path
+    from ellx.params import format_path
 
     assert (
         format_path((DictKey("lsst"), DictKey("g"), SequenceKey(3), GetAttrKey("b")))
@@ -691,7 +699,7 @@ def test_format_path_and_path_names_dot_notation() -> None:
         "g": [{"b": 1.2}, {"b": 1.5}],
         "mat": np.zeros((2, 2)),
     }
-    assert ct.path_names(tree) == (
+    assert ellx.path_names(tree) == (
         "cosmo.fNL",
         "g.0.b",
         "g.1.b",
@@ -705,24 +713,24 @@ def test_format_path_and_path_names_dot_notation() -> None:
 @pytest.mark.parametrize("bad_key", ["", "a.b", "g[0]", "g]", "g*", "a b", "a-b"])
 def test_path_names_invalid_dict_key_raises(bad_key: str) -> None:
     with pytest.raises(ValueError, match="letters, digits and underscores"):
-        ct.path_names({bad_key: 1.0})
+        ellx.path_names({bad_key: 1.0})
 
 
 def test_path_names_non_string_dict_key_raises() -> None:
     with pytest.raises(TypeError, match="pytree dict keys must be strings"):
-        ct.path_names({1: 1.0})
+        ellx.path_names({1: 1.0})
 
 
 def test_select_and_observables_single_bin_and_wildcard_globs(
     cl_fn: ClFn, theta: dict
 ) -> None:
-    np.testing.assert_array_equal(ct.select(LABELS, "g_0"), [True, False, False])
-    np.testing.assert_array_equal(ct.select(LABELS, "g_*"), [True, True, False])
-    jac = ct.jacobian(cl_fn, theta)
-    cov = ct.GaussianCovariance(F_SKY)
+    np.testing.assert_array_equal(ellx.select(LABELS, "g_0"), [True, False, False])
+    np.testing.assert_array_equal(ellx.select(LABELS, "g_*"), [True, True, False])
+    jac = ellx.jacobian(cl_fn, theta)
+    cov = ellx.GaussianCovariance(F_SKY)
     np.testing.assert_allclose(
-        ct.fisher_from_jacobian(jac, cov, observables="g_0"),
-        ct.fisher(sliced(cl_fn, ("g_0",)), theta, restricted_cov(cov, ("g_0",))),
+        ellx.fisher_from_jacobian(jac, cov, observables="g_0"),
+        ellx.fisher(sliced(cl_fn, ("g_0",)), theta, restricted_cov(cov, ("g_0",))),
         rtol=1e-12,
     )
 

@@ -11,7 +11,7 @@ import pytest
 from conftest import FIDUCIAL, make_cosmology
 from cosmograd import Perturbations
 
-import corrtracers as ct
+import ellx
 
 TRACER_NAMES = ["galaxies", "distance", "shear", "cmb", "velocity"]
 
@@ -32,21 +32,21 @@ def cosmology() -> Perturbations:
 
 
 @pytest.fixture
-def tracer_zoo(z: npt.NDArray, nz: npt.NDArray) -> dict[str, ct.Tracer]:
+def tracer_zoo(z: npt.NDArray, nz: npt.NDArray) -> dict[str, ellx.Tracer]:
     """One tracer of every kind, the number counts with all terms switched on."""
     dl = np.geomspace(100.0, 3.0e4, 500)
     ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
-    bias = ct.bias.Linear(1.5)
+    bias = ellx.bias.Linear(1.5)
     return {
-        "galaxies": ct.galaxy_clustering(
+        "galaxies": ellx.galaxy_clustering(
             "galaxies", z, nz, bias, rsd=True, magnification=0.3, png=2.0
         ),
-        "distance": ct.gw_cbc_clustering(
+        "distance": ellx.gw_cbc_clustering(
             "distance", dl, ndl, bias, rsd=True, magnification=0.2
         ),
-        "shear": ct.weak_lensing("shear", z, nz),
-        "cmb": ct.cmb_lensing("cmb"),
-        "velocity": ct.peculiar_velocity("velocity", z, nz),
+        "shear": ellx.weak_lensing("shear", z, nz),
+        "cmb": ellx.cmb_lensing("cmb"),
+        "velocity": ellx.peculiar_velocity("velocity", z, nz),
     }
 
 
@@ -68,7 +68,7 @@ def test_galaxy_clustering_switches_give_sorted_enabled_terms(
     switches: dict[str, bool | float],
     expected: tuple[str, ...],
 ) -> None:
-    tracer = ct.galaxy_clustering("g", z, nz, ct.bias.Linear(1.5), **switches)
+    tracer = ellx.galaxy_clustering("g", z, nz, ellx.bias.Linear(1.5), **switches)
     assert tracer.terms == expected
 
 
@@ -76,12 +76,12 @@ def test_galaxy_clustering_without_any_term_raises(
     z: npt.NDArray, nz: npt.NDArray
 ) -> None:
     with pytest.raises(ValueError, match="at least one term"):
-        ct.galaxy_clustering("g", z, nz, ct.bias.Linear(1.5), density=False)
+        ellx.galaxy_clustering("g", z, nz, ellx.bias.Linear(1.5), density=False)
 
 
 @pytest.mark.parametrize("name", TRACER_NAMES)
 def test_tracer_windows_keys_match_terms(
-    tracer_zoo: dict[str, ct.Tracer], cosmology: Perturbations, name: str
+    tracer_zoo: dict[str, ellx.Tracer], cosmology: Perturbations, name: str
 ) -> None:
     tracer = tracer_zoo[name]
     chi = jnp.linspace(100.0, 3000.0, 50)
@@ -92,7 +92,7 @@ def test_tracer_windows_keys_match_terms(
 
 @pytest.mark.parametrize("name", TRACER_NAMES)
 def test_tracer_ell_factors_keys_match_terms(
-    tracer_zoo: dict[str, ct.Tracer], name: str
+    tracer_zoo: dict[str, ellx.Tracer], name: str
 ) -> None:
     tracer = tracer_zoo[name]
     assert set(tracer.ell_factors(10.0, tracer.default_params())) == set(tracer.terms)
@@ -100,7 +100,7 @@ def test_tracer_ell_factors_keys_match_terms(
 
 @pytest.mark.parametrize("name", TRACER_NAMES)
 def test_tracer_only_each_term_carries_just_that_term_without_noise(
-    tracer_zoo: dict[str, ct.Tracer], name: str
+    tracer_zoo: dict[str, ellx.Tracer], name: str
 ) -> None:
     tracer = tracer_zoo[name]
     for term in tracer.terms:
@@ -109,13 +109,13 @@ def test_tracer_only_each_term_carries_just_that_term_without_noise(
         assert single.noise is None
 
 
-def test_tracer_only_unknown_term_raises(tracer_zoo: dict[str, ct.Tracer]) -> None:
+def test_tracer_only_unknown_term_raises(tracer_zoo: dict[str, ellx.Tracer]) -> None:
     with pytest.raises(KeyError, match="no term 'rsd'"):
         tracer_zoo["cmb"].only("rsd")
 
 
 def test_galaxy_clustering_default_params_are_flat_and_follow_enabled_terms(
-    tracer_zoo: dict[str, ct.Tracer],
+    tracer_zoo: dict[str, ellx.Tracer],
 ) -> None:
     assert tracer_zoo["galaxies"].default_params() == {"b": 1.5, "s": 0.3, "bphi": 2.0}
     assert tracer_zoo["distance"].default_params() == {"b": 1.5, "s": 0.2, "be": 0.0}
@@ -125,11 +125,11 @@ def test_galaxy_clustering_default_params_are_flat_and_follow_enabled_terms(
 def test_gw_cbc_clustering_evolution_bias_default_param() -> None:
     dl = np.geomspace(100.0, 3.0e4, 500)
     ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
-    bias = ct.bias.Linear(1.5)
-    with_mag = ct.gw_cbc_clustering(
+    bias = ellx.bias.Linear(1.5)
+    with_mag = ellx.gw_cbc_clustering(
         "gw", dl, ndl, bias, magnification=0.2, evolution_bias=-1.2
     )
-    without_mag = ct.gw_cbc_clustering("gw", dl, ndl, bias, evolution_bias=-1.2)
+    without_mag = ellx.gw_cbc_clustering("gw", dl, ndl, bias, evolution_bias=-1.2)
     assert with_mag.default_params() == {"b": 1.5, "s": 0.2, "be": -1.2}
     assert without_mag.default_params() == {"b": 1.5}
 
@@ -147,7 +147,7 @@ def test_gw_cbc_clustering_evolution_bias_default_param() -> None:
     ],
 )
 def test_tracer_ell_factor_at_known_multipole_equals_expected(
-    tracer_zoo: dict[str, ct.Tracer],
+    tracer_zoo: dict[str, ellx.Tracer],
     name: str,
     term: str,
     ell: float,
@@ -159,7 +159,7 @@ def test_tracer_ell_factor_at_known_multipole_equals_expected(
 
 
 def test_galaxy_clustering_ell_factor_follows_runtime_slope(
-    tracer_zoo: dict[str, ct.Tracer],
+    tracer_zoo: dict[str, ellx.Tracer],
 ) -> None:
     factors = tracer_zoo["galaxies"].ell_factors(10.0, {"s": 0.6})
     assert float(factors["magnification"]) == pytest.approx(-(5 * 0.6 - 2) * 110.0)
@@ -168,11 +168,11 @@ def test_galaxy_clustering_ell_factor_follows_runtime_slope(
 def test_gw_cbc_clustering_area_deg2_damps_all_term_ell_factors() -> None:
     dl = np.geomspace(100.0, 3.0e4, 500)
     ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
-    undamped = ct.gw_cbc_clustering(
-        "u", dl, ndl, ct.bias.Linear(2.0), rsd=True, magnification=0.2
+    undamped = ellx.gw_cbc_clustering(
+        "u", dl, ndl, ellx.bias.Linear(2.0), rsd=True, magnification=0.2
     )
-    damped = ct.gw_cbc_clustering(
-        "d", dl, ndl, ct.bias.Linear(2.0), rsd=True, magnification=0.2, area_deg2=20.0
+    damped = ellx.gw_cbc_clustering(
+        "d", dl, ndl, ellx.bias.Linear(2.0), rsd=True, magnification=0.2, area_deg2=20.0
     )
     ell = 10.0
     # Reference B_10 for ΔΩ = 20 deg^2 (0.006092348395734171 sr, ell_d^2 = 913.9882480851958).
@@ -189,11 +189,13 @@ def test_gw_cbc_clustering_non_positive_area_deg2_raises(area_deg2: float) -> No
     dl = np.geomspace(100.0, 3.0e4, 500)
     ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
     with pytest.raises(ValueError, match="area_deg2"):
-        ct.gw_cbc_clustering("gw", dl, ndl, ct.bias.Linear(2.0), area_deg2=area_deg2)
+        ellx.gw_cbc_clustering(
+            "gw", dl, ndl, ellx.bias.Linear(2.0), area_deg2=area_deg2
+        )
 
 
 def test_galaxy_clustering_rsd_window_is_negative_where_selection_is_positive(
-    tracer_zoo: dict[str, ct.Tracer], cosmology: Perturbations
+    tracer_zoo: dict[str, ellx.Tracer], cosmology: Perturbations
 ) -> None:
     tracer = tracer_zoo["galaxies"]
     chi = jnp.linspace(1000.0, 3000.0, 50)
@@ -204,7 +206,7 @@ def test_galaxy_clustering_rsd_window_is_negative_where_selection_is_positive(
 
 
 @dataclass(frozen=True)
-class MissingWindow(ct.NumberCounts):
+class MissingWindow(ellx.NumberCounts):
     """Drops the window of ``rsd`` although it still lists the term."""
 
     def windows(self, chi, cosmology, p, fnl=0.0):
@@ -214,7 +216,7 @@ class MissingWindow(ct.NumberCounts):
 
 
 @dataclass(frozen=True)
-class UnknownTerm(ct.NumberCounts):
+class UnknownTerm(ellx.NumberCounts):
     """Lists a term that is not in the term table."""
 
     @property
@@ -223,13 +225,13 @@ class UnknownTerm(ct.NumberCounts):
 
 
 @pytest.fixture
-def model_of() -> Callable[[ct.Tracer], ct.Model]:
-    def factory(tracer: ct.Tracer) -> ct.Model:
-        return ct.Model(
+def model_of() -> Callable[[ellx.Tracer], ellx.Model]:
+    def factory(tracer: ellx.Tracer) -> ellx.Model:
+        return ellx.Model(
             [tracer],
             [10, 20],
             make_cosmology,
-            ct.Limber(n_chi=64, n_k=64, zmax=3.0),
+            ellx.Limber(n_chi=64, n_k=64, zmax=3.0),
             FIDUCIAL,
         )
 
@@ -239,9 +241,9 @@ def model_of() -> Callable[[ct.Tracer], ct.Model]:
 def test_model_tracer_window_keys_differing_from_terms_raises(
     z: npt.NDArray,
     nz: npt.NDArray,
-    model_of: Callable[[ct.Tracer], ct.Model],
+    model_of: Callable[[ellx.Tracer], ellx.Model],
 ) -> None:
-    tracer = MissingWindow("g", z, nz, ct.bias.Linear(1.5), rsd=True)
+    tracer = MissingWindow("g", z, nz, ellx.bias.Linear(1.5), rsd=True)
     with pytest.raises(ValueError, match=r"windows\(\) returned keys"):
         model_of(tracer)
 
@@ -249,9 +251,9 @@ def test_model_tracer_window_keys_differing_from_terms_raises(
 def test_model_tracer_term_missing_from_table_raises(
     z: npt.NDArray,
     nz: npt.NDArray,
-    model_of: Callable[[ct.Tracer], ct.Model],
+    model_of: Callable[[ellx.Tracer], ellx.Model],
 ) -> None:
-    tracer = UnknownTerm("g", z, nz, ct.bias.Linear(1.5))
+    tracer = UnknownTerm("g", z, nz, ellx.bias.Linear(1.5))
     with pytest.raises(ValueError, match="mystery"):
         model_of(tracer)
 
@@ -259,10 +261,10 @@ def test_model_tracer_term_missing_from_table_raises(
 def test_cl_derivative_wrt_slope_and_bphi_is_finite_and_nonzero(
     z: npt.NDArray,
     nz: npt.NDArray,
-    model_of: Callable[[ct.Tracer], ct.Model],
+    model_of: Callable[[ellx.Tracer], ellx.Model],
 ) -> None:
-    tracer = ct.galaxy_clustering(
-        "g", z, nz, ct.bias.Linear(1.5), magnification=0.3, png=2.0
+    tracer = ellx.galaxy_clustering(
+        "g", z, nz, ellx.bias.Linear(1.5), magnification=0.3, png=2.0
     )
     model = model_of(tracer)
     params = {**model.default_params(), "fNL": 1.0}
@@ -273,12 +275,12 @@ def test_cl_derivative_wrt_slope_and_bphi_is_finite_and_nonzero(
 
 
 def test_distance_counts_cl_derivative_wrt_s_and_be_is_finite_and_nonzero(
-    model_of: Callable[[ct.Tracer], ct.Model],
+    model_of: Callable[[ellx.Tracer], ellx.Model],
 ) -> None:
     dl = np.geomspace(100.0, 3.0e4, 500)
     ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
-    tracer = ct.gw_cbc_clustering(
-        "gw", dl, ndl, ct.bias.Linear(1.5), magnification=0.2, evolution_bias=-1.1
+    tracer = ellx.gw_cbc_clustering(
+        "gw", dl, ndl, ellx.bias.Linear(1.5), magnification=0.2, evolution_bias=-1.1
     )
     model = model_of(tracer)
     jac = jax.jit(jax.jacfwd(lambda p: model.cl(p).signal))(model.default_params())

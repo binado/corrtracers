@@ -2,7 +2,7 @@ r"""Term table: what the integrators need to know about each named term.
 
 A *term* is one physical contribution to a tracer's kernel (``"density"``,
 ``"rsd"``, ``"magnification"``, ...). Tracers produce the radial window and the
-:math:`\ell` factor of each term they carry (see :class:`~corrtracers.tracers.Tracer`);
+:math:`\ell` factor of each term they carry (see :class:`~ellx.tracers.Tracer`);
 this table holds the rest, which depends on the term name alone:
 
 * ``bessel_derivative`` — order :math:`n` of the spherical Bessel derivative
@@ -12,7 +12,7 @@ this table holds the rest, which depends on the term name alone:
   :math:`1/\chi` of lensing.
 
 The wavenumber part of each term comes from
-:func:`~corrtracers.transfers.compute_transfer_functions`.
+:func:`~ellx.transfers.compute_transfer_functions`.
 """
 
 from __future__ import annotations

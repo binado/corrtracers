@@ -8,7 +8,7 @@ included, so that the angular spectrum of a term is
 
     \Delta_\ell(k) = L(\ell)\, T(k) \int d\chi\, W(\chi)\, j_\ell^{(n)}(k\chi),
 
-with :math:`T(k)` from :mod:`corrtracers.transfers`. Nothing here knows about
+with :math:`T(k)` from :mod:`ellx.transfers`. Nothing here knows about
 tracers. Number counts binned in redshift and in luminosity distance share
 :func:`density`, :func:`png` and :func:`convergence`; distortions and lensing
 efficiency have distance-space variants (:func:`lsd`,

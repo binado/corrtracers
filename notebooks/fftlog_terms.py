@@ -45,11 +45,11 @@ from cosmograd import EisensteinHu, FlatLCDM
 from scipy.interpolate import CubicSpline
 from scipy.special import spherical_jn
 
-import corrtracers as ct
-from corrtracers.model import _supported_windows
-from corrtracers.terms import TERMS
-from corrtracers.transfers import compute_transfer_functions
-from corrtracers.utils.windows import lognormal_bin_probability
+import ellx
+from ellx.model import _supported_windows
+from ellx.terms import TERMS
+from ellx.transfers import compute_transfer_functions
+from ellx.utils.windows import lognormal_bin_probability
 
 jax.config.update("jax_enable_x64", True)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -189,16 +189,16 @@ Z_TOP = 8.0  # the integrators' zmax, as in the script
 
 def build(integrator, ells=ELLS):
     tracers = [
-        ct.galaxy_clustering(
+        ellx.galaxy_clustering(
             "g_0",
             z_gal,
             nz_gal,
-            ct.bias.Linear(b_bin),
+            ellx.bias.Linear(b_bin),
             rsd=True,
             magnification=s_bin,
         )
     ]
-    model = ct.Model(tracers, ells, cosmology, integrator, fiducial=fid_physical)
+    model = ellx.Model(tracers, ells, cosmology, integrator, fiducial=fid_physical)
     params = model.default_params()
     params["cosmo"] = dict(fid_physical)
     g_slots = np.array(
@@ -270,7 +270,7 @@ def sources(model, params, g_slots):
 
 
 # %%
-integrator = ct.FFTLog(zmax=Z_TOP, n_chi=N_CHI)
+integrator = ellx.FFTLog(zmax=Z_TOP, n_chi=N_CHI)
 model, params, g_slots, names = build(integrator)
 res, win, cosmo, chi_grid = sources(model, params, g_slots)
 logger.info("terms: %s, chi grid: %d points", names, chi_grid.shape[0])
@@ -531,7 +531,7 @@ variants = {
 }
 variant_res = {}
 for label, kw in variants.items():
-    m, p, gs, _ = build(ct.FFTLog(**{"zmax": Z_TOP, "n_chi": N_CHI, **kw}))
+    m, p, gs, _ = build(ellx.FFTLog(**{"zmax": Z_TOP, "n_chi": N_CHI, **kw}))
     variant_res[label], _, _, _ = sources(m, p, gs)
     logger.info(
         "%s: C_l = %s",

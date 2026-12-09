@@ -12,8 +12,8 @@ from cosmograd import Perturbations
 from jax import Array
 from jax.typing import ArrayLike
 
-from corrtracers import physics
-from corrtracers.utils.interpolate import cubic_interp
+from ellx import physics
+from ellx.utils.interpolate import cubic_interp
 
 
 class Tracer:
@@ -21,7 +21,7 @@ class Tracer:
 
     Subclasses are frozen, registered dataclasses with (at least) the attribute
     ``noise``, built by the factory functions in
-    :mod:`corrtracers.tracers.factories`. Which physical contributions a tracer
+    :mod:`ellx.tracers.factories`. Which physical contributions a tracer
     carries is fixed at construction by switches (``rsd=True``, ...) and reported
     by :attr:`terms`. Each term contributes one *slot*, labelled by its name
     (``g_0.rsd``); the model later mixes the slots of a tracer into its observable.
@@ -35,7 +35,7 @@ class Tracer:
       :math:`\ell`.
 
     The wavenumber part :math:`T(k)` depends on the term name alone and comes from
-    :func:`corrtracers.transfers.compute_transfer_functions`. The spectrum of a term
+    :func:`ellx.transfers.compute_transfer_functions`. The spectrum of a term
     is :math:`L(\ell)\, T(k) \int d\chi\, W(\chi)\, j_\ell^{(n)}(k\chi)`.
     """
 
@@ -189,7 +189,7 @@ def nz_selection(
 ) -> Array:
     r""":math:`dN/d\chi = n(z(\chi)) H(z(\chi))` with ``n`` interpolated at the current :math:`z(\chi)`.
 
-    ``n`` is read with the :math:`C^1` :func:`~corrtracers.utils.interpolate.cubic_interp`:
+    ``n`` is read with the :math:`C^1` :func:`~ellx.utils.interpolate.cubic_interp`:
     :math:`\partial_\theta n = n'(z)\, \partial_\theta z` needs a continuous
     :math:`n'`, or the :math:`\chi` quadrature of the derivative aliases against the
     ``z_grid`` nodes (and Fisher matrices depend on the :math:`\chi` grid).

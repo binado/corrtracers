@@ -1,5 +1,5 @@
 [project]
-name = "corrtracers"
+name = "ellx"
 version = "1.0.0.dev0"
 description = "Cross-correlating tracers of our cosmological history"
 authors = [{ name = "binado", email = "bernardopveronese@gmail.com" }]

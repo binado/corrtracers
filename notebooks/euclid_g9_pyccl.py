@@ -14,14 +14,14 @@
 # ---
 
 # %% [markdown]
-# # Euclid g[9] term by term: corrtracers vs pyccl
+# # Euclid g[9] term by term: ellx vs pyccl
 #
 # The Euclid photometric bin $z \in [1, 1.1]$ (g[9] of the Euclid × BBH forecast, the bin
 # of Fig. 1 of Pedrotti et al. 2025, arXiv:2504.10482) split into density, RSD
-# and magnification contributions, computed by corrtracers and by pyccl with the
+# and magnification contributions, computed by ellx and by pyccl with the
 # same $n(z)$, bias, magnification slope and linear $P(k)$.
 #
-# corrtracers reads the CCL linear $P(k, z=0)$ through `ct.Tabulated`, so
+# ellx reads the CCL linear $P(k, z=0)$ through `ellx.Tabulated`, so
 # the residuals measure the projection (windows, growth, Limber/FFTLog), not the
 # Boltzmann solver. A last section compares native CosmoPower on low-z windows.
 #
@@ -45,8 +45,8 @@ from cosmograd import EisensteinHu, FlatLCDM
 from cosmograd.perturbations.cosmopower import CosmoPower
 from scipy.interpolate import CubicSpline
 
-import corrtracers as ct
-from corrtracers.utils.windows import lognormal_bin_probability, photoz_bin_probability
+import ellx
+from ellx.utils.windows import lognormal_bin_probability, photoz_bin_probability
 
 jax.config.update("jax_enable_x64", True)
 
@@ -123,7 +123,7 @@ TABLE_P = np.asarray(pyccl_cosmology.linear_power(TABLE_K, 1.0))
 
 
 def cosmology(p):
-    return ct.Tabulated(native_cosmology(p), TABLE_K, TABLE_P)
+    return ellx.Tabulated(native_cosmology(p), TABLE_K, TABLE_P)
 
 
 def emulator_cosmology(p):
@@ -192,7 +192,7 @@ fig.savefig(OUTPUT_DIR / "redshift_distribution.pdf", dpi=300)
 # %% [markdown]
 # ## Term-by-term spectra
 #
-# corrtracers: `Model.cl_slots` of one `NumberCounts` with density, RSD and
+# ellx: `Model.cl_slots` of one `NumberCounts` with density, RSD and
 # magnification terms. pyccl: one `NumberCountsTracer` per term (``bias=None``
 # switches the density term off), crossed pairwise. Cross terms of the
 # auto-spectrum are counted twice. pyccl's Limber uses ``l_limber=0``; its
@@ -213,16 +213,16 @@ def pair_label(a: str, b: str) -> str:
     return a if a == b else f"{a}×{b}"
 
 
-def corrtracers_terms(
+def ellx_terms(
     nz: npt.NDArray,
-    integrator: ct.Limber | ct.FFTLog,
+    integrator: ellx.Limber | ellx.FFTLog,
     model_cosmology=cosmology,
 ) -> dict[str, npt.NDArray]:
-    """Term-pair contributions to :math:`C_\\ell^{gg}` from corrtracers."""
-    tracer = ct.galaxy_clustering(
-        "g_0", Z, nz, ct.bias.Linear(B_BIN), rsd=True, magnification=S_BIN
+    """Term-pair contributions to :math:`C_\\ell^{gg}` from ellx."""
+    tracer = ellx.galaxy_clustering(
+        "g_0", Z, nz, ellx.bias.Linear(B_BIN), rsd=True, magnification=S_BIN
     )
-    model = ct.Model(
+    model = ellx.Model(
         [tracer],
         ELLS,
         model_cosmology,
@@ -280,12 +280,12 @@ def pyccl_terms(nz: npt.NDArray, *, non_limber: bool) -> dict[str, npt.NDArray]:
     }
 
 
-limber = ct.Limber(zmax=Z[-1], n_chi=N_CHI)
-fftlog = ct.FFTLog(zmax=Z[-1], n_chi=N_CHI)
+limber = ellx.Limber(zmax=Z[-1], n_chi=N_CHI)
+fftlog = ellx.FFTLog(zmax=Z[-1], n_chi=N_CHI)
 results: dict[tuple[str, str], dict[str, npt.NDArray]] = {}
 for name, nz in NZ.items():
-    results[name, "ct limber"] = corrtracers_terms(nz, limber)
-    results[name, "ct fftlog"] = corrtracers_terms(nz, fftlog)
+    results[name, "ellx limber"] = ellx_terms(nz, limber)
+    results[name, "ellx fftlog"] = ellx_terms(nz, fftlog)
     results[name, "ccl limber"] = pyccl_terms(nz, non_limber=False)
     results[name, "ccl non-limber"] = pyccl_terms(nz, non_limber=True)
 
@@ -307,13 +307,13 @@ PAPER = {
 # ## Comparison
 #
 # Top: $|C_\ell|$ per contribution. Bottom: absolute relative residual against pyccl's
-# non-Limber (FKEM) spectra, the exact reference, for both corrtracers
+# non-Limber (FKEM) spectra, the exact reference, for both ellx
 # integrators and for pyccl's own Limber (whose RSD terms are far off).
 
 # %%
 STYLES = {
-    "ct limber": {"color": "C0", "lw": 2.0},
-    "ct fftlog": {"color": "C1", "lw": 2.0},
+    "ellx limber": {"color": "C0", "lw": 2.0},
+    "ellx fftlog": {"color": "C1", "lw": 2.0},
     "ccl limber": {"color": "C0", "lw": 1.2, "ls": ":"},
     "ccl non-limber": {"color": "C1", "lw": 1.2, "ls": ":"},
 }
@@ -335,7 +335,7 @@ def plot_comparison(photoz: str) -> plt.Figure:
             cl = results[photoz, method][label]
             ax.plot(ELLS, np.abs(cl), label=method, **style)
         b = results[photoz, REFERENCE][label]
-        for method in ("ct limber", "ct fftlog", "ccl limber"):
+        for method in ("ellx limber", "ellx fftlog", "ccl limber"):
             a = results[photoz, method][label]
             res = np.divide(a - b, b, out=np.full_like(a, np.nan), where=b != 0)
             ax_res.plot(ELLS, np.abs(res) + 1e-30, **STYLES[method])
@@ -374,7 +374,7 @@ with pd.option_context("display.float_format", "{:.2e}".format):
 
 # %%
 for photoz in NZ:
-    for method in ("ct limber", "ccl limber"):
+    for method in ("ellx limber", "ccl limber"):
         terms = results[photoz, method]
         ratio = terms["density×rsd"] / terms["density"]
         print(
@@ -395,10 +395,10 @@ print(
 # photo-z), only the power-spectrum backend changes.
 
 # %%
-emulated = corrtracers_terms(NZ["relative"], limber, emulator_cosmology)
+emulated = ellx_terms(NZ["relative"], limber, emulator_cosmology)
 fig, ax = plt.subplots(figsize=(6, 3.5))
 for label in ("density", "density×rsd", "rsd"):
-    ref = results["relative", "ct limber"][label]
+    ref = results["relative", "ellx limber"][label]
     ax.plot(ELLS, emulated[label] / ref - 1.0, label=label.replace("×", r" $\times$ "))
 ax.set(xlabel=r"$\ell$", ylabel="CosmoPower-JAX / CCL $-$ 1")
 ax.axhline(0.0, color="0.5", lw=0.8)
