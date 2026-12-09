@@ -9,8 +9,10 @@ included, so that the angular spectrum of a term is
     \Delta_\ell(k) = L(\ell)\, T(k) \int d\chi\, W(\chi)\, j_\ell^{(n)}(k\chi),
 
 with :math:`T(k)` from :mod:`corrtracers.transfers`. Nothing here knows about
-tracers: the same functions serve number counts binned in redshift or in
-luminosity distance. Distances are in Mpc and :math:`H` in 1/Mpc (:math:`c = 1`).
+tracers. Number counts binned in redshift and in luminosity distance share
+:func:`density`, :func:`png` and :func:`convergence`; distortions and lensing
+efficiency have distance-space variants (:func:`lsd`,
+:func:`distance_lensing_beta`, :func:`distance_lensing_efficiency`). Distances are in Mpc and :math:`H` in 1/Mpc (:math:`c = 1`).
 """
 
 from __future__ import annotations
@@ -97,7 +99,7 @@ def lsd(
 
     Pair with ``bessel_derivative = 2`` and the matter transfer: the term is
     :math:`-2\gamma f D\, T_\delta(k)\, j''_\ell(k\chi)` (Pedrotti et al. 2025,
-    arXiv:2504.10482, Eq. A.7; Fonseca et al. 2023, arXiv:2304.14253, Eq. 2.55).
+    arXiv:2504.10482, Eq. A.8; Fonseca et al. 2023, arXiv:2304.14253, Eq. 2.64b).
     """
     return (
         -2.0

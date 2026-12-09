@@ -4,6 +4,10 @@
 
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
+### Breaking luminosity-distance-space terms
+- `rsd` and `magnification` of `DistanceCounts` / `ct.gw_cbc_clustering` now evaluate the luminosity-distance-space distortions and lensing (Pedrotti et al. 2025, Appendix A; β from Fonseca et al. 2023 with its erratum), so their spectra change. `s` is the GW magnification bias `-(1/5) ∂ln n/∂ln σ_th` (signal-to-noise threshold).
+- New `evolution_bias=0.0` argument and, when `magnification` is enabled, a runtime parameter `be`. Hand-built parameter dicts must include it, and it enters Fisher matrices unless fixed.
+
 ### Breaking transfer functions and k range
 - Require `cosmograd>=0.3.1,<0.4`. `corrtracers.transfers.compute_transfer_functions(cosmology, k)` returns `{term: T(k)}` for every term in `TERMS`; `LinearFields`, `linear_fields`, `Tracer.transfers` and `TermRow.k_part` are removed, and `TransferFn` is now `k -> {term: T(k)}`.
 - `k_range` is removed from `Model`, `Integrator.spectra`, `FFTLog.sources` and `density_transfer`. Extrapolation beyond an emulator's range is the backend's job: build `CosmoPower` / `BaccoEmu` with `extrapolate=True`. `Model` does not check this, so the caller takes the risk.
@@ -44,7 +48,7 @@ Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 co
 - Spectra and Jacobians agree with the previous implementation to about 1e-14.
 
 ### Added
-- `DistanceCounts` (built by `ct.gw_cbc_clustering`): number counts binned in luminosity distance (GW sources), with optional sky-localisation damping `area_deg2` in `ell_factors()`. The distribution is fixed in `d_L` and mapped to χ with the traced cosmology, `dN/dχ = n(d_L(χ)) [(1+z) + χ H]`, so the redshift footprint (and the cross-correlation with redshift-binned tracers) responds to H0 and Ω_m (Pedrotti et al. 2025, Eq. 8). Terms keep their redshift-space forms; LSD and distance-space lensing are not implemented.
+- `DistanceCounts` (built by `ct.gw_cbc_clustering`): number counts binned in luminosity distance (GW sources), with optional sky-localisation damping `area_deg2` in `ell_factors()`. The distribution is fixed in `d_L` and mapped to χ with the traced cosmology, `dN/dχ = n(d_L(χ)) [(1+z) + χ H]`, so the redshift footprint (and the cross-correlation with redshift-binned tracers) responds to H0 and Ω_m (Pedrotti et al. 2025, Eq. 8).
 - `Model.cl(params)`: a pure, jit/grad/vmap-safe function returning `Cl`.
 - Flat-ΛCDM background and growth in JAX; `EisensteinHu`, `Tabulated` and `CosmoPowerJAX` (extra `emulator`) power spectra.
 - Terms `density`, `rsd`, `png`, `magnification`, `lensing`, `shear`, `velocity`; tracers `NumberCounts`, `WeakLensing`, `CMBLensing`, `PeculiarVelocity`; `noise` module.

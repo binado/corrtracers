@@ -100,7 +100,11 @@ def gw_cbc_clustering(
         distribution; normalised to :math:`\int n\, dd_L = 1` here.
     bias, density, rsd, magnification, png, noise
         As for :func:`galaxy_clustering`. ``rsd`` and ``magnification`` evaluate
-        the luminosity-distance-space expressions (LSD and LDS lensing).
+        the luminosity-distance-space expressions (LSD and LDS lensing), and
+        ``magnification`` is the default of the gravitational-wave
+        :math:`s = -\frac{1}{5}\, \partial\ln n / \partial\ln\sigma_{\mathrm{th}}`
+        (signal-to-noise threshold :math:`\sigma_{\mathrm{th}}`; see
+        :class:`~corrtracers.tracers.DistanceCounts`).
     area_deg2
         Typical sky-localisation area :math:`\Delta\Omega` in square degrees,
         damping each term's :math:`\ell` factor by
