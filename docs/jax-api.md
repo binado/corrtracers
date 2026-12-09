@@ -177,8 +177,9 @@ against coarse distance grids.
 is `n(dl(chi)) * [(1+z) + chi H(z)]`, with `dl=(1+z)chi`, so its footprint moves
 with cosmology; leave headroom in the integrator's `zmax` for that shift. Optional
 `area_deg2` damps every term's `ell_factors` by the sky-localisation Gaussian beam
-`exp(-ell(ell+1)/ell_d^2)`. RSD and magnification retain their redshift-space
-expressions; luminosity-distance-space distortion terms are not implemented.
+`exp(-ell(ell+1)/ell_d^2)`. `rsd` and `magnification` evaluate the
+luminosity-distance-space expressions (LSD and LDS lensing, with `evolution_bias`
+setting the default of runtime `p["be"]` when `magnification` is enabled).
 
 `peculiar_velocity` supplies its distribution to `noise.VelocityShot`
 so the velocity noise responds to the cosmology. Other noise models are `Shot`,

@@ -64,6 +64,14 @@ def velocity(
     )
 
 
+def _reverse_cumulative(chi: Array, f: Array) -> Array:
+    r"""Reverse cumulative trapezoid integral :math:`\int_\chi^{\chi_{\max}} f(\chi')\, d\chi'`."""
+    dchi = jnp.diff(chi)
+    area = 0.5 * (f[1:] + f[:-1]) * dchi
+    tail = jnp.cumsum(area[::-1])[::-1]
+    return jnp.concatenate([tail, jnp.zeros(1)])
+
+
 def lensing_efficiency(chi: ArrayLike, sel: ArrayLike) -> Array:
     r"""Lensing efficiency :math:`g(\chi) = \int_\chi n(\chi')(1 - \chi/\chi')\, d\chi'` of a source population.
 
@@ -73,15 +81,85 @@ def lensing_efficiency(chi: ArrayLike, sel: ArrayLike) -> Array:
     """
     chi = jnp.asarray(chi)
     sel = jnp.asarray(sel)
-    dchi = jnp.diff(chi)
+    return _reverse_cumulative(chi, sel) - chi * _reverse_cumulative(chi, sel / chi)
 
-    def reverse_cumulative(f: ArrayLike) -> Array:
-        f = jnp.asarray(f)
-        area = 0.5 * (f[1:] + f[:-1]) * dchi
-        tail = jnp.cumsum(area[::-1])[::-1]
-        return jnp.concatenate([tail, jnp.zeros(1)])
 
-    return reverse_cumulative(sel) - chi * reverse_cumulative(sel / chi)
+def distance_gamma(chi: ArrayLike, hubble: ArrayLike, z: ArrayLike) -> Array:
+    r"""Luminosity-distance-space factor :math:`\gamma(\chi) = \chi\mathcal{H}/(1 + \chi\mathcal{H})` with :math:`\mathcal{H} = H / (1 + z)`."""
+    chi_ch = jnp.asarray(chi) * jnp.asarray(hubble) / (1.0 + jnp.asarray(z))
+    return chi_ch / (1.0 + chi_ch)
+
+
+def lsd(
+    sel: ArrayLike, growth_rate: ArrayLike, growth: ArrayLike, gamma: ArrayLike
+) -> Array:
+    r"""Luminosity-distance-space distortions :math:`-2\gamma(z)\, f(z)\, D(z)\, dN/d\chi`.
+
+    Pair with ``bessel_derivative = 2`` and the matter transfer: the term is
+    :math:`-2\gamma f D\, T_\delta(k)\, j''_\ell(k\chi)` (Pedrotti et al. 2025,
+    arXiv:2504.10482, Eq. A.7; Fonseca et al. 2023, arXiv:2304.14253, Eq. 2.55).
+    """
+    return (
+        -2.0
+        * jnp.asarray(gamma)
+        * jnp.asarray(growth_rate)
+        * jnp.asarray(growth)
+        * jnp.asarray(sel)
+    )
+
+
+def distance_lensing_beta(
+    gamma: ArrayLike, hubble_prime_ratio: ArrayLike, s: ArrayLike, be: ArrayLike
+) -> Array:
+    r"""Luminosity-distance-space lensing coefficient :math:`\beta(\chi)`.
+
+    Evaluates the singularity-free (:math:`\chi \to 0`-safe) identity using
+    :math:`\gamma / (\chi\mathcal{H}) = 1 - \gamma`,
+
+    .. math::
+
+        \beta = 3 - 5s - 4\gamma + \gamma^2\left(1 + \frac{\mathcal{H}'}{\mathcal{H}^2}\right) - \gamma b_e
+        = 1 - 5s + \gamma\left[\frac{2}{\chi\mathcal{H}} + \gamma\left(\frac{\mathcal{H}'}{\mathcal{H}^2} - \frac{1}{\chi\mathcal{H}}\right) - 1 - b_e\right],
+
+    where ``hubble_prime_ratio`` is :math:`\mathcal{H}'/\mathcal{H}^2 = 1 + \dot{H}/H^2`
+    and :math:`b_e` is the evolution bias, following Fonseca et al. (2023,
+    arXiv:2304.14253; Erratum JCAP 06 (2024) E02).
+    """
+    gamma = jnp.asarray(gamma)
+    return (
+        3.0
+        - 5.0 * jnp.asarray(s)
+        - 4.0 * gamma
+        + gamma**2 * (1.0 + jnp.asarray(hubble_prime_ratio))
+        - gamma * jnp.asarray(be)
+    )
+
+
+def distance_lensing_efficiency(
+    chi: ArrayLike, sel: ArrayLike, gamma: ArrayLike, beta: ArrayLike
+) -> Array:
+    r"""Luminosity-distance-space lensing efficiency :math:`g_{\mathrm{LDS}}(\chi)`.
+
+    Computes
+
+    .. math::
+
+        g_{\mathrm{LDS}}(\chi) = \int_\chi n(\chi')\left[
+            \left(1 - \frac{\chi}{\chi'}\right)(\beta(\chi') - 2)
+            + \frac{\chi}{\chi'}(1 - \gamma(\chi'))
+        \right] d\chi'
+
+    in :math:`O(n_\chi)` via reverse cumulative trapezoid sums. Pair with
+    :func:`convergence` and :math:`L(\ell) = -\ell(\ell + 1)` (Pedrotti et al.
+    2025, arXiv:2504.10482, Eq. A.6).
+    """
+    chi = jnp.asarray(chi)
+    sel = jnp.asarray(sel)
+    gamma = jnp.asarray(gamma)
+    beta = jnp.asarray(beta)
+    return _reverse_cumulative(chi, sel * (beta - 2.0)) - chi * _reverse_cumulative(
+        chi, sel * (beta + gamma - 3.0) / chi
+    )
 
 
 def cmb_efficiency(chi: ArrayLike, chi_star: ArrayLike) -> Array:

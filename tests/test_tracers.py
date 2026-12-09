@@ -118,8 +118,20 @@ def test_galaxy_clustering_default_params_are_flat_and_follow_enabled_terms(
     tracer_zoo: dict[str, ct.Tracer],
 ) -> None:
     assert tracer_zoo["galaxies"].default_params() == {"b": 1.5, "s": 0.3, "bphi": 2.0}
-    assert tracer_zoo["distance"].default_params() == {"b": 1.5, "s": 0.2}
+    assert tracer_zoo["distance"].default_params() == {"b": 1.5, "s": 0.2, "be": 0.0}
     assert tracer_zoo["cmb"].default_params() == {}
+
+
+def test_gw_cbc_clustering_evolution_bias_default_param() -> None:
+    dl = np.geomspace(100.0, 3.0e4, 500)
+    ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
+    bias = ct.bias.Linear(1.5)
+    with_mag = ct.gw_cbc_clustering(
+        "gw", dl, ndl, bias, magnification=0.2, evolution_bias=-1.2
+    )
+    without_mag = ct.gw_cbc_clustering("gw", dl, ndl, bias, evolution_bias=-1.2)
+    assert with_mag.default_params() == {"b": 1.5, "s": 0.2, "be": -1.2}
+    assert without_mag.default_params() == {"b": 1.5}
 
 
 @pytest.mark.parametrize(
@@ -127,6 +139,8 @@ def test_galaxy_clustering_default_params_are_flat_and_follow_enabled_terms(
     [
         ("galaxies", "magnification", 10.0, -(5 * 0.3 - 2) * 10 * 11),
         ("galaxies", "density", 10.0, 1.0),
+        ("distance", "magnification", 10.0, -110.0),
+        ("distance", "rsd", 10.0, 1.0),
         ("cmb", "lensing", 10.0, -110.0),
         ("shear", "shear", 3.0, -np.sqrt(120.0)),
         ("velocity", "velocity", 10.0, 1.0),
@@ -255,4 +269,19 @@ def test_cl_derivative_wrt_slope_and_bphi_is_finite_and_nonzero(
     jac = jax.jit(jax.jacfwd(lambda p: model.cl(p).signal))(params)
     for name in ("s", "bphi"):
         d = np.asarray(jac["tracers"]["g"][name])
+        assert np.all(np.isfinite(d)) and np.any(d != 0.0)
+
+
+def test_distance_counts_cl_derivative_wrt_s_and_be_is_finite_and_nonzero(
+    model_of: Callable[[ct.Tracer], ct.Model],
+) -> None:
+    dl = np.geomspace(100.0, 3.0e4, 500)
+    ndl = np.exp(-0.5 * (np.log(dl / 5000.0) / 0.15) ** 2) / dl
+    tracer = ct.gw_cbc_clustering(
+        "gw", dl, ndl, ct.bias.Linear(1.5), magnification=0.2, evolution_bias=-1.1
+    )
+    model = model_of(tracer)
+    jac = jax.jit(jax.jacfwd(lambda p: model.cl(p).signal))(model.default_params())
+    for name in ("s", "be"):
+        d = np.asarray(jac["tracers"]["gw"][name])
         assert np.all(np.isfinite(d)) and np.any(d != 0.0)
