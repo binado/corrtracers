@@ -142,10 +142,9 @@ def counts_windows(
     p: dict,
     fnl: ArrayLike,
 ) -> dict[str, Array]:
-    r"""Windows of a number-count tracer with selection ``sel`` :math:`= dN/d\chi`.
+    r"""Windows of a redshift-binned number-count tracer with selection ``sel`` :math:`= dN/d\chi`.
 
-    Shared by redshift-binned and luminosity-distance-binned counts; ``z`` is
-    :math:`z(\chi)` at the current parameters.
+    ``z`` is :math:`z(\chi)` at the current parameters.
     """
     growth = cosmology.growth_function(z)
     out: dict[str, Array] = {}

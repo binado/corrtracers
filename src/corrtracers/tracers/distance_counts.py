@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import partial
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from cosmograd import Perturbations
@@ -12,15 +13,14 @@ from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
+from corrtracers import physics
 from corrtracers.bias import Bias
 from corrtracers.noise import Noise
 from corrtracers.tracers.base import (
     Tracer,
     counts_default_params,
-    counts_ell_factors,
     counts_only,
     counts_terms,
-    counts_windows,
     dl_selection,
 )
 
@@ -28,7 +28,14 @@ from corrtracers.tracers.base import (
 @partial(
     register_dataclass,
     data_fields=["dl", "ndl", "bias", "noise", "area_deg2"],
-    meta_fields=["label", "density", "rsd", "magnification", "png"],
+    meta_fields=[
+        "label",
+        "density",
+        "rsd",
+        "magnification",
+        "png",
+        "evolution_bias",
+    ],
 )
 @dataclass(frozen=True)
 class DistanceCounts(Tracer):
@@ -49,10 +56,20 @@ class DistanceCounts(Tracer):
     shifts in :math:`\chi` as :math:`\theta` varies. Choose the integrator's ``zmax``
     with headroom for that shift.
 
-    The terms are the redshift-space ones of
-    :class:`~corrtracers.tracers.NumberCounts`: ``rsd`` and ``magnification`` stand
-    in for the luminosity-distance-space distortions and lensing (Pedrotti et al.
-    2025, Eqs. A.6, A.8 and A.22), which are not implemented.
+    The ``rsd`` and ``magnification`` switches keep their names for compatibility
+    with :class:`~corrtracers.tracers.NumberCounts`, but evaluate the
+    luminosity-distance-space (LDS) expressions of Pedrotti et al. (2025,
+    arXiv:2504.10482, Appendix A) and Fonseca et al. (2023, arXiv:2304.14253):
+
+    * ``rsd`` — luminosity-distance-space distortions (LSD),
+      :math:`-2\gamma(z) f(z) D(z)\, dN/d\chi` with
+      :math:`\gamma = \chi\mathcal{H}/(1 + \chi\mathcal{H})`;
+    * ``magnification`` — LDS lensing with efficiency
+      :math:`g_{\mathrm{LDS}}(\chi)` depending on both the magnification slope
+      ``p["s"]`` and the evolution bias ``p["be"]``, using the post-erratum
+      :math:`\beta = 1 - 5s + \gamma[\dots]` from Fonseca et al. (2023; Erratum
+      JCAP 06 (2024) E02) rather than the pre-erratum ``5s - 1`` written in
+      Pedrotti et al. (2025, Eq. A.9).
 
     Parameters
     ----------
@@ -72,6 +89,9 @@ class DistanceCounts(Tracer):
         :math:`\ell_d = \pi^{3/4}/\sqrt{\Delta\Omega}`.
     density, rsd, magnification, png
         Term switches, as for :class:`~corrtracers.tracers.NumberCounts`.
+    evolution_bias
+        Default evolution bias :math:`b_e = \partial\ln n / \partial\ln a` when
+        ``magnification`` is enabled; sets the default of runtime ``p["be"]``.
     """
 
     label: str
@@ -84,6 +104,7 @@ class DistanceCounts(Tracer):
     rsd: bool = False
     magnification: float | None = None
     png: float | None = None
+    evolution_bias: float = 0.0
 
     @property
     def terms(self) -> tuple[str, ...]:
@@ -98,7 +119,10 @@ class DistanceCounts(Tracer):
         return counts_only(self, term)
 
     def default_params(self) -> dict:
-        return counts_default_params(self)
+        params = counts_default_params(self)
+        if self.magnification is not None:
+            params["be"] = float(self.evolution_bias)
+        return params
 
     def selection(
         self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations
@@ -109,15 +133,41 @@ class DistanceCounts(Tracer):
     def windows(
         self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        z = cosmology.background.redshift_at_comoving_distance(chi)
+        chi = jnp.asarray(chi)
+        bg = cosmology.background
+        z = bg.redshift_at_comoving_distance(chi)
         sel = self.selection(chi, z, cosmology)
-        return counts_windows(self, chi, z, sel, cosmology, p, fnl)
+        growth = cosmology.growth_function(z)
+        out: dict[str, Array] = {}
+        if self.density:
+            out["density"] = physics.density(sel, self.bias(z, cosmology, p), growth)
+        if self.rsd or self.magnification is not None:
+            if self.magnification is not None:
+                hubble, dh_dz = jax.jvp(bg.hubble_parameter, (z,), (jnp.ones_like(z),))
+            else:
+                hubble = bg.hubble_parameter(z)
+            gamma = physics.distance_gamma(chi, hubble, z)
+        if self.rsd:
+            out["rsd"] = physics.lsd(sel, cosmology.growth_rate(z), growth, gamma)
+        if self.magnification is not None:
+            hubble_prime_ratio = 1.0 - (1.0 + z) * dh_dz / hubble
+            beta = physics.distance_lensing_beta(
+                gamma, hubble_prime_ratio, p["s"], p["be"]
+            )
+            efficiency = physics.distance_lensing_efficiency(chi, sel, gamma, beta)
+            out["magnification"] = physics.convergence(chi, efficiency, z, growth)
+        if self.png is not None:
+            out["png"] = physics.png(sel, fnl, p["bphi"])
+        return out
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
-        factors = counts_ell_factors(self, ell, p)
+        ell = jnp.asarray(ell, dtype=float)
+        one = jnp.ones_like(ell)
+        factors = {name: one for name in self.terms}
+        if self.magnification is not None:
+            factors["magnification"] = -ell * (ell + 1.0)
         if self.area_deg2 is None:
             return factors
-        ell = jnp.asarray(ell, dtype=float)
         area_sr = self.area_deg2 * (np.pi / 180.0) ** 2
         ell_d2 = np.pi**1.5 / area_sr
         beam = jnp.exp(-ell * (ell + 1.0) / ell_d2)

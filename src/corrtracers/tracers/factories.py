@@ -87,6 +87,7 @@ def gw_cbc_clustering(
     png: float | None = None,
     noise: Noise | None = None,
     area_deg2: float | None = None,
+    evolution_bias: float = 0.0,
 ) -> DistanceCounts:
     r"""Gravitational-wave compact-binary coalescence counts binned in luminosity distance.
 
@@ -98,12 +99,16 @@ def gw_cbc_clustering(
         Luminosity-distance grid in Mpc (increasing) and (unnormalised)
         distribution; normalised to :math:`\int n\, dd_L = 1` here.
     bias, density, rsd, magnification, png, noise
-        As for :func:`galaxy_clustering`.
+        As for :func:`galaxy_clustering`. ``rsd`` and ``magnification`` evaluate
+        the luminosity-distance-space expressions (LSD and LDS lensing).
     area_deg2
         Typical sky-localisation area :math:`\Delta\Omega` in square degrees,
         damping each term's :math:`\ell` factor by
         :math:`\exp(-\ell(\ell+1)/\ell_d^2)` with
         :math:`\ell_d = \pi^{3/4}/\sqrt{\Delta\Omega}`.
+    evolution_bias
+        Default evolution bias :math:`b_e = \partial\ln n / \partial\ln a` when
+        ``magnification`` is enabled; sets the default of runtime ``p["be"]``.
     """
     check_label(label)
     _require_term(density, rsd, magnification, png)
@@ -121,6 +126,7 @@ def gw_cbc_clustering(
         rsd=rsd,
         magnification=magnification,
         png=png,
+        evolution_bias=evolution_bias,
     )
 
 
