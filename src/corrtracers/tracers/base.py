@@ -161,7 +161,7 @@ def counts_windows(
 
 
 def counts_ell_factors(tracer: Any, ell: ArrayLike, p: dict) -> dict[str, Array]:
-    r"""Multipole factors of a number-count tracer: only magnification has one."""
+    r"""Multipole factors of a redshift-binned number-count tracer: only magnification has one."""
     ell = jnp.asarray(ell, dtype=float)
     one = jnp.ones_like(ell)
     out = {name: one for name in tracer.terms}

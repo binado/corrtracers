@@ -106,7 +106,8 @@ name with the keys of `tracer.terms`:
 
 The radial windows are pure functions in `corrtracers.physics` (`density`,
 `rsd`, `png`, `velocity`, `convergence`, ...); nothing there knows about
-tracers, so redshift-binned and luminosity-distance-binned counts share them.
+tracers. Redshift-binned and luminosity-distance-binned counts share `density`,
+`png` and `convergence`; distortions and lensing efficiency differ (see below).
 The wavenumber parts depend on the term name alone. `compute_transfer_functions(
 cosmology, k)` in `corrtracers.transfers` returns `{term: T(k)}` for every term
 of the table, with one power-spectrum evaluation per k grid:
@@ -118,6 +119,10 @@ of the table, with one power-spectrum evaluation per k grid:
 | `png` | `(3/5) fNL bphi dN/dchi` | `1` | 0 | 0 |
 | `velocity` | `H f D/(1+z) dN/dchi` | `T_delta/k` | 1 | 0 |
 | `magnification`, `lensing`, `shear` | `(1+z) D g(chi)/chi` | `-3/2 Omega_m(0) H0^2 T_delta/k^2` | 0 | -1 |
+
+For `DistanceCounts`, the `rsd` window is `-2 gamma f D dN/dchi`, with
+`gamma = chi aH/(1 + chi aH)` and `a = 1/(1+z)`, and `magnification` replaces `g`
+by the distance-space efficiency `physics.distance_lensing_efficiency`.
 
 `corrtracers.terms.TERMS` is this table (`TermRow(bessel_derivative,
 chi_power)`). `chi_power` is the power of `chi` that FFTLog factors out
@@ -178,8 +183,11 @@ is `n(dl(chi)) * [(1+z) + chi H(z)]`, with `dl=(1+z)chi`, so its footprint moves
 with cosmology; leave headroom in the integrator's `zmax` for that shift. Optional
 `area_deg2` damps every term's `ell_factors` by the sky-localisation Gaussian beam
 `exp(-ell(ell+1)/ell_d^2)`. `rsd` and `magnification` evaluate the
-luminosity-distance-space expressions (LSD and LDS lensing, with `evolution_bias`
-setting the default of runtime `p["be"]` when `magnification` is enabled).
+luminosity-distance-space (LDS) expressions: luminosity-distance-space
+distortions (LSD) and LDS lensing. For the latter, `magnification=` is the
+default of the gravitational-wave magnification bias `p["s"]`,
+`-(1/5) dln n / dln(SNR threshold)`, and `evolution_bias=` that of `p["be"]`;
+the lensing `ell_factors` is `-ell(ell+1)`, since `s` enters the window.
 
 `peculiar_velocity` supplies its distribution to `noise.VelocityShot`
 so the velocity noise responds to the cosmology. Other noise models are `Shot`,

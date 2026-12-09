@@ -40,7 +40,7 @@ def dl() -> npt.NDArray:
 
 @pytest.fixture
 def chi() -> jax.Array:
-    """Fine :math:`\\chi` grid (Mpc) well past the distance bin."""
+    r"""Fine :math:`\chi` grid (Mpc) well past the distance bin."""
     return jnp.asarray(np.linspace(1.0, 8000.0, 40_000))
 
 
@@ -57,7 +57,7 @@ def state_at(cosmology: Callable) -> StateFactory:
 
 @pytest.fixture
 def fiducial_dl_of_z(z: npt.NDArray, state_at: StateFactory) -> npt.NDArray:
-    """Fiducial :math:`d_L(z) = (1 + z)\\chi(z)` on ``z``."""
+    r"""Fiducial :math:`d_L(z) = (1 + z)\chi(z)` on ``z``."""
     return (1.0 + z) * np.asarray(
         state_at().background.comoving_distance(jnp.asarray(z))
     )
@@ -154,7 +154,7 @@ def test_distance_counts_selection_any_h_integrates_to_one(
 def test_distance_counts_selection_lower_h_moves_window_outward(
     chi: jax.Array, state_at: StateFactory, make_distance_tracer: DistanceFactory
 ) -> None:
-    """A fixed :math:`d_L` sits at a larger :math:`\\chi` for smaller :math:`h`."""
+    r"""A fixed :math:`d_L` sits at a larger :math:`\chi` for smaller :math:`h`."""
     tracer = make_distance_tracer()
 
     def mean_chi(h: float) -> float:
@@ -270,7 +270,7 @@ def test_distance_counts_lsd_equals_rsd_at_chi_ch_equals_one(
     dl: npt.NDArray,
     ndl: Callable[[npt.NDArray], npt.NDArray],
 ) -> None:
-    """At :math:`\\chi \\mathcal{H} = 1`, :math:`2\\gamma = 1` so LSD and RSD windows match."""
+    r"""At :math:`\chi \mathcal{H} = 1`, :math:`2\gamma = 1` so LSD and RSD windows match."""
     cosmology = state_at()
     bg = cosmology.background
     z_probe = jnp.linspace(0.5, 2.5, 4000)
@@ -307,7 +307,7 @@ def test_distance_counts_lsd_vs_rsd_crossover(
     z_center: float,
     expect_lsd_larger: bool,
 ) -> None:
-    """LSD is smaller than RSD when :math:`\\chi \\mathcal{H} < 1` and larger when :math:`\\chi \\mathcal{H} > 1`."""
+    r"""LSD is smaller than RSD when :math:`\chi \mathcal{H} < 1` and larger when :math:`\chi \mathcal{H} > 1`."""
     cosmo = state_at()
     dl_center = float(np.interp(z_center, z, fiducial_dl_of_z))
     ndl_vals = np.exp(-0.5 * (np.log(dl / dl_center) / 0.08) ** 2) / dl
@@ -348,7 +348,7 @@ def test_distance_counts_lensing_slope_in_s_matches_standard_convergence(
     state_at: StateFactory,
     make_distance_tracer: DistanceFactory,
 ) -> None:
-    """In :math:`g_{\\mathrm{LDS}}`, :math:`\\partial W_{\\mathrm{mag}} / \\partial s = -5 (1+z) D g_{\\mathrm{std}} / \\chi`."""
+    r"""In :math:`g_{\mathrm{LDS}}`, :math:`\partial W_{\mathrm{mag}} / \partial s = -5 (1+z) D g_{\mathrm{std}} / \chi`."""
     cosmo = state_at()
     tracer = make_distance_tracer(density=False, magnification=0.0)
     z_grid = cosmo.background.redshift_at_comoving_distance(chi)
@@ -369,7 +369,7 @@ def test_distance_counts_lensing_linearity_and_sign_in_be(
     state_at: StateFactory,
     make_distance_tracer: DistanceFactory,
 ) -> None:
-    """Evolution bias enters :math:`\\beta` as :math:`-\\gamma b_e`, reducing the efficiency."""
+    r"""Evolution bias enters :math:`\beta` as :math:`-\gamma b_e`, reducing the efficiency."""
     cosmo = state_at()
     tracer = make_distance_tracer(density=False, magnification=0.0)
     w0 = tracer.windows(chi, cosmo, {"s": 0.0, "be": 0.0})["magnification"]
@@ -409,33 +409,73 @@ def test_distance_counts_lensing_euclidean_low_z_limit(
     np.testing.assert_allclose(g_lds[0] / g_std[0], 1.0, rtol=0.02)
 
 
-def test_distance_lensing_beta_matches_flat_lcdm_analytic_hubble_prime(
-    state_at: StateFactory,
+@pytest.mark.parametrize("z_source", [0.5, 1.0, 2.0])
+@pytest.mark.parametrize("lens_fraction", [0.0, 0.5], ids=["near_observer", "halfway"])
+def test_distance_counts_lensing_thin_shell_matches_fonseca_coefficients(
+    z_source: float, lens_fraction: float, state_at: StateFactory
 ) -> None:
-    r"""Verify :math:`\mathcal{H}'/\mathcal{H}^2 \approx 1 - \frac{3}{2}\Omega_m(z)` (up to radiation)."""
+    r"""A source shell reduces :math:`g_{\mathrm{LDS}}` to its coefficients at :math:`\chi_s`.
+
+    The expected value uses the bracketed form of :math:`\beta` (Fonseca et al.
+    2023) and the matter-only :math:`\mathcal{H}'/\mathcal{H}^2 = 1 - 3\Omega_m(z)/2`.
+    """
     cosmo = state_at()
     bg = cosmo.background
-    z_pts = jnp.array([0.1, 0.5, 1.0, 2.0])
-    chi_pts = bg.comoving_distance(z_pts)
-    hubble, dh_dz = jax.jvp(bg.hubble_parameter, (z_pts,), (jnp.ones_like(z_pts),))
-    eps = 1e-6
-    dh_dz_fd = (bg.hubble_parameter(z_pts + eps) - bg.hubble_parameter(z_pts - eps)) / (
-        2.0 * eps
+    chi_source = float(bg.comoving_distance(z_source))
+    dl_source = (1.0 + z_source) * chi_source
+    dl_shell = np.linspace(0.9 * dl_source, 1.1 * dl_source, 4000)
+    ndl_shell = np.exp(-0.5 * ((dl_shell - dl_source) / (0.01 * dl_source)) ** 2)
+    tracer = ct.gw_cbc_clustering(
+        "gw",
+        dl_shell,
+        ndl_shell,
+        ct.bias.Linear(1.0),
+        density=False,
+        magnification=0.0,
     )
-    gamma = physics.distance_gamma(chi_pts, hubble, z_pts)
-    ratio_jvp = 1.0 - (1.0 + z_pts) * dh_dz / hubble
-    ratio_fd = 1.0 - (1.0 + z_pts) * dh_dz_fd / hubble
-    ratio_matter_only = 1.0 - 1.5 * bg.matter_density_parameter(z_pts)
+    s, be = 0.2, -1.5
+    chi_grid = jnp.linspace(1.0, 1.3 * chi_source, 60_000)
+    z_grid = bg.redshift_at_comoving_distance(chi_grid)
+    window = tracer.windows(chi_grid, cosmo, {"s": s, "be": be})["magnification"]
+    g_lds = chi_grid * window / ((1.0 + z_grid) * cosmo.growth_function(z_grid))
+
+    x = chi_source * float(bg.hubble_parameter(z_source)) / (1.0 + z_source)
+    gamma = x / (1.0 + x)
+    hubble_prime_ratio = 1.0 - 1.5 * float(bg.matter_density_parameter(z_source))
+    beta = (
+        1.0
+        - 5.0 * s
+        + gamma * (2.0 / x + gamma * (hubble_prime_ratio - 1.0 / x) - 1.0 - be)
+    )
+    chi_lens = max(lens_fraction * chi_source, 1.0)
+    ratio = chi_lens / chi_source
+    expected = (1.0 - ratio) * (beta - 2.0) + ratio * (1.0 - gamma)
     np.testing.assert_allclose(
-        physics.distance_lensing_beta(gamma, ratio_jvp, 0.1, -1.2),
-        physics.distance_lensing_beta(gamma, ratio_fd, 0.1, -1.2),
-        rtol=1e-10,
+        jnp.interp(chi_lens, chi_grid, g_lds), expected, rtol=5e-3
     )
-    np.testing.assert_allclose(
-        physics.distance_lensing_beta(gamma, ratio_jvp, 0.1, -1.2),
-        physics.distance_lensing_beta(gamma, ratio_matter_only, 0.1, -1.2),
-        rtol=1e-3,
+
+
+def test_distance_counts_rsd_is_suppressed_for_a_broad_bin(
+    cosmology: Callable, state_at: StateFactory, dl: npt.NDArray
+) -> None:
+    r""":math:`j_\ell''` cancels along a broad window, so RSD is far below density."""
+    centre = float(state_at().background.luminosity_distance(1.0))
+    ndl_broad = np.exp(-0.5 * (np.log(dl / centre) / 0.3) ** 2) / dl
+    tracers = [
+        ct.gw_cbc_clustering("density", dl, ndl_broad, ct.bias.Linear(2.0)),
+        ct.gw_cbc_clustering(
+            "rsd", dl, ndl_broad, ct.bias.Linear(2.0), density=False, rsd=True
+        ),
+    ]
+    model = ct.Model(
+        tracers,
+        np.arange(100, 110),
+        cosmology,
+        ct.Limber(n_chi=1024, zmax=5.0),
+        fiducial=FIDUCIAL,
     )
+    cl = jax.jit(model.cl)(model.default_params())
+    assert np.all(np.asarray(cl["rsd", "rsd"] / cl["density", "density"]) < 0.02)
 
 
 def test_distance_counts_lensing_nonzero_at_zero_biases_and_differs_from_redshift_twin(
@@ -531,6 +571,41 @@ def test_distance_counts_lds_derivatives_match_fwd_and_rev(
         v_rev = float(g_rev["tracers"]["gw_0"][k])
         assert np.isfinite(v_fwd) and v_fwd != 0.0
         np.testing.assert_allclose(v_fwd, v_rev, rtol=1e-6)
+
+
+@pytest.mark.parametrize("name", ["h", "omega_cdm"])
+@pytest.mark.parametrize(
+    "terms",
+    [{"rsd": True}, {"magnification": 0.03}],
+    ids=["rsd", "magnification"],
+)
+def test_distance_counts_lds_cosmology_derivative_matches_finite_difference(
+    cosmology: Callable,
+    make_distance_tracer: DistanceFactory,
+    terms: dict,
+    name: str,
+) -> None:
+    tracer = make_distance_tracer(density=False, **terms)
+    model = ct.Model(
+        [tracer],
+        np.array([10, 20, 30]),
+        cosmology,
+        ct.Limber(n_chi=1024, zmax=3.0),
+        fiducial=FIDUCIAL,
+    )
+    params = model.default_params()
+
+    @jax.jit
+    def signal(value: jax.Array) -> jax.Array:
+        cosmo = {**params["cosmo"], name: value}
+        return model.cl({**params, "cosmo": cosmo}).signal[:, 0, 0]
+
+    value, step = params["cosmo"][name], 1e-4
+    np.testing.assert_allclose(
+        jax.jit(jax.jacfwd(signal))(value),
+        (signal(value + step) - signal(value - step)) / (2.0 * step),
+        rtol=1e-4,
+    )
 
 
 def test_gw_cbc_clustering_area_deg2_damps_signal_only(

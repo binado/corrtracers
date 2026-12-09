@@ -69,7 +69,16 @@ class DistanceCounts(Tracer):
       ``p["s"]`` and the evolution bias ``p["be"]``, using the post-erratum
       :math:`\beta = 1 - 5s + \gamma[\dots]` from Fonseca et al. (2023; Erratum
       JCAP 06 (2024) E02) rather than the pre-erratum ``5s - 1`` written in
-      Pedrotti et al. (2025, Eq. A.9).
+      Pedrotti et al. (2025, Eq. A.10).
+
+    For these sources ``p["s"]`` is the gravitational-wave magnification bias
+    :math:`s = -\frac{1}{5}\, \partial\ln n / \partial\ln\sigma_{\mathrm{th}}`, with
+    :math:`\sigma_{\mathrm{th}}` the signal-to-noise detection threshold (Fonseca et
+    al. 2023, Eq. 2.25b). Its sign convention is opposite to that of a
+    magnitude-limited sample, and it enters through :math:`\beta` rather than a
+    :math:`5s - 2` prefactor. Both ``p["s"]`` and ``p["be"]`` are one constant per
+    tracer, not functions of redshift. The Doppler, gravitational-potential,
+    time-delay and integrated Sachs-Wolfe terms are not modelled.
 
     Parameters
     ----------
@@ -88,7 +97,9 @@ class DistanceCounts(Tracer):
         :math:`\exp(-\ell(\ell+1)/\ell_d^2)` with
         :math:`\ell_d = \pi^{3/4}/\sqrt{\Delta\Omega}`.
     density, rsd, magnification, png
-        Term switches, as for :class:`~corrtracers.tracers.NumberCounts`.
+        Term switches, as for :class:`~corrtracers.tracers.NumberCounts`, except
+        that ``magnification`` sets the default of the gravitational-wave
+        :math:`s` defined above.
     evolution_bias
         Default evolution bias :math:`b_e = \partial\ln n / \partial\ln a` when
         ``magnification`` is enabled; sets the default of runtime ``p["be"]``.
