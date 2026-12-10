@@ -275,7 +275,7 @@ wheels = [
 
 [[package]]
 name = "cosmograd"
-version = "0.3.2"
+version = "0.3.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "diffrax" },
@@ -283,9 +283,9 @@ dependencies = [
     { name = "jaxtyping" },
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e4/ed/2e7bba9f1f69e130b9706ad62c392e52af5d005ddb6637487e0318974a15/cosmograd-0.3.2.tar.gz", hash = "sha256:05428d6cbded10cc633e0a670541563321fa4b88b6df5ba163bde3deb8f239b1", size = 39015, upload-time = "2026-11-22T23:44:32.001Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0d/c7/869a136677e65cc216e5fe3edc2fbe648140156426db3c2ffc90e8a253e2/cosmograd-0.3.3.tar.gz", hash = "sha256:af44d478b6a93eeb2f0f508d77b9675bd324a6931c746349451cafbf0ce8853b", size = 40284, upload-time = "2026-12-10T20:48:50.867Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/03/66/7d10c0e121f69ca341d21edaa0a2a15a2846c45678b4e79e75c36b08fba3/cosmograd-0.3.2-py3-none-any.whl", hash = "sha256:5177359f4edb9f8fa5f0474bab058a3c982db0ca252235b607b781a821110ab9", size = 54368, upload-time = "2026-11-22T23:44:30.936Z" },
+    { url = "https://files.pythonhosted.org/packages/d3/7e/8f2ec4b04edc4d3aa8a727b4d348fdfbaaa3e18ac0fa66cd70f1e3d56185/cosmograd-0.3.3-py3-none-any.whl", hash = "sha256:d5b81d5a7acfbc72d2149e8f4705e99efc31d23673604795a814ce0ac70910d9", size = 55831, upload-time = "2026-12-10T20:48:49.569Z" },
 ]
 
 [[package]]
