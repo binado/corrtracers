@@ -490,15 +490,31 @@ def jacobian(
     return Jacobian(total, derivatives, ells, labels, names)
 
 
-@jax.jit
+@jax.jit(static_argnames=("ell_batch_size",))
 def _trace_fisher(
-    total: Array, derivatives: Array, ells: Array, mask: Array, f_sky: Array
+    total: Array,
+    derivatives: Array,
+    ells: Array,
+    mask: Array,
+    f_sky: Array,
+    ell_batch_size: int | None,
 ) -> Array:
     """Gaussian trace over the pairs in ``mask`` (identity/zero padding elsewhere)."""
-    c = jnp.where(mask, total, jnp.eye(total.shape[-1]))
-    dc = jnp.where(mask[..., None], derivatives, 0.0)
-    a = jnp.einsum("lij,ljkp->likp", jnp.linalg.inv(c), dc)
-    return jnp.einsum("l,rc,lrca,lcrb->ab", ells + 0.5, f_sky, a, a)
+
+    def per_ell(i: Array) -> Array:
+        c = jnp.where(mask[i], total[i], jnp.eye(total.shape[-1]))
+        dc = jnp.where(mask[i][..., None], derivatives[i], 0.0)
+        a = jnp.einsum("ij,jkp->ikp", jnp.linalg.inv(c), dc)
+        return (ells[i] + 0.5) * jnp.einsum("rc,rca,crb->ab", f_sky, a, a)
+
+    # Mapping over indices, not the arrays, avoids whole-array copies of derivatives.
+    f_ells = jax.lax.map(per_ell, jnp.arange(ells.shape[0]), batch_size=ell_batch_size)
+    return jnp.sum(f_ells, axis=0)
+
+
+def _check_ell_batch_size(ell_batch_size: int | None) -> None:
+    if ell_batch_size is not None and ell_batch_size < 1:
+        raise ValueError(f"ell_batch_size must be >= 1 or None, got {ell_batch_size}")
 
 
 def fisher_from_jacobian(
@@ -506,6 +522,7 @@ def fisher_from_jacobian(
     cov: GaussianCovariance,
     *,
     observables: str | Sequence[str] | None = None,
+    ell_batch_size: int | None = 32,
 ) -> Array:
     r"""Trace-based Fisher matrix of a subset of observables from :func:`jacobian`.
 
@@ -533,6 +550,9 @@ def fisher_from_jacobian(
     observables
         ``fnmatch`` globs on the labels (``"g*"``, ``"g_0"``); ``None`` keeps
         all of them.
+    ell_batch_size
+        Number of multipoles contracted per :func:`jax.lax.map` batch, which
+        bounds the workspace beyond ``jac`` itself. ``None`` maps sequentially.
 
     Returns
     -------
@@ -545,9 +565,10 @@ def fisher_from_jacobian(
     Raises
     ------
     ValueError
-        If ``observables`` matches no label, or if ``cov`` specifies pair-level
-        settings (``pair_ell_ranges``, ``pair_f_sky``, or ``footprint_model``).
+        If ``observables`` matches no label, ``ell_batch_size < 1``, or ``cov``
+        specifies pair-level settings (``pair_ell_ranges``, ``pair_f_sky``, or ``footprint_model``).
     """
+    _check_ell_batch_size(ell_batch_size)
     if cov.has_pair_settings:
         raise ValueError(
             "fisher_from_jacobian uses the field-trace formula and does not support "
@@ -557,7 +578,7 @@ def fisher_from_jacobian(
     keep = observable_mask(labels, observables)
     mask = cov.pair_mask(ells, labels) & jnp.asarray(keep[:, None] & keep[None, :])
     f_sky = jnp.asarray(cov.f_sky_matrix(labels))
-    return _trace_fisher(total, derivatives, ells, mask, f_sky)
+    return _trace_fisher(total, derivatives, ells, mask, f_sky, ell_batch_size)
 
 
 def _can_use_trace_fast_path(
@@ -608,9 +629,10 @@ def _selection_groups(
 
 @jax.jit(static_argnames=("ell_batch_size",))
 def _group_spectra_fisher(
-    c_grp: Array,
-    dc_grp: Array,
-    ells_grp: Array,
+    total: Array,
+    derivatives: Array,
+    ells: Array,
+    ell_idx: Array,
     i_p: Array,
     j_p: Array,
     g_p: Array,
@@ -618,8 +640,8 @@ def _group_spectra_fisher(
 ) -> tuple[Array, Array]:
     """Batched Cholesky + triangular solve Fisher accumulation for one selection group."""
 
-    def per_ell(inputs: tuple[Array, Array, Array]) -> tuple[Array, Array]:
-        c_ell, dc_ell, ell = inputs
+    def per_ell(i: Array) -> tuple[Array, Array]:
+        c_ell, dc_ell, ell = total[i], derivatives[i], ells[i]
         k_ell = (
             c_ell[i_p[:, None], i_p[None, :]] * c_ell[j_p[:, None], j_p[None, :]]
             + c_ell[i_p[:, None], j_p[None, :]] * c_ell[j_p[:, None], i_p[None, :]]
@@ -631,9 +653,7 @@ def _group_spectra_fisher(
         f_ell = (2.0 * ell + 1.0) * (y_ell.T @ y_ell)
         return f_ell, ok
 
-    f_ells, ok_ells = jax.lax.map(
-        per_ell, (c_grp, dc_grp, ells_grp), batch_size=ell_batch_size
-    )
+    f_ells, ok_ells = jax.lax.map(per_ell, ell_idx, batch_size=ell_batch_size)
     return jnp.sum(f_ells, axis=0), ok_ells
 
 
@@ -701,8 +721,7 @@ def fisher_from_spectra(
         range or coverage rule is invalid or ambiguous, or the selected Knox
         covariance is not positive definite at one or more multipoles.
     """
-    if ell_batch_size is not None and ell_batch_size < 1:
-        raise ValueError(f"ell_batch_size must be >= 1 or None, got {ell_batch_size}")
+    _check_ell_batch_size(ell_batch_size)
 
     total, derivatives, ells, labels, _ = jac
     n_obs = len(labels)
@@ -741,7 +760,7 @@ def fisher_from_spectra(
         keep = observable_mask(labels, observables)
         mask = cov.pair_mask(ells, labels) & jnp.asarray(keep[:, None] & keep[None, :])
         f_sky = jnp.asarray(cov.f_sky_matrix(labels))
-        return _trace_fisher(total, derivatives, ells, mask, f_sky)
+        return _trace_fisher(total, derivatives, ells, mask, f_sky, ell_batch_size)
 
     bad_ells: list[float] = []
     for pattern, ell_idx in zip(unique_patterns, ell_groups):
@@ -751,13 +770,15 @@ def fisher_from_spectra(
         i_p = jnp.asarray(a[pair_idx])
         j_p = jnp.asarray(b[pair_idx])
         g_p = jnp.asarray(geometry[np.ix_(pair_idx, pair_idx)])
-        ell_idx_jnp = jnp.asarray(ell_idx)
-        c_grp = total[ell_idx_jnp]
-        dc_grp = derivatives[ell_idx_jnp]
-        ells_grp = ells[ell_idx_jnp]
-
         f_grp, ok_grp = _group_spectra_fisher(
-            c_grp, dc_grp, ells_grp, i_p, j_p, g_p, ell_batch_size
+            total,
+            derivatives,
+            ells,
+            jnp.asarray(ell_idx),
+            i_p,
+            j_p,
+            g_p,
+            ell_batch_size,
         )
         ok_np = np.asarray(ok_grp, dtype=bool)
         if not np.all(ok_np):

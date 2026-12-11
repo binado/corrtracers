@@ -4,6 +4,9 @@
 
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 
+### Lower Fisher memory
+- `fisher_from_jacobian` contracts multipoles in batches (new `ell_batch_size=32`, as in `fisher_from_spectra`) instead of all at once, and `fisher_from_spectra` no longer copies the derivatives of each selection group.
+
 ### Package rename
 - Renamed the package and repository from `corrtracers` to `ellx` (imported as `import ellx`).
 
