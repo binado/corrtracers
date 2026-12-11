@@ -6,12 +6,12 @@ from dataclasses import dataclass, replace
 from functools import partial
 
 import jax.numpy as jnp
-from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from ellx import physics
+from ellx.los import LineOfSight
 from ellx.noise import Noise
 from ellx.tracers.base import Tracer, nz_selection
 
@@ -52,16 +52,11 @@ class CMBLensing(Tracer):
         return replace(self, noise=None)
 
     def windows(
-        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, los: LineOfSight, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        bg = cosmology.background
-        z = bg.redshift_at_comoving_distance(chi)
-        efficiency = physics.cmb_efficiency(chi, bg.comoving_distance(self.z_source))
-        return {
-            "lensing": physics.convergence(
-                chi, efficiency, z, cosmology.growth_function(z)
-            )
-        }
+        chi_source = los.cosmology.background.comoving_distance(self.z_source)
+        efficiency = physics.cmb_efficiency(los.chi, chi_source)
+        return {"lensing": physics.convergence(los.chi, efficiency, los.z, los.growth)}
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
         ell = jnp.asarray(ell, dtype=float)
@@ -102,22 +97,15 @@ class WeakLensing(Tracer):
             raise KeyError(f"tracer has no term {term!r}; terms are {self.terms}")
         return replace(self, noise=None)
 
-    def selection(
-        self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations
-    ) -> Array:
-        r""":math:`dN/d\chi` on the :math:`\chi` grid."""
-        return nz_selection(self.z, self.nz, z, cosmology)
+    def selection(self, los: LineOfSight) -> Array:
+        r""":math:`dN/d\chi` on the :math:`\chi` grid of ``los``."""
+        return nz_selection(self.z, self.nz, los)
 
     def windows(
-        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, los: LineOfSight, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        z = cosmology.background.redshift_at_comoving_distance(chi)
-        efficiency = physics.lensing_efficiency(chi, self.selection(chi, z, cosmology))
-        return {
-            "shear": physics.convergence(
-                chi, efficiency, z, cosmology.growth_function(z)
-            )
-        }
+        efficiency = physics.lensing_efficiency(los.chi, self.selection(los))
+        return {"shear": physics.convergence(los.chi, efficiency, los.z, los.growth)}
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
         ell = jnp.asarray(ell, dtype=float)

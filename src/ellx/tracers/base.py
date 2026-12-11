@@ -13,6 +13,7 @@ from jax import Array
 from jax.typing import ArrayLike
 
 from ellx import physics
+from ellx.los import DirectLineOfSight, LineOfSight
 from ellx.utils.interpolate import cubic_interp
 
 
@@ -30,7 +31,8 @@ class Tracer:
     name with the keys of :attr:`terms`:
 
     * :meth:`windows` — radial window :math:`W(\chi)` including the growth part of
-      the transfer (traced, evaluated once per spectrum evaluation);
+      the transfer, read from a :class:`~ellx.los.LineOfSight` shared by all
+      tracers on the same :math:`\chi` grid;
     * :meth:`ell_factors` — multipole factor :math:`L(\ell)` for a scalar
       :math:`\ell`.
 
@@ -58,18 +60,16 @@ class Tracer:
         return {}
 
     def windows(
-        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, los: LineOfSight, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        r"""Radial window of each term on the :math:`\chi` grid, growth included.
+        r"""Radial window of each term along the line of sight, growth included.
 
         Parameters
         ----------
-        chi
-            Comoving distances in Mpc, shape ``(n_chi,)``. The model only passes
-            distances at which the background is invertible, and zeroes the
-            windows beyond the integrator's ``zmax``.
-        cosmology
-            Native cosmograd perturbations for the current parameters.
+        los
+            Cosmology on the :math:`\chi` grid, shared with the other tracers. The
+            model only passes distances at which the background is invertible, and
+            zeroes the windows beyond the integrator's ``zmax``.
         p
             Runtime parameters of this tracer.
         fnl
@@ -81,6 +81,34 @@ class Tracer:
             ``{term: (n_chi,) array}`` with the keys of :attr:`terms`.
         """
         raise NotImplementedError
+
+    def windows_from(
+        self,
+        cosmology: Perturbations,
+        chi: ArrayLike,
+        p: dict,
+        fnl: ArrayLike = 0.0,
+    ) -> dict[str, Array]:
+        r""":meth:`windows` on ``chi`` for ``cosmology``, outside a model.
+
+        Parameters
+        ----------
+        cosmology
+            Perturbations for the current parameters.
+        chi
+            Comoving distances in Mpc, shape ``(n_chi,)``, at which the background
+            is invertible.
+        p
+            Runtime parameters of this tracer.
+        fnl
+            Shared local PNG amplitude.
+
+        Returns
+        -------
+        dict
+            ``{term: (n_chi,) array}`` with the keys of :attr:`terms`.
+        """
+        return self.windows(DirectLineOfSight(chi, cosmology), p, fnl)
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
         r"""Multipole factor of each term at a scalar :math:`\ell` (ones by default)."""
@@ -135,23 +163,18 @@ def counts_default_params(tracer: Any) -> dict:
 
 def counts_windows(
     tracer: Any,
-    chi: ArrayLike,
-    z: ArrayLike,
+    los: LineOfSight,
     sel: ArrayLike,
-    cosmology: Perturbations,
     p: dict,
     fnl: ArrayLike,
 ) -> dict[str, Array]:
-    r"""Windows of a redshift-binned number-count tracer with selection ``sel`` :math:`= dN/d\chi`.
-
-    ``z`` is :math:`z(\chi)` at the current parameters.
-    """
-    growth = cosmology.growth_function(z)
+    r"""Windows of a redshift-binned number-count tracer with selection ``sel`` :math:`= dN/d\chi`."""
+    chi, z, growth = los.chi, los.z, los.growth
     out: dict[str, Array] = {}
     if tracer.density:
-        out["density"] = physics.density(sel, tracer.bias(z, cosmology, p), growth)
+        out["density"] = physics.density(sel, tracer.bias(z, los.cosmology, p), growth)
     if tracer.rsd:
-        out["rsd"] = physics.rsd(sel, cosmology.growth_rate(z), growth)
+        out["rsd"] = physics.rsd(sel, los.growth_rate, growth)
     if tracer.magnification is not None:
         efficiency = physics.lensing_efficiency(chi, sel)
         out["magnification"] = physics.convergence(chi, efficiency, z, growth)
@@ -184,9 +207,7 @@ def normalise_nz(
     return z, nz / norm
 
 
-def nz_selection(
-    z_grid: ArrayLike, nz_grid: ArrayLike, z: ArrayLike, cosmology: Perturbations
-) -> Array:
+def nz_selection(z_grid: ArrayLike, nz_grid: ArrayLike, los: LineOfSight) -> Array:
     r""":math:`dN/d\chi = n(z(\chi)) H(z(\chi))` with ``n`` interpolated at the current :math:`z(\chi)`.
 
     ``n`` is read with the :math:`C^1` :func:`~ellx.utils.interpolate.cubic_interp`:
@@ -194,17 +215,10 @@ def nz_selection(
     :math:`n'`, or the :math:`\chi` quadrature of the derivative aliases against the
     ``z_grid`` nodes (and Fisher matrices depend on the :math:`\chi` grid).
     """
-    nz = cubic_interp(z, z_grid, nz_grid)
-    return nz * cosmology.background.hubble_parameter(z)
+    return cubic_interp(los.z, z_grid, nz_grid) * los.hubble
 
 
-def dl_selection(
-    dl_grid: ArrayLike,
-    ndl_grid: ArrayLike,
-    chi: ArrayLike,
-    z: ArrayLike,
-    cosmology: Perturbations,
-) -> Array:
+def dl_selection(dl_grid: ArrayLike, ndl_grid: ArrayLike, los: LineOfSight) -> Array:
     r""":math:`dN/d\chi` of a distribution fixed in luminosity distance.
 
     With :math:`d_L = (1 + z)\chi` and :math:`dz/d\chi = H` (:math:`c = 1`),
@@ -216,8 +230,7 @@ def dl_selection(
     with ``n`` interpolated (:math:`C^1`, see :func:`nz_selection`) at the current
     :math:`d_L(\chi)`.
     """
-    chi = jnp.asarray(chi)
-    z = jnp.asarray(z)
+    chi, z = los.chi, los.z
     dl = (1.0 + z) * chi
     ndl = cubic_interp(dl, dl_grid, ndl_grid)
-    return ndl * ((1.0 + z) + chi * cosmology.background.hubble_parameter(z))
+    return ndl * ((1.0 + z) + chi * los.hubble)

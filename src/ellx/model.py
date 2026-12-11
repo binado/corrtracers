@@ -16,6 +16,7 @@ from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from ellx.integrate.base import Integrator
+from ellx.los import DirectLineOfSight, LineOfSight
 from ellx.params import check_label
 from ellx.terms import TERMS
 from ellx.tracers.base import Tracer
@@ -108,20 +109,13 @@ _EDGE_TOLERANCE = 1e-6
 
 def _supported_windows(
     tracer: Tracer,
-    chi: Array,
-    edge: Array,
-    cosmology: Perturbations,
+    los: LineOfSight,
+    inside: Array,
     p: Any,
     fnl: ArrayLike,
 ) -> Array:
-    r"""``(n_terms, n_chi)`` windows of ``tracer``, zero beyond the distance ``edge``.
-
-    FFTLog pads beyond the grid, potentially past the horizon. The windows are
-    evaluated only up to ``edge`` (the comoving distance of the integrator's
-    ``zmax``, where the background is invertible) and zero padding.
-    """
-    inside = chi <= edge
-    out = tracer.windows(jnp.minimum(chi, edge), cosmology, p, fnl)
+    r"""``(n_terms, n_chi)`` windows of ``tracer``, zero where ``inside`` is false."""
+    out = tracer.windows(los, p, fnl)
     return jnp.stack([jnp.where(inside, out[name], 0.0) for name in tracer.terms])
 
 
@@ -222,7 +216,9 @@ class Model:
         chi = jnp.linspace(*self.chi_range, 8)
         for label, t, p in zip(self.labels, self.tracers, fiducial_tracers):
             outputs = {
-                "windows": jax.eval_shape(lambda: t.windows(chi, cosmology, p, 0.0)),
+                "windows": jax.eval_shape(
+                    lambda: t.windows_from(cosmology, chi, p, 0.0)
+                ),
                 "ell_factors": jax.eval_shape(lambda: t.ell_factors(2.0, p)),
             }
             for method, out in outputs.items():
@@ -238,7 +234,7 @@ class Model:
         chi = jnp.geomspace(*self.chi_range, 512)
         fiducial_tracers = self._tracer_params(self.default_params())
         for label, t, p in zip(self.labels, self.tracers, fiducial_tracers):
-            windows = t.windows(chi, cosmology, p, 1.0)
+            windows = t.windows_from(cosmology, chi, p, 1.0)
             for name in t.terms:
                 w = np.abs(np.asarray(windows[name]))
                 if w[-1] > _EDGE_TOLERANCE * w.max():
@@ -290,8 +286,13 @@ class Model:
         edge = cosmology.background.comoving_distance(self.integrator.zmax)
 
         def windows(chi: Array) -> list[Array]:
+            # FFTLog pads beyond the grid, potentially past the horizon. Windows are
+            # evaluated only up to `edge` (the comoving distance of the integrator's
+            # zmax, where the background is invertible) and zero beyond.
+            inside = chi <= edge
+            los = DirectLineOfSight(jnp.minimum(chi, edge), cosmology)
             return [
-                _supported_windows(t, chi, edge, cosmology, p, fnl)
+                _supported_windows(t, los, inside, p, fnl)
                 for t, p in zip(self.tracers, tracer_params)
             ]
 

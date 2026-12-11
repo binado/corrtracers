@@ -147,9 +147,7 @@ def test_distance_counts_selection_any_h_integrates_to_one(
     make_distance_tracer: DistanceFactory,
 ) -> None:
     cosmology = state_at(h=h)
-    sel = make_distance_tracer().selection(
-        chi, cosmology.background.redshift_at_comoving_distance(chi), cosmology
-    )
+    sel = make_distance_tracer().selection(ellx.DirectLineOfSight(chi, cosmology))
     assert float(jnp.trapezoid(sel, chi)) == pytest.approx(1.0, rel=1e-3)
 
 
@@ -161,9 +159,7 @@ def test_distance_counts_selection_lower_h_moves_window_outward(
 
     def mean_chi(h: float) -> float:
         cosmology = state_at(h=h)
-        sel = tracer.selection(
-            chi, cosmology.background.redshift_at_comoving_distance(chi), cosmology
-        )
+        sel = tracer.selection(ellx.DirectLineOfSight(chi, cosmology))
         return float(jnp.trapezoid(chi * sel, chi) / jnp.trapezoid(sel, chi))
 
     assert mean_chi(0.64) > mean_chi(0.6736) > mean_chi(0.71)
@@ -261,9 +257,10 @@ def test_distance_counts_lsd_window_is_negative_where_selection_is_positive(
 ) -> None:
     cosmology = state_at()
     tracer = make_distance_tracer(rsd=True)
-    z_grid = cosmology.background.redshift_at_comoving_distance(chi)
-    sel = np.asarray(tracer.selection(chi, z_grid, cosmology))
-    lsd = np.asarray(tracer.windows(chi, cosmology, tracer.default_params())["rsd"])
+    sel = np.asarray(tracer.selection(ellx.DirectLineOfSight(chi, cosmology)))
+    lsd = np.asarray(
+        tracer.windows_from(cosmology, chi, tracer.default_params())["rsd"]
+    )
     assert np.all(lsd[sel > 1e-12 * sel.max()] < 0)
 
 
@@ -283,8 +280,8 @@ def test_distance_counts_lsd_equals_rsd_at_chi_ch_equals_one(
 
     gw = ellx.gw_cbc_clustering("gw", dl, ndl(dl), ellx.bias.Linear(2.0), rsd=True)
     z_cross = bg.redshift_at_comoving_distance(chi_cross)
-    sel = gw.selection(chi_cross, z_cross, cosmology)
-    w_lsd = gw.windows(chi_cross, cosmology, gw.default_params())["rsd"]
+    sel = gw.selection(ellx.DirectLineOfSight(chi_cross, cosmology))
+    w_lsd = gw.windows_from(cosmology, chi_cross, gw.default_params())["rsd"]
     w_rsd = physics.rsd(
         sel, cosmology.growth_rate(z_cross), cosmology.growth_function(z_cross)
     )
@@ -325,8 +322,8 @@ def test_distance_counts_lsd_vs_rsd_crossover(
     )
 
     chi_pt = cosmo.background.comoving_distance(jnp.asarray([z_center]))
-    w_gw = float(np.abs(gw.windows(chi_pt, cosmo, gw.default_params())["rsd"][0]))
-    w_nc = float(np.abs(nc.windows(chi_pt, cosmo, nc.default_params())["rsd"][0]))
+    w_gw = float(np.abs(gw.windows_from(cosmo, chi_pt, gw.default_params())["rsd"][0]))
+    w_nc = float(np.abs(nc.windows_from(cosmo, chi_pt, nc.default_params())["rsd"][0]))
     assert (w_gw > w_nc) is expect_lsd_larger
 
     model = ellx.Model(
@@ -354,11 +351,11 @@ def test_distance_counts_lensing_slope_in_s_matches_standard_convergence(
     cosmo = state_at()
     tracer = make_distance_tracer(density=False, magnification=0.0)
     z_grid = cosmo.background.redshift_at_comoving_distance(chi)
-    sel = tracer.selection(chi, z_grid, cosmo)
+    sel = tracer.selection(ellx.DirectLineOfSight(chi, cosmo))
     growth = cosmo.growth_function(z_grid)
 
-    w0 = tracer.windows(chi, cosmo, {"s": 0.0, "be": 0.0})["magnification"]
-    w1 = tracer.windows(chi, cosmo, {"s": 0.4, "be": 0.0})["magnification"]
+    w0 = tracer.windows_from(cosmo, chi, {"s": 0.0, "be": 0.0})["magnification"]
+    w1 = tracer.windows_from(cosmo, chi, {"s": 0.4, "be": 0.0})["magnification"]
     slope = (w1 - w0) / 0.4
     expected = -5.0 * physics.convergence(
         chi, physics.lensing_efficiency(chi, sel), z_grid, growth
@@ -374,9 +371,9 @@ def test_distance_counts_lensing_linearity_and_sign_in_be(
     r"""Evolution bias enters :math:`\beta` as :math:`-\gamma b_e`, reducing the efficiency."""
     cosmo = state_at()
     tracer = make_distance_tracer(density=False, magnification=0.0)
-    w0 = tracer.windows(chi, cosmo, {"s": 0.0, "be": 0.0})["magnification"]
-    w1 = tracer.windows(chi, cosmo, {"s": 0.0, "be": 1.0})["magnification"]
-    w2 = tracer.windows(chi, cosmo, {"s": 0.0, "be": 2.0})["magnification"]
+    w0 = tracer.windows_from(cosmo, chi, {"s": 0.0, "be": 0.0})["magnification"]
+    w1 = tracer.windows_from(cosmo, chi, {"s": 0.0, "be": 1.0})["magnification"]
+    w2 = tracer.windows_from(cosmo, chi, {"s": 0.0, "be": 2.0})["magnification"]
     diff_01 = np.asarray(w1 - w0)
     diff_12 = np.asarray(w2 - w1)
     np.testing.assert_allclose(diff_12, diff_01, rtol=1e-12, atol=1e-18)
@@ -401,8 +398,8 @@ def test_distance_counts_lensing_euclidean_low_z_limit(
 
     chi_grid = jnp.asarray(np.linspace(0.05, 30.0, 4000))
     z_grid = bg.redshift_at_comoving_distance(chi_grid)
-    sel = tracer.selection(chi_grid, z_grid, cosmo)
-    w_mag = tracer.windows(chi_grid, cosmo, {"s": 0.0, "be": 0.0})["magnification"]
+    sel = tracer.selection(ellx.DirectLineOfSight(chi_grid, cosmo))
+    w_mag = tracer.windows_from(cosmo, chi_grid, {"s": 0.0, "be": 0.0})["magnification"]
     # Invert convergence: g_LDS = chi * W_mag / ((1 + z) * D).
     g_lds = chi_grid * w_mag / ((1.0 + z_grid) * cosmo.growth_function(z_grid))
     g_std = physics.lensing_efficiency(chi_grid, sel)
@@ -438,7 +435,7 @@ def test_distance_counts_lensing_thin_shell_matches_fonseca_coefficients(
     s, be = 0.2, -1.5
     chi_grid = jnp.linspace(1.0, 1.3 * chi_source, 60_000)
     z_grid = bg.redshift_at_comoving_distance(chi_grid)
-    window = tracer.windows(chi_grid, cosmo, {"s": s, "be": be})["magnification"]
+    window = tracer.windows_from(cosmo, chi_grid, {"s": s, "be": be})["magnification"]
     g_lds = chi_grid * window / ((1.0 + z_grid) * cosmo.growth_function(z_grid))
 
     x = chi_source * float(bg.hubble_parameter(z_source)) / (1.0 + z_source)

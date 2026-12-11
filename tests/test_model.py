@@ -327,3 +327,84 @@ def test_model_invalid_label_raises(
 def test_factory_invalid_label_raises(bad_label: str) -> None:
     with pytest.raises(ValueError, match="label"):
         ellx.cmb_lensing(bad_label)
+
+
+class CountingBackground:
+    """Background that counts its ``redshift_at_comoving_distance`` calls."""
+
+    def __init__(self, background, counts: dict[str, int]) -> None:
+        self._background = background
+        self._counts = counts
+
+    def redshift_at_comoving_distance(self, chi):
+        self._counts["redshift_at_comoving_distance"] += 1
+        return self._background.redshift_at_comoving_distance(chi)
+
+    def __getattr__(self, name: str):
+        return getattr(self._background, name)
+
+
+class CountingPerturbations:
+    """Perturbations that count their growth calls and their background's inversions."""
+
+    def __init__(self, perturbations, counts: dict[str, int]) -> None:
+        self._perturbations = perturbations
+        self._counts = counts
+        self.background = CountingBackground(perturbations.background, counts)
+
+    def growth_function(self, z, *, k=None):
+        self._counts["growth_function"] += 1
+        return self._perturbations.growth_function(z, k=k)
+
+    def growth_rate(self, z, *, k=None):
+        self._counts["growth_rate"] += 1
+        return self._perturbations.growth_rate(z, k=k)
+
+    def __getattr__(self, name: str):
+        return getattr(self._perturbations, name)
+
+
+@pytest.mark.parametrize("copies", [1, 4])
+@pytest.mark.parametrize(
+    ("integrator", "n_grids"),
+    [
+        (ellx.Limber(n_k=64, n_chi=64, zmax=3.0), 1),
+        (ellx.FFTLog(n_chi=64, zmax=3.0), 1),
+        (
+            ellx.Hybrid(
+                low=ellx.FFTLog(n_chi=64, zmax=3.0),
+                high=ellx.Limber(n_k=64, n_chi=64, zmax=3.0),
+                ell_split=10.0,
+            ),
+            2,
+        ),
+    ],
+    ids=["limber", "fftlog", "hybrid"],
+)
+def test_cl_evaluates_radial_cosmology_once_per_grid_for_any_number_of_tracers(
+    ells: npt.NDArray,
+    make_tracers: TracerFactory,
+    integrator: ellx.integrate.base.Integrator,
+    n_grids: int,
+    copies: int,
+) -> None:
+    tracers = [
+        replace(t, label=f"{t.label}_{c}")
+        for c in range(copies)
+        for t in make_tracers()
+    ]
+    counts = {
+        "redshift_at_comoving_distance": 0,
+        "growth_function": 0,
+        "growth_rate": 0,
+    }
+    model = ellx.Model(
+        tracers,
+        ells,
+        lambda p: CountingPerturbations(make_cosmology(p), counts),
+        integrator,
+        fiducial=FIDUCIAL,
+    )
+    counts.update(dict.fromkeys(counts, 0))
+    jax.make_jaxpr(model.cl)(model.default_params())
+    assert counts == dict.fromkeys(counts, n_grids)

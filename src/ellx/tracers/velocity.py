@@ -11,6 +11,7 @@ from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from ellx import physics
+from ellx.los import LineOfSight
 from ellx.noise import VelocityShot
 from ellx.tracers.base import Tracer, nz_selection
 
@@ -49,23 +50,16 @@ class PeculiarVelocity(Tracer):
             raise KeyError(f"tracer has no term {term!r}; terms are {self.terms}")
         return replace(self, noise=None)
 
-    def selection(
-        self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations
-    ) -> Array:
-        r""":math:`dN/d\chi` on the :math:`\chi` grid."""
-        return nz_selection(self.z, self.nz, z, cosmology)
+    def selection(self, los: LineOfSight) -> Array:
+        r""":math:`dN/d\chi` on the :math:`\chi` grid of ``los``."""
+        return nz_selection(self.z, self.nz, los)
 
     def windows(
-        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, los: LineOfSight, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        z = cosmology.background.redshift_at_comoving_distance(chi)
         return {
             "velocity": physics.velocity(
-                self.selection(chi, z, cosmology),
-                cosmology.background.hubble_parameter(z),
-                cosmology.growth_rate(z),
-                cosmology.growth_function(z),
-                z,
+                self.selection(los), los.hubble, los.growth_rate, los.growth, los.z
             )
         }
 

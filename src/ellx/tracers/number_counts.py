@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import partial
 
-from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from ellx.bias import Bias
+from ellx.los import LineOfSight
 from ellx.noise import Noise
 from ellx.tracers.base import (
     Tracer,
@@ -84,18 +84,14 @@ class NumberCounts(Tracer):
     def default_params(self) -> dict:
         return counts_default_params(self)
 
-    def selection(
-        self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations
-    ) -> Array:
-        r""":math:`dN/d\chi` on the :math:`\chi` grid."""
-        return nz_selection(self.z, self.nz, z, cosmology)
+    def selection(self, los: LineOfSight) -> Array:
+        r""":math:`dN/d\chi` on the :math:`\chi` grid of ``los``."""
+        return nz_selection(self.z, self.nz, los)
 
     def windows(
-        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, los: LineOfSight, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        z = cosmology.background.redshift_at_comoving_distance(chi)
-        sel = self.selection(chi, z, cosmology)
-        return counts_windows(self, chi, z, sel, cosmology, p, fnl)
+        return counts_windows(self, los, self.selection(los), p, fnl)
 
     def ell_factors(self, ell: ArrayLike, p: dict) -> dict[str, Array]:
         return counts_ell_factors(self, ell, p)

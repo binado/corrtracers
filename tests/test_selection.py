@@ -71,9 +71,7 @@ def test_selection_quadrature_derivative_on_coarse_grid_vanishes(
 
     def normalisation(h: jax.Array) -> jax.Array:
         cosmo = cosmology({**fiducial, "h": h})
-        sel = tracer.selection(
-            chi, cosmo.background.redshift_at_comoving_distance(chi), cosmo
-        )
+        sel = tracer.selection(ellx.DirectLineOfSight(chi, cosmo))
         return jnp.trapezoid(sel, chi)
 
     value, derivative = jax.jvp(normalisation, (fiducial["h"],), (jnp.ones(()),))
