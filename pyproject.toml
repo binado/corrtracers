@@ -12,6 +12,9 @@ dependencies = [
     "numpy>=2",
 ]
 
+[project.urls]
+Documentation = "https://ellx.readthedocs.io/en/latest/"
+
 [project.optional-dependencies]
 emulator = ["cosmopower-jax"]
 # Labelled Fisher matrices, HDF5 I/O and `fimx plot` (fimx needs Python >= 3.12).
@@ -47,6 +50,11 @@ dev = [
     "ty>=0.0.85,<0.0.86",
     "interpax>=0.3.15",
     "ipykernel>=7.4.0",
+]
+docs = [
+    "matplotlib>=3.10.9",
+    "pydata-sphinx-theme>=0.21.0",
+    "sphinx>=8.2",
 ]
 notebooks = [
     "camb>=1.6.5,<2",
