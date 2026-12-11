@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0.dev0 — JAX rewrite
+## 0.1.0 — JAX rewrite
 
 Breaking: a ground-up rewrite; nothing from v0 is API-compatible. The last v0 code is tagged `v0-final`.
 

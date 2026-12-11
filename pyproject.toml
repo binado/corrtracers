@@ -1,6 +1,6 @@
 [project]
 name = "ellx"
-version = "1.0.0.dev0"
+version = "0.1.0"
 description = "Cross-correlating tracers of our cosmological history"
 readme = "README.md"
 authors = [{ name = "binado", email = "bernardopveronese@gmail.com" }]
