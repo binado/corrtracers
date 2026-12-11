@@ -39,7 +39,9 @@ model = ellx.Model(
     ells=np.arange(2, 501),
     cosmology=lambda p: EisensteinHu(FlatLCDM(**p)),
     integrator=ellx.FFTLog(zmax=1090.0, n_chi=2048, ell_batch_size=32),
-    fiducial=dict(H0=67.36, omega_m=0.3137721, omega_b=0.0493017, n_s=0.9649, ln10as=3.044),
+    fiducial=dict(
+        H0=67.36, omega_m=0.3137721, omega_b=0.0493017, n_s=0.9649, ln10as=3.044
+    ),
 )
 cl = jax.jit(model.cl)(model.default_params())
 print(cl["g_0", "kappa"])
