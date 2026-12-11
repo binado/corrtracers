@@ -286,3 +286,18 @@ def test_distance_counts_cl_derivative_wrt_s_and_be_is_finite_and_nonzero(
     for name in ("s", "be"):
         d = np.asarray(jac["tracers"]["gw"][name])
         assert np.all(np.isfinite(d)) and np.any(d != 0.0)
+
+
+@pytest.mark.parametrize("name", TRACER_NAMES)
+def test_line_of_sight_built_outside_jit_is_reusable_inside_and_after(
+    tracer_zoo: dict[str, ellx.Tracer], cosmology: Perturbations, name: str
+) -> None:
+    tracer = tracer_zoo[name]
+    p = tracer.default_params()
+    los = ellx.DirectLineOfSight(jnp.linspace(100.0, 3000.0, 50), cosmology)
+    closed_over = jax.jit(lambda: tracer.windows(los, p, 1.0))()
+    as_argument = jax.jit(lambda x: tracer.windows(x, p, 1.0))(los)
+    eager = tracer.windows(los, p, 1.0)
+    for term in tracer.terms:
+        np.testing.assert_allclose(closed_over[term], eager[term], rtol=1e-12)
+        np.testing.assert_allclose(as_argument[term], eager[term], rtol=1e-12)

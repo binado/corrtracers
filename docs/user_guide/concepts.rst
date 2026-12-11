@@ -23,7 +23,7 @@ Line of sight
 
 Tracers do not query the cosmology themselves. For each :math:`\chi` grid the
 model builds one ``ellx.DirectLineOfSight``, which evaluates :math:`z(\chi)`,
-:math:`D`, :math:`f` and :math:`H` on first access, and passes it to every
+:math:`D`, :math:`f` and :math:`H`, and passes it to every
 tracer's ``windows(los, p, fnl)``. Each quantity is therefore traced once per
 grid, however many tracers the model holds, so the cosmology's share of the
 compiled program does not grow with the number of tracers. Outside a model,
