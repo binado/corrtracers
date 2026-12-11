@@ -8,13 +8,13 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 import numpy as np
-from cosmograd import Perturbations
 from jax import Array
 from jax.tree_util import register_dataclass
 from jax.typing import ArrayLike
 
 from ellx import physics
 from ellx.bias import Bias
+from ellx.los import LineOfSight
 from ellx.noise import Noise
 from ellx.tracers.base import (
     Tracer,
@@ -135,32 +135,28 @@ class DistanceCounts(Tracer):
             params["be"] = float(self.evolution_bias)
         return params
 
-    def selection(
-        self, chi: ArrayLike, z: ArrayLike, cosmology: Perturbations
-    ) -> Array:
-        r""":math:`dN/d\chi` on the :math:`\chi` grid."""
-        return dl_selection(self.dl, self.ndl, chi, z, cosmology)
+    def selection(self, los: LineOfSight) -> Array:
+        r""":math:`dN/d\chi` on the :math:`\chi` grid of ``los``."""
+        return dl_selection(self.dl, self.ndl, los)
 
     def windows(
-        self, chi: ArrayLike, cosmology: Perturbations, p: dict, fnl: ArrayLike = 0.0
+        self, los: LineOfSight, p: dict, fnl: ArrayLike = 0.0
     ) -> dict[str, Array]:
-        chi = jnp.asarray(chi)
-        bg = cosmology.background
-        z = bg.redshift_at_comoving_distance(chi)
-        sel = self.selection(chi, z, cosmology)
-        growth = cosmology.growth_function(z)
+        chi, z, growth, hubble = los.chi, los.z, los.growth, los.hubble
+        sel = self.selection(los)
         out: dict[str, Array] = {}
         if self.density:
-            out["density"] = physics.density(sel, self.bias(z, cosmology, p), growth)
+            out["density"] = physics.density(
+                sel, self.bias(z, los.cosmology, p), growth
+            )
         if self.rsd or self.magnification is not None:
-            if self.magnification is not None:
-                hubble, dh_dz = jax.jvp(bg.hubble_parameter, (z,), (jnp.ones_like(z),))
-            else:
-                hubble = bg.hubble_parameter(z)
             gamma = physics.distance_gamma(chi, hubble, z)
         if self.rsd:
-            out["rsd"] = physics.lsd(sel, cosmology.growth_rate(z), growth, gamma)
+            out["rsd"] = physics.lsd(sel, los.growth_rate, growth, gamma)
         if self.magnification is not None:
+            _, dh_dz = jax.jvp(
+                los.cosmology.background.hubble_parameter, (z,), (jnp.ones_like(z),)
+            )
             hubble_prime_ratio = 1.0 - (1.0 + z) * dh_dz / hubble
             beta = physics.distance_lensing_beta(
                 gamma, hubble_prime_ratio, p["s"], p["be"]

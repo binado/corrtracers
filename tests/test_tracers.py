@@ -85,7 +85,7 @@ def test_tracer_windows_keys_match_terms(
 ) -> None:
     tracer = tracer_zoo[name]
     chi = jnp.linspace(100.0, 3000.0, 50)
-    windows = tracer.windows(chi, cosmology, tracer.default_params(), 1.0)
+    windows = tracer.windows_from(cosmology, chi, tracer.default_params(), 1.0)
     assert set(windows) == set(tracer.terms)
     assert all(w.shape == (50,) for w in windows.values())
 
@@ -199,9 +199,8 @@ def test_galaxy_clustering_rsd_window_is_negative_where_selection_is_positive(
 ) -> None:
     tracer = tracer_zoo["galaxies"]
     chi = jnp.linspace(1000.0, 3000.0, 50)
-    z = cosmology.background.redshift_at_comoving_distance(chi)
-    sel = tracer.selection(chi, z, cosmology)
-    rsd = tracer.windows(chi, cosmology, tracer.default_params())["rsd"]
+    sel = tracer.selection(ellx.DirectLineOfSight(chi, cosmology))
+    rsd = tracer.windows_from(cosmology, chi, tracer.default_params())["rsd"]
     assert np.all(np.asarray(rsd)[np.asarray(sel) > 0] < 0)
 
 
@@ -209,8 +208,8 @@ def test_galaxy_clustering_rsd_window_is_negative_where_selection_is_positive(
 class MissingWindow(ellx.NumberCounts):
     """Drops the window of ``rsd`` although it still lists the term."""
 
-    def windows(self, chi, cosmology, p, fnl=0.0):
-        out = super().windows(chi, cosmology, p, fnl)
+    def windows(self, los, p, fnl=0.0):
+        out = super().windows(los, p, fnl)
         out.pop("rsd")
         return out
 

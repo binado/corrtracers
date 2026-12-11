@@ -12,6 +12,7 @@ from ellx.fisher import (
 )
 from ellx.integrate import FFTLog, Hybrid, Limber
 from ellx.likelihood import gaussian_loglike, knox_covariance
+from ellx.los import DirectLineOfSight, LineOfSight
 from ellx.model import Cl, Model
 from ellx.params import check_label, matching, path_names, select
 from ellx.tabulated import Tabulated
@@ -34,12 +35,14 @@ from ellx.tracers.factories import (
 __all__ = [
     "CMBLensing",
     "Cl",
+    "DirectLineOfSight",
     "DistanceCounts",
     "FFTLog",
     "GaussianCovariance",
     "Hybrid",
     "Jacobian",
     "Limber",
+    "LineOfSight",
     "Model",
     "NumberCounts",
     "PeculiarVelocity",

@@ -105,7 +105,7 @@ def test_cmb_source_plane_and_support(z_source):
     np.testing.assert_allclose(
         physics.cmb_efficiency(chi, distance) / chi, jnp.array([1 / distance, 0, 0])
     )
-    window = tracer.windows(chi[:2], cosmology, {})["lensing"]
+    window = tracer.windows_from(cosmology, chi[:2], {})["lensing"]
     assert window[0] > 0 and window[1] == 0
     assert jax.tree.map(lambda x: x, tracer).z_source == z_source
 

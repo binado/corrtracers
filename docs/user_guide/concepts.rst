@@ -18,6 +18,17 @@ The transfer for each term factorizes as
 ``compute_transfer_functions``. The FFTLog integrator therefore acts once per
 slot on :math:`W(\chi)\, T_z(z(\chi))`.
 
+Line of sight
+-------------
+
+Tracers do not query the cosmology themselves. For each :math:`\chi` grid the
+model builds one ``ellx.DirectLineOfSight``, which evaluates :math:`z(\chi)`,
+:math:`D`, :math:`f` and :math:`H` on first access, and passes it to every
+tracer's ``windows(los, p, fnl)``. Each quantity is therefore traced once per
+grid, however many tracers the model holds, so the cosmology's share of the
+compiled program does not grow with the number of tracers. Outside a model,
+``tracer.windows_from(cosmology, chi, p)`` builds the line of sight for you.
+
 Units
 -----
 

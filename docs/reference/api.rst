@@ -18,6 +18,9 @@ Tracers
 .. automodule:: ellx.tracers.base
    :members:
 
+.. automodule:: ellx.los
+   :members:
+
 Integrators
 -----------
 
